@@ -131,8 +131,8 @@
       applyLyricsStyleClasses();
       // Force the active word's fill/glow state to be re-applied under the
       // new animation style rather than waiting for its state to change.
-      const active = document.querySelector('.vivi-lyrics-line.vivi-lyrics-active');
-      active?.querySelectorAll('.vivi-lyrics-word').forEach((w) => {
+      // (every active line: one the early highlight moved off mid-word is still active, lyrics.md §2.3)
+      document.querySelectorAll('.vivi-lyrics-line.vivi-lyrics-active .vivi-lyrics-word').forEach((w) => {
         delete w.dataset.fillState;
         w.classList.remove('vivi-lyrics-word-glowing', 'vivi-lyrics-word-bouncing', 'vivi-lyrics-syl-swell');
       });
@@ -1418,7 +1418,6 @@
     const wordMode = currentResult.mode === 'word' || currentResult.mode === 'syllable';
     const lastWordEnd = (line) => Math.max(-Infinity, ...[...line.querySelectorAll('.vivi-lyrics-word')].map((w) => Number(w.dataset.end)).filter(Number.isFinite));
     const settleLine = (line) => {
-      line?.classList.remove('vivi-lyrics-finishing');
       line?.classList.remove('vivi-lyrics-active');
       // Settle every word in the outgoing line to its final "sung" resting
       // state and strip any in-progress animation class/inline style. Left
@@ -1441,9 +1440,9 @@
     if (active !== activeLineEl) {
       // vivi+: a line the early highlight moved off mid-word keeps its look and its sweep (lyrics.md §2.3)
       if (activeLineEl && active && wordMode && activeLineEl.isConnected && nowMs < lastWordEnd(activeLineEl) && nowMs >= Number(activeLineEl.dataset.start)) {
-        finishingEls.add(activeLineEl); activeLineEl.classList.add('vivi-lyrics-finishing');
+        finishingEls.add(activeLineEl);
       } else settleLine(activeLineEl);
-      if (active) { finishingEls.delete(active); active.classList.remove('vivi-lyrics-finishing'); }
+      if (active) finishingEls.delete(active);
       active?.classList.add('vivi-lyrics-active');
       activeLineEl = active;
       if (active) anchorLineEl = active;
