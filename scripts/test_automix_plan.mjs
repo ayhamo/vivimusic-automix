@@ -1587,10 +1587,10 @@ test("The mix's noise plays at the player's volume and is silent while it is mut
   assert.match(between(xf, 'live.muted = muted;', '// An ad flag'), /live\.noiseVol\.gain\.setTargetAtTime\(noiseVolOf\(live\), now, 0\.03\)/);
 });
 
-test('No transition: the Beat match and Length chips are off (editor.md §2)', () => {
+test('No transition: the Beat match chips and the length pill are off (editor.md §2, §14 rule 7)', () => {
   const ov = srcOf('src/automix-overview.js');
   assert.match(ov, /for \(const b of matchRow\.chips\) \{[^\n]*preset === 'none'/);
-  assert.match(between(ov, 'for (const b of barsRow.chips) {', 'const winOn'), /b\.disabled = !s\?\.toId \|\| preset === 'none'/);
+  assert.match(between(ov, 'for (const o of pill.options) {', 'const winOn'), /pill\.disabled = !s\?\.toId \|\| preset === 'none'/);
 });
 
 test("Addon copies: the fit's slack is the setting's; a file that doesn't decode is refused like a bad fit; a better copy refused leaves the playing one (protocol.md 8.1.4, 8.6)", () => {

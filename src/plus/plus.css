@@ -398,9 +398,9 @@ ytmusic-player-bar:has(ytmusic-player-expanding-menu:not([aria-hidden="true"]):n
   scrollbar-color: rgba(255, 255, 255, 0.35) transparent;
   box-sizing: border-box;
   padding: 18px 20px 16px;
-  border-radius: 18px;
-  background: #15131d !important;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 16px;   /* editor.md §14 rule 1: Spotify's dark card */
+  background: #181818 !important;
+  border: none;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.7);
   transform: translateY(12px) scale(0.98);
   transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1);
@@ -409,30 +409,53 @@ ytmusic-player-bar:has(ytmusic-player-expanding-menu:not([aria-hidden="true"]):n
 .vivi-amx-ov-head { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 14px; }
 .vivi-amx-ov-titles { flex: 1; min-width: 0; }
 .vivi-amx-ov-title { font-size: 18px; font-weight: 700; }
-.vivi-amx-ov-sub { font-size: 13px; color: rgba(255, 255, 255, 0.7); margin-top: 2px; }
+.vivi-amx-ov-sub { font-size: 13px; color: #B3B3B3; margin-top: 2px; }
 .vivi-amx-ov-close {
   width: 32px; height: 32px; border-radius: 50%;
   border: 0; background: rgba(255, 255, 255, 0.08); color: #fff;
   font-size: 20px; line-height: 1; cursor: pointer;
 }
 .vivi-amx-ov-close:hover { background: rgba(255, 255, 255, 0.16); }
-.vivi-amx-ov-songs { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
-.vivi-amx-ov-song { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; }
+/* editor.md §14 rule 2: one row above the waveforms (the playing song), one below (the next) */
+.vivi-amx-ov-songs { display: flex; align-items: center; min-height: 40px; }
+.vivi-amx-ov-songs.vivi-out { margin-bottom: 8px; }
+.vivi-amx-ov-songs.vivi-in { margin-top: 8px; }
+.vivi-amx-ov-song { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; }
 .vivi-amx-ov-cover {
-  width: 52px; height: 52px; flex: none; border-radius: 8px;
+  width: 40px; height: 40px; flex: none; border-radius: 4px;
   object-fit: cover; background: rgba(255, 255, 255, 0.06);
 }
-.vivi-amx-ov-text { min-width: 0; }
+.vivi-amx-ov-cover[hidden] { display: none; }
+.vivi-amx-ov-text { flex: 1; min-width: 0; }
 .vivi-amx-ov-name, .vivi-amx-ov-artist { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.vivi-amx-ov-name { font-size: 14px; font-weight: 600; }
-.vivi-amx-ov-artist { font-size: 12px; color: rgba(255, 255, 255, 0.65); }
-.vivi-amx-ov-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
-.vivi-amx-ov-tag {
-  font-size: 11px; padding: 1px 7px; border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08); color: rgba(255, 255, 255, 0.85);
+.vivi-amx-ov-name { font-size: 14px; font-weight: 600; color: #fff; }
+.vivi-amx-ov-artist { font-size: 12px; color: #B3B3B3; }
+.vivi-amx-ov-tags { flex: none; display: flex; align-items: center; gap: 10px; }
+.vivi-amx-ov-tag { font-size: 12px; color: #B3B3B3; font-variant-numeric: tabular-nums; }
+/* §14 rule 8: the Camelot pill */
+.vivi-amx-ov-camelot {
+  font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 999px;
+  background: rgba(30, 215, 181, 0.2); color: #1ED7B5; cursor: default;
 }
 .vivi-amx-ov-arrow { flex: none; color: rgba(255, 255, 255, 0.5); font-size: 18px; }
-.vivi-amx-ov-well { position: relative; border-radius: 10px; overflow: hidden; background: #15141c; }
+.vivi-amx-ov-well { position: relative; padding-bottom: 30px; background: transparent; }
+/* §14 rule 6: the round play button on the window; rule 7: the length pill under it */
+.vivi-amx-ov-play {
+  position: absolute; transform: translate(-50%, -50%); width: 40px; height: 40px; border-radius: 50%;
+  border: none; background: #fff; color: #000; font-size: 15px; line-height: 40px; padding: 0; cursor: pointer;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5); transition: transform 0.12s;
+}
+.vivi-amx-ov-play:hover { transform: translate(-50%, -50%) scale(1.06); }
+.vivi-amx-ov-play[hidden], .vivi-amx-ov-pill[hidden] { display: none; }
+.vivi-amx-ov-pill {
+  position: absolute; bottom: 2px; transform: translateX(-50%);
+  appearance: none; -moz-appearance: none; -webkit-appearance: none;
+  background: rgba(255, 255, 255, 0.12); color: #fff; border: none; border-radius: 999px;
+  font: inherit; font-size: 12px; font-weight: 600; padding: 4px 12px; cursor: pointer; text-align: center;
+}
+.vivi-amx-ov-pill option { background: #282828; color: #fff; }
+.vivi-amx-ov-pill:disabled { opacity: 0.4; cursor: default; }
+.vivi-amx-ov-play:focus-visible, .vivi-amx-ov-pill:focus-visible { outline: 2px solid #1ED760; outline-offset: 2px; }
 .vivi-amx-ov-canvas { display: block; width: 100%; height: 220px; }
 .vivi-amx-ov-msg { padding: 48px 16px; text-align: center; color: rgba(255, 255, 255, 0.7); font-size: 13px; }
 .vivi-amx-ov-prog { margin: 8px 2px 0; }
@@ -461,7 +484,7 @@ ytmusic-player-bar:has(ytmusic-player-expanding-menu:not([aria-hidden="true"]):n
   padding: 5px 12px; border-radius: 999px; cursor: pointer;
 }
 .vivi-amx-ov-chip:hover:not(:disabled), .vivi-amx-ov-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); }
-.vivi-amx-ov-chip.vivi-on { background: #ff4b8b; border-color: #ff4b8b; }
+.vivi-amx-ov-chip.vivi-on { background: #fff; border-color: #fff; color: #000; }
 .vivi-amx-ov-chip:disabled, .vivi-amx-ov-btn:disabled { opacity: 0.35; cursor: default; }
 .vivi-amx-ov-chip:focus-visible, .vivi-amx-ov-btn:focus-visible, .vivi-amx-ov-close:focus-visible { outline: 2px solid #3A9BDC; outline-offset: 2px; }
 .vivi-amx-ov-actions { display: flex; align-items: center; gap: 12px; margin-top: 2px; }
@@ -486,7 +509,7 @@ ytmusic-player-bar:has(ytmusic-player-expanding-menu:not([aria-hidden="true"]):n
 .vivi-amx-ov-hint { color: rgba(255, 255, 255, 0.55); }
 .vivi-amx-ov-canvas:active { cursor: grabbing; }
 @media (max-width: 560px) {
-  .vivi-amx-ov-songs { flex-direction: column; align-items: stretch; }
+  .vivi-amx-ov-tags { gap: 6px; }
   .vivi-amx-ov-arrow { display: none; }
   .vivi-amx-ov-canvas { height: 180px; }
 }
