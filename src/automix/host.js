@@ -19,6 +19,9 @@
   const VOCAL_WINDOW_SEC = (958 * 1024) / 44100;   // open-unmix's fixed input, ~22.2 s
   // BitChord's ANALYSIS_VERSION (8), plus ours: a change to either redoes the cache.
   const ANALYSIS_VERSION = 'bc8.v1';
+  // An analysis whose grids, beats, key and vocals came from Apple (apple-analysis.md rule 6)
+  const APPLE_VERSION = ANALYSIS_VERSION + '+apple1';
+  const AppleA = globalThis.__viviAppleAnalysis;
   let worker = null, fitWorker = null;
   const jobs = new Map();   // fileKey -> resolve, for songs analysed here
 
@@ -65,7 +68,7 @@
     return new Promise((resolve) => {
       try {
         const r = d.transaction('analysis').objectStore('analysis').get(id);
-        r.onsuccess = () => resolve(r.result && r.result.analysisVersion === ANALYSIS_VERSION ? r.result : null);
+        r.onsuccess = () => resolve(r.result && (r.result.analysisVersion === ANALYSIS_VERSION || r.result.analysisVersion === APPLE_VERSION) ? r.result : null);
         r.onerror = () => resolve(null);
       } catch { resolve(null); }
     });
@@ -297,7 +300,8 @@
 
   const ANALYSIS_MAX_SEC = 480;
   // BitChord analyzer.ts analyzeOne, from the song's compressed bytes.
-  async function analyzeSong(id, fileKey, bytes, musicVideo) {
+  // apple: { id, durationSec, attrs } from bg-apple-analysis.js, or null (the models only)
+  async function analyzeSong(id, fileKey, bytes, musicVideo, apple) {
     const decodeCtx = new OfflineAudioContext({ numberOfChannels: 2, length: 1, sampleRate: ANALYSIS_SR });
     const buffer = await decodeCtx.decodeAudioData(bytes.slice(0));
     // over 8 minutes: not analysed, and not saved (automix.js ANALYSIS_MAX_SEC; versions.md "Analysis length")
@@ -324,11 +328,23 @@
       const s = durationSec - k * VOCAL_WINDOW_SEC;
       if (s >= 2 * VOCAL_WINDOW_SEC) vocalStarts.push(s);
     }
-    const vocalWindows = vocalStarts.map((s) => {
+    // Apple's analysis in place of both models when its times sit on our copy (apple-analysis.md rules 3-5)
+    let appleWhy = null, fromApple = null;
+    if (apple?.attrs && AppleA) {
+      const check = AppleA.checkOffset(apple.attrs, AppleA.onsetEnvelope(mono22, BEAT_SR), { durationSec, appleDurationSec: apple.durationSec });
+      appleWhy = check.why;
+      if (check.ok) {
+        fromApple = AppleA.toAnalysis(apple.attrs, { offsetSec: check.offsetSec, durationSec, vocalWindows: vocalStarts.map((s) => ({ startSec: s, lengthSec: VOCAL_WINDOW_SEC })) });
+        if (fromApple) fromApple.appleAnalysis = { id: String(apple.id), offsetSec: check.offsetSec, why: check.why };
+        else appleWhy = 'Apple has no beat grid';
+      }
+    }
+    const vocalWindows = fromApple ? [] : vocalStarts.map((s) => {
       const a = Math.round(s * ANALYSIS_SR);
       const b = Math.min(left.length, a + Math.floor(VOCAL_WINDOW_SEC * ANALYSIS_SR));
       return { offsetSec: s, left: left.slice(a, b), right: right.slice(a, b) };
     });
+    if (fromApple) beatWindows.length = 0;
 
     reply({ type: 'progress', fileKey, stage: 'models' });
     if (!worker) throw new Error('analysis worker not running');
@@ -340,10 +356,10 @@
       );
     });
     if (res.type !== 'result' || !res.result) throw new Error(res.message || 'analysis failed');
-    const analysis = { fileKey: id, durationSec, contentEndSec, ...low, ...res.result, musicVideo: !!musicVideo, analysisVersion: ANALYSIS_VERSION };
+    const analysis = { fileKey: id, durationSec, contentEndSec, ...low, ...res.result, ...(fromApple || {}), musicVideo: !!musicVideo, analysisVersion: fromApple ? APPLE_VERSION : ANALYSIS_VERSION };
     reply({ type: 'progress', fileKey, stage: 'saving' });
     await putCached(analysis);
-    return analysis;
+    return appleWhy ? { ...analysis, appleWhy } : analysis;   // (appleWhy only for the log, not saved)
   }
 
   window.addEventListener('message', async (e) => {
@@ -353,7 +369,7 @@
       reply({ type: 'result', fileKey: d.fileKey, result: await getCached(d.id) });
     } else if (d.type === 'analyzeSong') {
       try {
-        reply({ type: 'result', fileKey: d.fileKey, result: await analyzeSong(d.id, d.fileKey, d.bytes, d.musicVideo) });
+        reply({ type: 'result', fileKey: d.fileKey, result: await analyzeSong(d.id, d.fileKey, d.bytes, d.musicVideo, d.apple) });
       } catch (err) {
         reply({ type: 'error', fileKey: d.fileKey, message: String(err?.message || err) });
       }

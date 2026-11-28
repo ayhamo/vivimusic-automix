@@ -88,6 +88,7 @@
       "src/plus/bg-plus.js",
       "src/plus/bg-canvas.js",
       "src/addons/track-matcher.js",
+      "src/automix/bg-apple-analysis.js",
       "src/addons/pick.js",
       "src/addons/client.js",
       "src/addons/file-cache.js",

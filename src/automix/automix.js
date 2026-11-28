@@ -46,8 +46,10 @@
   const adv = () => version >= 2;
   const asVersion = (v) => (v === 3 ? 3 : 2);
   let keyAware = false;   // version 2's key-aware blend length, off unless switched on
+  let useApple = true;    // apple-analysis.md rule 1: Apple Music's analysis in place of the models
   try {
-    chrome.storage.local.get({ automixEnabled: true, automixBars: 'auto', automixVersion: 2, automixKeyAware: false }, (s) => {
+    chrome.storage.local.get({ automixEnabled: true, automixBars: 'auto', automixVersion: 2, automixKeyAware: false, automixAppleAnalysis: true }, (s) => {
+      useApple = s.automixAppleAnalysis !== false;
       enabled = s.automixEnabled !== false;
       barsSetting = s.automixBars === 'auto' ? 'auto' : (Number(s.automixBars) || 8);
       version = asVersion(s.automixVersion);
@@ -59,6 +61,7 @@
       if ('automixBars' in ch) barsSetting = ch.automixBars.newValue === 'auto' ? 'auto' : (Number(ch.automixBars.newValue) || 8);
       if ('automixVersion' in ch) version = asVersion(ch.automixVersion.newValue);
       if ('automixKeyAware' in ch) keyAware = ch.automixKeyAware.newValue === true;
+      if ('automixAppleAnalysis' in ch) useApple = ch.automixAppleAnalysis.newValue !== false;
     });
   } catch { /* extension context gone */ }
   // barsSetting: a number is BitChord web's AutoDJ.transitionBars ("Up to N
@@ -171,6 +174,7 @@
   // Songs over 8 minutes aren't analysed (Laya 1a1f324b; versions.md "Analysis length"): "too long",
   // a status of its own (not a failure, never retried); they mix as songs without an analysis do.
   const ANALYSIS_MAX_SEC = 480;
+  const APPLE_WAIT_MS = 15000;   // the Apple lookup's longest wait (the download runs alongside)
   function request(id, urgent = false, durationSec = null) {
     if (!id || !enabled) return;
     const known = status.get(id);
@@ -229,6 +233,7 @@
     running = false;
   }
 
+  const askHostWhenReady = async (msg) => { await ensureFrame(); return askHost(msg, [], 15000); };
   // A message to the analysis frame, answered by fileKey.
   function askHost(msg, transfer = [], timeoutMs = 180000) {
     const fileKey = msg.id + ':' + (++seq);
@@ -260,11 +265,35 @@
       }
       return cached;
     }
+    const applePending = useApple ? appleAnalysisOf(id) : Promise.resolve(null);   // (alongside the download)
     const { bytes, musicVideo } = await songBytes(id);
+    const apple = await applePending;
     stageOf(id, 'decoding');
-    const result = await askHost({ type: 'analyzeSong', id, bytes, musicVideo }, [bytes]);
+    const result = await askHost({ type: 'analyzeSong', id, bytes, musicVideo, apple }, [bytes]);
     if (!result) throw new Error('analysis failed');
+    if (result.appleAnalysis) log(`analysis of ${id}: from Apple Music's analysis (${result.appleAnalysis.id}, ${result.appleAnalysis.why}, offset ${Math.round(result.appleAnalysis.offsetSec * 1000)} ms)`);
+    else if (result.appleWhy) log(`analysis of ${id}: Apple Music's analysis not used (${result.appleWhy}): our models`);
+    delete result.appleWhy;
     return result;
+  }
+
+  // apple-analysis.md rule 2: the song on Apple and its analysis, from the background
+  // (bg-apple-analysis.js). null: not found or failed, logged; the models then run (rule 7).
+  async function appleAnalysisOf(id) {
+    try {
+      const meta = await songMeta(id);
+      if (!meta?.song) { log(`analysis of ${id}: Apple Music's analysis not looked for (no title)`); return null; }
+      const track = { videoId: id, title: meta.song, artist: meta.artist || '', album: meta.album || '', durationSec: Number(meta.duration) || null };
+      const r = await Promise.race([
+        chrome.runtime.sendMessage({ type: 'VIVI_APPLE_ANALYSIS', track }),
+        new Promise((resolve) => setTimeout(() => resolve({ ok: false, why: 'Apple took too long' }), APPLE_WAIT_MS)),
+      ]);
+      if (!r?.ok) { log(`analysis of ${id}: Apple Music's analysis not used (${r?.why || 'no answer'}): our models`); return null; }
+      return { id: r.id, durationSec: r.durationSec, attrs: r.attrs };
+    } catch (e) {
+      log(`analysis of ${id}: Apple Music's analysis not used (${e?.message || e}): our models`);
+      return null;
+    }
   }
 
   // The decoded song for the loop mix (BitChord analyzer.audioBytes): its
@@ -2924,6 +2953,9 @@
     kickLockAllowed,
     request,
     get: (id) => results.get(id) ?? null,
+    // Best Mix (best-mix.md rule 3): a song's saved analysis without analysing it (null: none), and Apple's for it
+    saved: async (id) => results.get(id) ?? withBarPhase(await askHostWhenReady({ type: 'cached', id }).catch(() => null)) ?? null,
+    appleFor: (id) => appleAnalysisOf(id),
     statusOf: (id) => status.get(id) ?? null,
     progressOf,
     plan,
