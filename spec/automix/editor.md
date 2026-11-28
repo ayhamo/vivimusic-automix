@@ -672,42 +672,57 @@ mix imported from Spotify should do the same. Functions on the PC: `LOOP_BEATS`,
 
 Asked for 2026-11-28 (master relaying the user: "can we change automix overview to be like sptoify?
 in terms of theme, but keey the legend below?", then "all 3, use camelot keys, extension writes spec
-first"). From the user's screenshot of Spotify's mix editor. Only the look changes: every control,
-rule and number of §1-§13 stays as it is, and so does what the overview reads from the planner.
+first"). Revised the same day after the user saw it ("its nicer, but i wanted like sptoify more, like
+coloring and so on"): every colour below is sampled from two screenshots of Spotify's editor in the
+research folder (`spotify-mixes/looping-16beat-heavenly-6.png`, `styles/eq-15-bass-fade-out.png`).
+Only the look changes: every control, rule and number of §1-§13 stays as it is, and so does what
+the overview reads from the planner.
 
-1. **[all] The card.** One dark rounded card holds the drawing: background `#181818`, corners 16 px
-   (the phone: 16 dp), no border. Text white; secondary text `#B3B3B3`.
+1. **[all] The card.** One dark rounded card holds the drawing: background `#121212` (Spotify's
+   editor screen), corners 16 px (the phone: 16 dp), no border. Text white; secondary text
+   `#B3B3B3`. Spotify's own font (Spotify Mix) is not ours to ship: the card uses the system sans
+   (as now).
 2. **[all] The song rows.** The playing song's row sits above the waveforms, the next song's below
    them (not side by side). Each row: the cover (40 px, corners 4 px), then the title (white, one
    line, cut with an ellipsis) over the artist (`#B3B3B3`); at the row's right end, in this order,
    the BPM ("124 BPM", `#B3B3B3`), the key badge (rule 8) and the duration (m:ss, `#B3B3B3`). A song
    not yet analysed shows no BPM and no badge; "Nothing queued" when there is no next song.
-3. **[all] The waveforms.** The two songs' waveforms stacked, the playing song's on top, each in the
-   three bands it has now (low `#2E45E6`, mid `#E08B35`, high `#F1DDC4`). Outside the mix window both
-   are dimmed to 32% (as now). No grey well behind them: the card's own background.
+3. **[all] The waveforms.** The two songs' waveforms stacked, the playing song's on top, each drawn
+   as Spotify draws it: the three bands as filled shapes mirrored about the song's centre line,
+   always in the same order back to front, low `#1432B4` (deep blue), then mid `#844C1A` (brown)
+   with its outer 1 px edge `#C68434` (orange), then high `#CBC3B3` (warm grey) in front. The parts
+   of each song that are not heard are dimmed to 25%: the playing song after the window, the next
+   song before it. The playing song before the window and the next song after it stay in full
+   colour (Spotify's editor does the same). No grey well behind them: the card's own background.
 4. **[all] The mix window.** A lighter rounded box over both waveforms, from the mix's start to its
-   end: fill white at 8%, a 1 px border white at 18%, corners 8 px. The beat grid inside it only
-   (bar lines white 14%, beats 6%). No blue frame.
-5. **[all] The lanes.** Thin lines (1.5 px; the phone 1.5 dp), drawn over the waveforms inside the
-   window, in these colours (the legend uses the same):
+   end: fill white at 7.5% (`#252525` on the card), corners 8 px, no border. The beat grid inside it
+   only, faint as Spotify's: bar lines white 6%, beats white 3%. No blue frame.
+5. **[all] The lanes.** Lines 2.5 px wide (the phone 2.5 dp), drawn over the waveforms inside the
+   window, each song's in its own half (top of the half = 1, bottom = 0), in Spotify's lane colours
+   (the legend uses the same):
 
    | Lane | Colour |
    |---|---|
-   | Volume | blue `#4C8DFF` |
-   | EQ (bass, mid, high) | pink `#FF6FB5` |
-   | Filter (`effect`: low-pass, high-pass, noise) | white `#FFFFFF`, its sweep a straight diagonal where the curve is one |
-   | Effects (echo, reverb, delay sends) | yellow `#F5C542` |
-   | Looping | green `#5FD39A` |
+   | Volume | sky blue `#41ADDF` |
+   | EQ (bass, mid, high) | yellow `#FFD035` |
+   | Filter (`effect`: low-pass, high-pass, noise) | pink `#EF97FF`, its sweep a straight diagonal where the curve is one |
+   | Effects (echo, reverb, delay sends) | grey-white `#DADADA` |
+   | Looping | orange `#FFA500` |
 
-   Point editing (§10) draws its points in the lane's colour, as now.
-6. **[all] The play button.** A round button (40 px, white, a black ▶) centred on the mix window,
-   between the two waveforms. It is the Preview of §6 (it seeks as Preview does). While the mix
-   plays, or while the preview plays toward it, it shows ■ and pauses the player. Where the overview
-   has no Preview (nothing editable), it is not shown. The separate "▶ Preview" button goes.
-7. **[all] The length pill.** Under the window, centred on it: a pill "{N} bars ▾" (Loop: the loop's
-   total bars; Auto: "Auto · {N} bars ▾"), background white at 12%, white text. It opens the length
-   choices of §6 (Auto, 2, 4, 8, 16, 32); picking one is the same edit as before. The separate
-   Length chip row goes. A crossfade-style plan with no bars shows "{D} s" and opens the same list.
+   A lane with more than one curve (EQ's bass, mid and high; the filter's low-pass and high-pass;
+   the three sends) draws its first curve solid and the others in the same colour at lower opacity,
+   as now. Point editing (§10) draws each point as a 10 px circle filled with the card's colour and
+   ringed 2.5 px in the lane's colour (Spotify's handles); the dragged point filled white.
+6. **[all] The play button.** A rounded-rectangle button (44 x 30 px, corners 12 px, background
+   `#464646`, a white ▶; ■ while it stops) centred on the mix window, between the two waveforms. It
+   is the Preview of §6 (it seeks as Preview does). While the mix plays, or while the preview plays
+   toward it, it shows ■ and pauses the player. Where the overview has no Preview (nothing
+   editable), it is not shown. The separate "▶ Preview" button goes.
+7. **[all] The length pill.** Centred on the window's bottom edge, half over it: a pill
+   "{N} bars ⌄" (Loop: the loop's total bars; Auto: "Auto · {N} bars ⌄"), background `#393838`,
+   white text. It opens the length choices of §6 (Auto, 2, 4, 8, 16, 32); picking one is the same
+   edit as before. The separate Length chip row goes. A crossfade-style plan with no bars shows
+   "{D} s" and opens the same list.
 8. **[all] Camelot keys.** Wherever the overview shows a song's key it shows its Camelot code in a
    teal pill (background `#1ED7B5` at 20%, text `#1ED7B5`, e.g. "2B"); the key's name ("F# major")
    is the pill's tooltip (the phone: its content description). A display mapping only: the
@@ -730,10 +745,20 @@ rule and number of §1-§13 stays as it is, and so does what the overview reads 
    | A | 11B | F# / Gb | 11A |
    | E | 12B | C# / Db | 12A |
 
-9. **[all] The playhead.** A 2 px vertical line in green `#1ED760` across both waveforms (white
-   before). The clock text ("Mix in 0:12", "Mixing · 0:03 / 0:16") stays in the legend row.
+9. **[all] The playhead.** A 2.5 px vertical line in green `#1ED760` across both waveforms. The
+   clock text ("Mix in 0:12", "Mixing · 0:03 / 0:16") stays in the legend row.
 10. **[all] The legend stays under the card's drawing**, as now: Low, Mid, High, Volume, EQ,
-    Filter, Effects, each swatch in rule 3's and rule 5's colours, then the clock. The progress row
-    (§11) stays between the drawing and the legend. The controls below (presets, Customize, beat
-    match, window, Lock, Reset, mix files, queue) keep their places and wording, restyled to the
-    card's colours.
+    Filter, Effects, then the clock. The band swatches are squares in rule 3's colours (mid: its
+    orange edge colour, the one that reads at swatch size); the lane swatches are Spotify's short
+    vertical bars (3 x 12 px, rounded) in rule 5's colours, as in Spotify's lane list. The progress
+    row (§11) stays between the drawing and the legend. The controls below (presets, Customize,
+    beat match, window, Lock, Reset, mix files, queue) keep their places and wording, restyled to
+    the card's colours: chips are Spotify's rounded rectangles (corners 8 px, background `#2A2A2A`,
+    no border; the chosen one white with black text), and each lane row in Customize leads with its
+    vertical bar.
+11. **[all] What does not match Spotify**, and why: the font (Spotify Mix is Spotify's own); the
+    editor being a full screen with Save and ⋮ (here it is a card over the player, saving as it is
+    edited, §1); the looping lane's orange blocks over the window (§13: the looping lane is a shape
+    only and is not drawn here; its colour shows in the Customize row); the waveform's exact
+    filled envelope (ours is drawn in columns 2 px wide from our own 3-band split, so the shapes
+    differ in detail even in the same colours).
