@@ -21,10 +21,12 @@
   'use strict';
   if (window.__viviAutomixOverview) return;
 
-  const COLORS = { low: '#2E45E6', mid: '#E08B35', high: '#F1DDC4', frame: '#3A9BDC', playhead: '#1ED760' };
-  const OUTSIDE_ALPHA = 0.32;      // audio outside the mix
+  // editor.md §14 rule 3: Spotify's band colours (the mid band brown with an orange edge)
+  const COLORS = { low: '#1432B4', mid: '#844C1A', midEdge: '#C68434', high: '#CBC3B3', frame: '#3A9BDC', playhead: '#1ED760' };
+  const OUTSIDE_ALPHA = 0.25;      // audio that is not heard (§14 rule 3)
   const BANDS = ['low', 'mid', 'high'];
   const FR = 40;                   // waveform columns per second of song
+  const HOLD = 2;                  // frames each side a column's peak holds (50 ms: Spotify's solid envelope, editor.md §14 rule 3)
   const DECODE_SR = 22050;
   // editor.md §2-§4, §7
   // Spotify's preset row in its order (editor.md §2), then this app's Loop
@@ -51,7 +53,7 @@
   // editor.md §13: the playing song loops its first N beats of the window (a shape only, never drawn)
   LANE_OPTIONS.looping = [['none', 'None'], ['loop1', '1 beat loop'], ['loop2', '2 beat loop'], ['loop4', '4 beat loop'], ['loop8', '8 beat loop'], ['loop16', '16 beat loop']];
   // editor.md §14 rule 5: Spotify's lane colours (the legend's too)
-  const LANE_COLORS = { volume: '#4C8DFF', eq: '#FF6FB5', effect: '#FFFFFF', fx: '#F5C542', looping: '#5FD39A' };
+  const LANE_COLORS = { volume: '#41ADDF', eq: '#FFD035', effect: '#EF97FF', fx: '#DADADA', looping: '#FFA500' };
   // editor.md §14 rule 8: a key's Camelot code, for an analysis with a key name and no camelot field
   const PITCH = { c: 0, 'b#': 0, 'c#': 1, db: 1, d: 2, 'd#': 3, eb: 3, e: 4, fb: 4, f: 5, 'e#': 5, 'f#': 6, gb: 6, g: 7, 'g#': 8, ab: 8, a: 9, 'a#': 10, bb: 10, b: 11, cb: 11 };
   const CAMELOT_MAJOR = [8, 3, 10, 5, 12, 7, 2, 9, 4, 11, 6, 1], CAMELOT_MINOR = [5, 12, 7, 2, 9, 4, 11, 6, 1, 8, 3, 10];
@@ -277,8 +279,8 @@
     const legend = el('div', 'vivi-amx-ov-legend');
     for (const [k, t] of [['low', 'Low'], ['mid', 'Mid'], ['high', 'High'], ['volume', 'Volume'], ['eq', 'EQ'], ['effect', 'Filter'], ['fx', 'Effects']]) {
       const i = el('span', 'vivi-amx-ov-key');
-      const sw = el('i');
-      sw.style.background = COLORS[k] || LANE_COLORS[k];
+      const sw = el('i', LANE_COLORS[k] ? 'vivi-bar' : '');
+      sw.style.background = k === 'mid' ? COLORS.midEdge : COLORS[k] || LANE_COLORS[k];
       i.append(sw, document.createTextNode(t));
       legend.append(i);
     }
@@ -809,9 +811,9 @@
       g.lineTo(x1, xy[xy.length - 1][1]);
       g.stroke();
       xy.forEach(([x, y], i) => {
-        g.fillStyle = pdrag && pdrag.side === side && pdrag.i === i ? '#fff' : LANE_COLORS[lane];
-        g.beginPath(); g.arc(x, y, 4, 0, Math.PI * 2); g.fill();
-        g.strokeStyle = '#15141c'; g.lineWidth = 1; g.stroke();
+        g.fillStyle = pdrag && pdrag.side === side && pdrag.i === i ? '#fff' : '#121212';
+        g.beginPath(); g.arc(x, y, 5, 0, Math.PI * 2); g.fill();
+        g.strokeStyle = LANE_COLORS[lane]; g.lineWidth = 2.5; g.stroke();
       });
     }
     g.restore();
@@ -1051,8 +1053,8 @@
     for (const o of pill.options) {
       const v = Number(o.value);
       o.disabled = isLoop && v !== 0;
-      if (!v) setIf(o, 'textContent', shown ? `Auto · ${shown} bars ▾` : s?.D ? `Auto · ${s.D.toFixed(1)} s ▾` : 'Auto ▾');
-      else setIf(o, 'textContent', `${v} bars${v === (ov.bars || 0) ? ' ▾' : ''}`);
+      if (!v) setIf(o, 'textContent', shown ? `Auto · ${shown} bars` : s?.D ? `Auto · ${s.D.toFixed(1)} s` : 'Auto');
+      else setIf(o, 'textContent', `${v} bars`);
     }
     if (document.activeElement !== pill) setIf(pill, 'value', String(ov.bars || 0));
     pill.disabled = !s?.toId || preset === 'none';
@@ -1173,7 +1175,7 @@
       else {
         const x = X(s.at);
         g.fillStyle = COLORS.playhead;   // editor.md §14 rule 9
-        g.fillRect(Math.round(x) - 1, 4, 2, h - 8);
+        g.fillRect(x - 1.25, 4, 2.5, h - 8);
         clock = s.at < 0 ? `Mix in ${fmt(-s.at)}` : s.at <= s.D ? `Mixing · ${fmt(s.at)} / ${fmt(s.D)}` : '';
       }
     }
@@ -1196,12 +1198,12 @@
     const L = lanes(s);
     // editor.md §14 rule 4: the mix window, a lighter rounded box over both songs, its beat grid inside it
     const fx0 = X(0), fx1 = X(s.D);
-    g.fillStyle = 'rgba(255,255,255,0.08)';
+    g.fillStyle = 'rgba(255,255,255,0.075)';
     roundRect(g, fx0, 2, fx1 - fx0, h - 4, 8);
     g.fill();
     for (const b of beatsOf(s, 0, s.D)) {
       const x = Math.round(X(b.t)) + 0.5;
-      g.strokeStyle = `rgba(255,255,255,${b.bar ? 0.14 : 0.06})`;
+      g.strokeStyle = `rgba(255,255,255,${b.bar ? 0.06 : 0.03})`;
       g.beginPath(); g.moveTo(x, 2); g.lineTo(x, h - 2); g.stroke();
     }
     // waveforms
@@ -1219,13 +1221,26 @@
         if (tt == null || tt < 0) continue;
         const i = Math.floor(tt * wv.fr);
         if (i < 0 || i >= wv.mid.length) continue;
-        g.globalAlpha = t < 0 || t > s.D ? OUTSIDE_ALPHA : 1;
-        // loudest band first, so the quieter ones show in front of it
-        const bands = BANDS.map((b) => [b, wv[b][i] * half]).sort((p, q) => q[1] - p[1]);
-        for (const [band, a] of bands) {
+        // the loudest moment of the time the column covers, so the shape is a solid envelope as Spotify's (§14 rule 3)
+        const tt1 = maps[lane](T(x + step));
+        const i1 = tt1 == null ? i : Math.min(wv.mid.length - 1, Math.max(i, Math.ceil(tt1 * wv.fr) - 1));
+        const peak = (band) => { let m = 0; for (let j = Math.max(0, i - HOLD); j <= Math.min(wv[band].length - 1, i1 + HOLD); j++) if (wv[band][j] > m) m = wv[band][j]; return m; };
+        // dimmed where it is not heard: the playing song after the window, the next song before it
+        g.globalAlpha = (lane === 0 ? t > s.D : t < 0) ? OUTSIDE_ALPHA : 1;
+        // Spotify's order, back to front: low, mid (brown, its outer 1 px orange), high
+        for (const band of BANDS) {
+          const a = peak(band) * half;
           if (a < 0.5) continue;
-          g.fillStyle = COLORS[band];
-          g.fillRect(x, yMid - a, step - 0.5, a * 2);
+          if (band === 'mid') {
+            g.fillStyle = COLORS.midEdge;
+            g.fillRect(x, yMid - a, step, a * 2);
+            if (a <= 1) continue;
+            g.fillStyle = COLORS.mid;
+            g.fillRect(x, yMid - a + 1, step, a * 2 - 2);
+          } else {
+            g.fillStyle = COLORS[band];
+            g.fillRect(x, yMid - a, step, a * 2);
+          }
         }
       }
       g.globalAlpha = 1;
@@ -1233,7 +1248,7 @@
     // faders
     const faders = [L.gOut, L.gIn];
     g.strokeStyle = LANE_COLORS.volume;
-    g.lineWidth = 1.5;
+    g.lineWidth = 2.5;   // editor.md §14 rule 5
     for (let lane = 0; lane < 2; lane++) {
       const y0 = top[lane] + laneH - 1, span = laneH - 4;
       g.beginPath();
@@ -1253,8 +1268,8 @@
         if (!pts?.length) return;
         const y0 = top[k] + 2, span = laneH - 6;
         g.strokeStyle = color;
-        g.lineWidth = 1.5;   // editor.md §14 rule 5: thin lines
-        g.setLineDash(geo ? [4, 3] : []);
+        g.lineWidth = 2.5;   // editor.md §14 rule 5
+        g.setLineDash([]);   // §14 rule 5: solid, as Spotify's
         g.beginPath();
         for (let x = Math.max(0, Math.floor(fx0)); x <= Math.min(w, Math.ceil(fx1)); x += 2) {
           const y = y0 + (1 - toY(at(pts, T(x), geo))) * span;
@@ -1279,11 +1294,7 @@
       }
       g.setLineDash([]);
     }
-    // the window's border (§14 rule 4; the length is the pill under it, rule 7)
-    g.strokeStyle = 'rgba(255,255,255,0.18)';
-    g.lineWidth = 1;
-    roundRect(g, fx0 + 0.5, 2.5, fx1 - fx0 - 1, h - 5, 8);
-    g.stroke();
+    // (no border on the window: §14 rule 4)
     return layer;
   }
   function roundRect(g, x, y, w, h, r) {
