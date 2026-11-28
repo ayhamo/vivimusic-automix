@@ -709,10 +709,11 @@ the overview reads from the planner.
    | Effects (echo, reverb, delay sends) | grey-white `#DADADA` |
    | Looping | orange `#FFA500` |
 
-   A lane with more than one curve (EQ's bass, mid and high; the filter's low-pass and high-pass;
-   the three sends) draws its first curve solid and the others in the same colour at lower opacity,
-   as now. Point editing (§10) draws each point as a 10 px circle filled with the card's colour and
-   ringed 2.5 px in the lane's colour (Spotify's handles); the dragged point filled white.
+   Every lane is a solid line, as Spotify draws them (the filter's dashes go). A lane with more
+   than one curve (EQ's bass, mid and high; the filter's low-pass and high-pass; the three sends)
+   draws its first curve at full colour and the others in the same colour at lower opacity, as now.
+   Point editing (§10) draws each point as a 10 px circle filled with the card's colour and ringed
+   2.5 px in the lane's colour (Spotify's handles); the dragged point filled white.
 6. **[all] The play button.** A rounded-rectangle button (44 x 30 px, corners 12 px, background
    `#464646`, a white ▶; ■ while it stops) centred on the mix window, between the two waveforms. It
    is the Preview of §6 (it seeks as Preview does). While the mix plays, or while the preview plays
@@ -760,5 +761,6 @@ the overview reads from the planner.
     editor being a full screen with Save and ⋮ (here it is a card over the player, saving as it is
     edited, §1); the looping lane's orange blocks over the window (§13: the looping lane is a shape
     only and is not drawn here; its colour shows in the Customize row); the waveform's exact
-    filled envelope (ours is drawn in columns 2 px wide from our own 3-band split, so the shapes
-    differ in detail even in the same colours).
+    filled envelope (ours is drawn in columns 2 px wide, each the loudest moment of the time it
+    covers and 50 ms each side of it, from our own 3-band split, so the shapes differ in detail even in the same colours, and
+    a song's lows show less blue than Spotify's split gives it).
