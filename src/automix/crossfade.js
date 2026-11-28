@@ -429,6 +429,7 @@
     const BM = window.__viviBestMix, A = window.__viviAutomix;
     if (!BM || !A) return { ok: false, why: 'Best Mix is not loaded' };
     if (bestMixBusy) return { ok: false, why: 'Best Mix is already sorting' };
+    if (live) return { ok: false, why: 'a mix is playing' };   // (rewriting the queue would end it: rule 1)
     bestMixBusy = true;
     try {
       const q = await askPage({ type: 'queue-upcoming' });
@@ -466,10 +467,19 @@
   }
   async function restoreOrder() {
     if (!bestMixUndo) return { ok: false, why: 'nothing to restore' };
+    if (bestMixBusy) return { ok: false, why: 'Best Mix is sorting' };
+    if (live) return { ok: false, why: 'a mix is playing' };
     const q = await askPage({ type: 'queue-upcoming' });
     if (!q.ok) return { ok: false, why: q.why };
-    // the songs it moved, back in their old order; songs added since stay after them (rule 1)
-    const w = await askPage({ type: 'queue-order', ids: bestMixUndo.ids, restore: true });
+    // offered until the queue is replaced (rule 1): fewer than half of the songs are still in it
+    const have = new Set([q.current, ...q.ids]);
+    if (bestMixUndo.ids.filter((id) => have.has(id)).length * 2 < bestMixUndo.ids.length) {
+      bestMixUndo = null;
+      return { ok: false, why: 'the queue was replaced' };
+    }
+    // the songs it moved, back in their old order; songs added since stay after them (rule 1). The song
+    // that played then leads them, so after going back a song it is not left at the end.
+    const w = await askPage({ type: 'queue-order', ids: [bestMixUndo.current, ...bestMixUndo.ids], restore: true });
     if (!w.ok) return { ok: false, why: w.why };
     bestMixUndo = null;
     return { ok: true, text: 'Best Mix: the queue is back in its old order' };
@@ -698,10 +708,16 @@
     if (!live) return;
     e.preventDefault();
     e.stopImmediatePropagation();
+    pauseMix();
+  }
+  // (also the overview's ■, editor.md §14 rule 6: its click is not the user's own, so the listener above skips it)
+  function pauseMix() {
+    if (!live) return false;
     if (deck) deck.held = false;   // (cancelling a hold would press play first)
     post({ type: 'pause' });
     live.gateDelay = 0.4;          // the player's gate comes back once it has paused, not over its last moment
     abortLive('paused by you');
+    return true;
   }
   document.addEventListener('click', (e) => {
     // .play-pause-button: the wide bar's #play-pause-button and the narrow layout's #play-pause-button-mweb
@@ -3426,13 +3442,14 @@
 
   window.__viviCrossfade = {
     active: () => !!live,
+    pauseMix,
     overview: overviewSnapshot,
     setPairPick,
     importPairPicks,
     queueSongs,
     bestMix,
     restoreOrder,
-    canRestoreOrder: () => !!bestMixUndo,
+    canRestoreOrder: () => !!bestMixUndo && !bestMixBusy,
     // editor.md §11 rule 6: the addon deck's take-over of song `id`: 'switching' until it is heard, then 'done'
     addonTakeover: (id) => (sdeck?.addon && sdeck.addonId === id ? (sdeck.audible ? 'done' : 'switching') : null),
     pairPicksAll: () => JSON.parse(JSON.stringify(pairPicks)),

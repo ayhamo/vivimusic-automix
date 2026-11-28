@@ -437,7 +437,6 @@ ytmusic-player-bar:has(ytmusic-player-expanding-menu:not([aria-hidden="true"]):n
   font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 999px;
   background: rgba(30, 215, 181, 0.2); color: #1ED7B5; cursor: default;
 }
-.vivi-amx-ov-arrow { flex: none; color: rgba(255, 255, 255, 0.5); font-size: 18px; }
 .vivi-amx-ov-well { position: relative; padding-bottom: 16px; background: transparent; }
 /* §14 rule 6: Spotify's rounded play button on the window; rule 7: the length pill on its bottom edge */
 .vivi-amx-ov-play {
@@ -446,10 +445,9 @@ ytmusic-player-bar:has(ytmusic-player-expanding-menu:not([aria-hidden="true"]):n
   transition: transform 0.12s, background-color 0.12s;
 }
 .vivi-amx-ov-play:hover { background: #555; }
-.vivi-amx-ov-play:hover { transform: translate(-50%, -50%) scale(1.06); }
 .vivi-amx-ov-play[hidden], .vivi-amx-ov-pill[hidden] { display: none; }
 .vivi-amx-ov-pill {
-  position: absolute; top: 218px; transform: translate(-50%, -50%);   /* the canvas' window ends 2 px above its 220 px foot */
+  position: absolute; transform: translate(-50%, -50%);   /* top: set by the drawing, on the window's bottom edge */
   appearance: none; -moz-appearance: none; -webkit-appearance: none;
   /* the chevron (⌄) drawn as Spotify's thin one, beside the text */
   background: #393838 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%23fff' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 10px center / 12px 12px;
@@ -492,12 +490,12 @@ ytmusic-player-bar:has(ytmusic-player-expanding-menu:not([aria-hidden="true"]):n
 .vivi-amx-ov-chip:hover:not(:disabled), .vivi-amx-ov-btn:hover:not(:disabled) { background: #333; }
 .vivi-amx-ov-chip.vivi-on { background: #fff; border-color: #fff; color: #000; }
 .vivi-amx-ov-chip:disabled, .vivi-amx-ov-btn:disabled { opacity: 0.35; cursor: default; }
-.vivi-amx-ov-chip:focus-visible, .vivi-amx-ov-btn:focus-visible, .vivi-amx-ov-close:focus-visible { outline: 2px solid #3A9BDC; outline-offset: 2px; }
+.vivi-amx-ov-chip:focus-visible, .vivi-amx-ov-btn:focus-visible, .vivi-amx-ov-close:focus-visible { outline: 2px solid #1ED760; outline-offset: 2px; }
 .vivi-amx-ov-actions { display: flex; align-items: center; gap: 12px; margin-top: 2px; }
 .vivi-amx-ov-note { font-size: 12px; color: rgba(255, 255, 255, 0.6); }
 .vivi-amx-ov-label { width: 72px; }
 .vivi-amx-ov-actions { flex-wrap: wrap; }
-.vivi-amx-ov-btn.vivi-on { background: rgba(255, 255, 255, 0.14); }
+.vivi-amx-ov-btn.vivi-on { background: #fff; color: #000; }   /* §14 rule 10: the chosen one white */
 .vivi-amx-ov-badge { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: #A779FF; color: #fff; }
 .vivi-amx-ov-badge[hidden] { display: none; }
 .vivi-amx-ov-custom { margin-left: 82px; font-size: 12px; color: rgba(255, 255, 255, 0.75); }
@@ -505,18 +503,17 @@ ytmusic-player-bar:has(ytmusic-player-expanding-menu:not([aria-hidden="true"]):n
 .vivi-amx-ov-custom summary { cursor: pointer; width: max-content; }
 .vivi-amx-ov-lane { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
 .vivi-amx-ov-lane i { display: inline-block; }
-.vivi-amx-ov-lane select { margin-left: auto; min-width: 210px; background: #1f1c2a; color: #fff; border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 8px; padding: 3px 6px; font: inherit; }
+.vivi-amx-ov-lane select { margin-left: auto; min-width: 210px; background: #2A2A2A; color: #fff; border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 8px; padding: 3px 6px; font: inherit; }
 .vivi-amx-ov-canvas { cursor: grab; touch-action: none; }
 .vivi-amx-ov-draw { margin-left: 82px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: rgba(255, 255, 255, 0.75); }
 .vivi-amx-ov-draw[hidden], .vivi-amx-ov-draw .vivi-amx-ov-chip[hidden] { display: none; }
 .vivi-amx-ov-draw .vivi-amx-ov-label { width: auto; }
 .vivi-amx-ov-repeat { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.vivi-amx-ov-repeat input { width: 64px; background: #1f1c2a; color: #fff; border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 8px; padding: 3px 6px; font: inherit; }
+.vivi-amx-ov-repeat input { width: 64px; background: #2A2A2A; color: #fff; border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 8px; padding: 3px 6px; font: inherit; }
 .vivi-amx-ov-hint { color: rgba(255, 255, 255, 0.55); }
 .vivi-amx-ov-canvas:active { cursor: grabbing; }
 @media (max-width: 560px) {
   .vivi-amx-ov-tags { gap: 6px; }
-  .vivi-amx-ov-arrow { display: none; }
   .vivi-amx-ov-canvas { height: 180px; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -584,7 +581,7 @@ ytmusic-player-bar .thumbnail-image-wrapper:has(> .vivi-addon-art-badge) { posit
   7% { box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.95), 0 0 6px 1px rgba(255, 255, 255, 0.35); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .vivi-addon-badge[data-kind], .vivi-addon-badge[data-kind] .vivi-addon-badge-label, .vivi-addon-badge[data-kind] svg, .vivi-addon-art-badge { animation: none; }
+  .vivi-addon-badge[data-kind], .vivi-addon-badge[data-kind] .vivi-addon-badge-label, .vivi-addon-badge[data-kind] svg, .vivi-addon-art-badge, .vivi-addon-art-badge[data-kind] { animation: none; }   /* ([data-kind]: as specific as the rules that start them) */
   .vivi-addon-badge[data-kind="lossless"] .vivi-addon-badge-label { background-size: 0 0, 100% 100%; }
 }
 /* lyrics-ui.js: YT Music's own tab content hidden under our lyrics panel (an attribute, never its inline display) */
