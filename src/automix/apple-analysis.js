@@ -202,7 +202,7 @@
 
   /** §5.5: Apple's vocal activity as our vocal mask, over the windows given (host.js's vocal windows). */
   function vocalsOf(attrs, offsetSec, windows) {
-    if (!Array.isArray(attrs?.vocalActivity)) return [];
+    if (!Array.isArray(attrs?.vocalActivity)) return null;   // (none: our vocal model's mask, §5.8)
     const spans = attrs.vocalActivity.map((s) => ({ a: s.startInMilliseconds / 1000 + offsetSec, b: s.endInMilliseconds / 1000 + offsetSec, v: VOCAL_LEVEL[s.strength] ?? 0 })).filter((s) => s.b > s.a);
     return windows.map(({ startSec, lengthSec }) => {
       const curve = [];
@@ -236,7 +236,27 @@
     };
   }
 
-  const api = { onsetEnvelope, comb, checkOffset, toAnalysis, fitGrid, keyOf, vocalsOf, beatsOf, barsOf,
+  /** §5.8: which of our models still run: the fields Apple gives none of. */
+  function missing(fromApple, durationSec) {
+    const long = durationSec > BEAT_WINDOW_SEC;
+    return {
+      beats: fromApple.headBeats == null || (long && (fromApple.tailGrid == null || fromApple.tailBeats == null)),
+      vocals: fromApple.vocals == null,
+    };
+  }
+
+  /** §5.8: Apple's fields over ours, each one Apple gives none of left as ours (the key's three fields together). */
+  function merge(ours, fromApple) {
+    const out = { ...ours };
+    for (const [k, v] of Object.entries(fromApple)) {
+      if (k === 'keyName' || k === 'camelot' || k === 'keyConfidence') continue;
+      if (v != null) out[k] = v;
+    }
+    if (fromApple.keyName != null) Object.assign(out, { keyName: fromApple.keyName, camelot: fromApple.camelot, keyConfidence: fromApple.keyConfidence });
+    return out;
+  }
+
+  const api = { onsetEnvelope, comb, checkOffset, toAnalysis, missing, merge, fitGrid, keyOf, vocalsOf, beatsOf, barsOf,
     consts: { ENV_STEP_SEC, NEAR_SEC, SHIFT_RATIO, AGREE_SEC, MAX_DURATION_GAP_SEC, KEY_CONFIDENCE, VOCAL_LEVEL } };
   globalThis.__viviAppleAnalysis = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
