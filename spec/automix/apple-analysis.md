@@ -105,9 +105,16 @@ Functions on the PC: `onsetEnvelope`, `checkOffset`, `toAnalysis` in `src/automi
       sub-bass, the chroma, the loudness curve, the energy curve and intro/outro.
    7. `appleAnalysis`: `{ id, offsetSec, why }`, the Apple song id, the offset of rule 4 and its step
       ("on Apple's times", "moved", "Apple's own times"). Absent: the app's own models made it.
+   8. **A field Apple doesn't give keeps ours** (the user, 2026-11-28). Where 1-5 give none (null or
+      missing: no usable key, too few beats for `tailGrid` or a beat track, no `vocalActivity`), the
+      field is our model's: the key is always measured; the beat model runs on the song's beat windows
+      when `headBeats`, or (a song over 59 s) `tailGrid` or `tailBeats`, is none; the vocal model on
+      its windows when `vocals` is none. The key's three fields (`keyName`, `camelot`,
+      `keyConfidence`) go together. A field none of them gives stays none (`tailBeats` of a song of
+      59 s or less). `appleAnalysis` is kept: the grid is Apple's.
 
 6. **[all] Saved like any analysis.** Under the song's video id, with the app's analysis version
-   plus `+apple1` (extension `bc8.v1+apple1`). A later change to rule 3, 4 or 5 raises that number,
+   plus `+apple2` (extension `bc8.v1+apple2`; `+apple1` before rule 5.8). A later change to rule 3, 4 or 5 raises that number,
    which redoes only the songs Apple's analysis made.
 
 7. **[all] Failures are quiet.** No token, no network, a song not found, no analysis, a refused

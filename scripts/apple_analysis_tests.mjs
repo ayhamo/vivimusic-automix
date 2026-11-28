@@ -60,5 +60,14 @@ for (const c of cases.vocals) {
   for (const [t, v] of c.expect.at) check(`${c.name}: at ${t} s`, near(w.curve[Math.round((t - c.window.startSec) * w.fps)], v, 1e-9), `${w.curve[Math.round((t - c.window.startSec) * w.fps)]}, expected ${v}`);
 }
 
+for (const c of cases.merge || []) {
+  const ours = c.ours === 'ours-short' ? cases.mergeOursShort : cases.mergeOurs;
+  const miss = A.missing(c.apple, c.durationSec);
+  check(`${c.name}: models that run`, miss.beats === c.expect.missing.beats && miss.vocals === c.expect.missing.vocals, JSON.stringify(miss));
+  const m = A.merge(ours, c.apple);
+  const got = { bpm: m.bpm, keyName: m.keyName, camelot: m.camelot ? m.camelot.num + m.camelot.letter : null, keyConfidence: m.keyConfidence, tailBeatsBpm: m.tailBeats?.bpm ?? null, vocal0: m.vocals?.[0]?.curve[0] };
+  for (const [k, v] of Object.entries(c.expect.fields)) check(`${c.name}: ${k}`, got[k] === v, `${got[k]}, expected ${v}`);
+}
+
 console.log(`apple analysis cases: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
