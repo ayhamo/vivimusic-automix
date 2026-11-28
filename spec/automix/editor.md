@@ -1,6 +1,6 @@
 # Transition editor
 
-The Automix overview grows into an editor: presets, five lanes (volume, EQ, effect, Effects: §12, Looping: §13), a draggable
+The Automix overview grows into an editor (its look: §14): presets, five lanes (volume, EQ, effect, Effects: §12, Looping: §13), a draggable
 transition window and a beat-match mode. The phone and the extension build the same editor from this
 file. The user's edits are saved per pair as an **override** (`override.schema.json`); the planner
 turns an override into a plan whose `curves` (plan.schema.json) both engines play.
@@ -667,3 +667,73 @@ mix imported from Spotify should do the same. Functions on the PC: `LOOP_BEATS`,
 
 5. **[each app] In the editor:** a "Looping" dropdown under Customize after Effects, with None and
    Loop 1, 2, 4, 8 and 16 beats, and no Draw….
+
+## 14. The look (Spotify's mix editor)
+
+Asked for 2026-11-28 (master relaying the user: "can we change automix overview to be like sptoify?
+in terms of theme, but keey the legend below?", then "all 3, use camelot keys, extension writes spec
+first"). From the user's screenshot of Spotify's mix editor. Only the look changes: every control,
+rule and number of §1-§13 stays as it is, and so does what the overview reads from the planner.
+
+1. **[all] The card.** One dark rounded card holds the drawing: background `#181818`, corners 16 px
+   (the phone: 16 dp), no border. Text white; secondary text `#B3B3B3`.
+2. **[all] The song rows.** The playing song's row sits above the waveforms, the next song's below
+   them (not side by side). Each row: the cover (40 px, corners 4 px), then the title (white, one
+   line, cut with an ellipsis) over the artist (`#B3B3B3`); at the row's right end, in this order,
+   the BPM ("124 BPM", `#B3B3B3`), the key badge (rule 8) and the duration (m:ss, `#B3B3B3`). A song
+   not yet analysed shows no BPM and no badge; "Nothing queued" when there is no next song.
+3. **[all] The waveforms.** The two songs' waveforms stacked, the playing song's on top, each in the
+   three bands it has now (low `#2E45E6`, mid `#E08B35`, high `#F1DDC4`). Outside the mix window both
+   are dimmed to 32% (as now). No grey well behind them: the card's own background.
+4. **[all] The mix window.** A lighter rounded box over both waveforms, from the mix's start to its
+   end: fill white at 8%, a 1 px border white at 18%, corners 8 px. The beat grid inside it only
+   (bar lines white 14%, beats 6%). No blue frame.
+5. **[all] The lanes.** Thin lines (1.5 px; the phone 1.5 dp), drawn over the waveforms inside the
+   window, in these colours (the legend uses the same):
+
+   | Lane | Colour |
+   |---|---|
+   | Volume | blue `#4C8DFF` |
+   | EQ (bass, mid, high) | pink `#FF6FB5` |
+   | Filter (`effect`: low-pass, high-pass, noise) | white `#FFFFFF`, its sweep a straight diagonal where the curve is one |
+   | Effects (echo, reverb, delay sends) | yellow `#F5C542` |
+   | Looping | green `#5FD39A` |
+
+   Point editing (§10) draws its points in the lane's colour, as now.
+6. **[all] The play button.** A round button (40 px, white, a black ▶) centred on the mix window,
+   between the two waveforms. It is the Preview of §6 (it seeks as Preview does). While the mix
+   plays, or while the preview plays toward it, it shows ■ and pauses the player. Where the overview
+   has no Preview (nothing editable), it is not shown. The separate "▶ Preview" button goes.
+7. **[all] The length pill.** Under the window, centred on it: a pill "{N} bars ▾" (Loop: the loop's
+   total bars; Auto: "Auto · {N} bars ▾"), background white at 12%, white text. It opens the length
+   choices of §6 (Auto, 2, 4, 8, 16, 32); picking one is the same edit as before. The separate
+   Length chip row goes. A crossfade-style plan with no bars shows "{D} s" and opens the same list.
+8. **[all] Camelot keys.** Wherever the overview shows a song's key it shows its Camelot code in a
+   teal pill (background `#1ED7B5` at 20%, text `#1ED7B5`, e.g. "2B"); the key's name ("F# major")
+   is the pill's tooltip (the phone: its content description). A display mapping only: the
+   analysis, its `camelot` field and the planner don't change. When an analysis has `keyName` but no
+   `camelot`, the pill uses this table; no key, or a key under the confidence the analysis shows
+   keys at: no pill.
+
+   | Major | Camelot | Minor | Camelot |
+   |---|---|---|---|
+   | B | 1B | G# / Ab | 1A |
+   | F# / Gb | 2B | D# / Eb | 2A |
+   | C# / Db | 3B | A# / Bb | 3A |
+   | G# / Ab | 4B | F | 4A |
+   | D# / Eb | 5B | C | 5A |
+   | A# / Bb | 6B | G | 6A |
+   | F | 7B | D | 7A |
+   | C | 8B | A | 8A |
+   | G | 9B | E | 9A |
+   | D | 10B | B | 10A |
+   | A | 11B | F# / Gb | 11A |
+   | E | 12B | C# / Db | 12A |
+
+9. **[all] The playhead.** A 2 px vertical line in green `#1ED760` across both waveforms (white
+   before). The clock text ("Mix in 0:12", "Mixing · 0:03 / 0:16") stays in the legend row.
+10. **[all] The legend stays under the card's drawing**, as now: Low, Mid, High, Volume, EQ,
+    Filter, Effects, each swatch in rule 3's and rule 5's colours, then the clock. The progress row
+    (§11) stays between the drawing and the legend. The controls below (presets, Customize, beat
+    match, window, Lock, Reset, mix files, queue) keep their places and wording, restyled to the
+    card's colours.
