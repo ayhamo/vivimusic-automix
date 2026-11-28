@@ -108,3 +108,34 @@ test('BitChord 3a #8, #10: Reset to Auto drops a Draw waiting on a loop mix; an 
   }
   assert.deepEqual(asked.map((x) => (Number.isNaN(x) ? 'NaN' : x)), ['NaN', 'NaN', 2.5, 0]);
 });
+
+// skipDuringMix with a fake world: what one press posts to the page (playback.md "The queue during a mix" rule 7)
+function press(dir, { askedAt, stId, key = false }) {
+  const posts = [], aborts = [];
+  const live = { mix: { style: 'blend', nextId: 'b' }, oldId: 'a', askedAt, t0: 20 };
+  const ctx = vm.createContext({ live, st: { id: stId }, graph: () => ({ ctx: { currentTime: 22 } }), inTrackAt: () => 31,
+    abortLive: (why) => aborts.push(why), post: (m) => posts.push(m.type + (m.t != null ? ' ' + m.t : '')), performance: { now: () => 0 } });
+  const e = key ? null : { preventDefault() {}, stopImmediatePropagation() {} };
+  vm.runInContext('let jumpTo = null;\n' + between(xf, 'function skipDuringMix(', 'function onManualSkipRequested') + '\nthis.r = skipDuringMix(e, dir); this.jump = jumpTo;', Object.assign(ctx, { e, dir }));
+  return { posts, aborts, jump: ctx.jump };
+}
+
+test('BitChord PBK-R2: a Next or Previous between our Next and the new song acts on the new song, never a second press', () => {
+  // our Next pressed (askedAt), the title still the old song's: no second Next, the new song goes on from the mix's place
+  for (const key of [false, true]) {
+    const n = press('next', { askedAt: 19, stId: 'a', key });
+    assert.deepEqual(n.posts, [], 'no Next posted again');
+    assert.deepEqual({ ...n.jump, at: 0 }, { id: 'b', t: 31, at: 0 });
+    const p = press('prev', { askedAt: 19, stId: 'a', key });
+    assert.deepEqual(p.posts, [], 'no Previous: the new song plays from its start');
+    assert.equal(p.jump, null);
+  }
+  // before our Next: the press is the listener's own Next, posted once
+  assert.deepEqual(press('next', { askedAt: undefined, stId: 'a' }).posts, ['next']);
+  // the new song named: seek there and play, as before
+  assert.deepEqual(press('next', { askedAt: 19, stId: 'b' }).posts, ['seek 31', 'play']);
+});
+
+test('BitChord PBK-04: a song the queue plays next after itself (repeat all, one song) gets no mix', () => {
+  assert.match(between(xf, 'const eligible =', ';'), /st\.next !== st\.id/);
+});
