@@ -35,6 +35,7 @@
     if (!target.title) return null;
     const term = `${target.title} ${target.artist}`.trim();
     const r = await ampGet(`/v1/catalog/${STOREFRONT}/search`, { term, types: 'songs', limit: 10 });
+    if (r == null) throw new Error('search request failed');   // (a failed request is not "not on Apple Music": not kept, tried again)
     const rows = (r?.results?.songs?.data || []).map(asRow);
     const M = globalThis.__viviTrackMatcher;
     return rows.length && M ? M.best(rows, target) || null : null;

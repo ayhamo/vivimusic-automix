@@ -181,7 +181,9 @@
     const b = beats.filter((t) => t >= from && t <= to);
     if (b.length < 8) return null;
     const ib = interval(b);
-    const downbeats = [...new Set(bars.filter((t) => t >= from - ib / 2 && t <= to + ib / 2).map((bar) => b.reduce((best, t) => (Math.abs(t - bar) < Math.abs(best - bar) ? t : best), b[0])))];
+    // (a bar counts only when a beat of the window is within half a beat of it: one just outside isn't moved onto the edge beat)
+    const nearest = (bar) => b.reduce((best, t) => (Math.abs(t - bar) < Math.abs(best - bar) ? t : best), b[0]);
+    const downbeats = [...new Set(bars.map((bar) => [bar, nearest(bar)]).filter(([bar, t]) => Math.abs(t - bar) <= ib / 2).map(([, t]) => t))];
     const gaps = []; for (let i = 1; i < b.length; i++) gaps.push(b[i] - b[i - 1]);
     const regular = gaps.filter((g) => Math.abs(g - ib) <= ib * 0.1).length / gaps.length;
     return { beats: b.map(r3), downbeats: downbeats.map(r3), bpm: 60 / ib, confidence: Math.min(MAX_CONFIDENCE, 0.35 + 0.6 * regular) };
