@@ -86,6 +86,7 @@
           { "item": "src/plus/lyrics-rules.js", "before": "src/lyrics-ui.js" },
           { "item": "src/plus/lyrics-ui-plus.js", "before": "src/lyrics-ui.js" },
           { "item": "src/automix/automix.js", "before": "src/automix/crossfade.js" },
+          { "item": "src/automix/best-mix.js", "before": "src/automix/crossfade.js" },
           { "item": "src/vendor/signalsmith-stretch.js", "before": "src/automix/crossfade.js" },
           { "item": "src/plus/stream-deck.js", "before": "src/automix/crossfade.js" },
           { "item": "src/addons/buffer-deck.js", "before": "src/automix/crossfade.js" },

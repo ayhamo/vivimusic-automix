@@ -229,6 +229,9 @@
       }
     } else if (d.type === 'tail') {
       acceptTail(d);
+    } else if (d.type === 'upcoming' || d.type === 'ordered') {
+      const w = queueWait.get(d.rid);
+      if (w) { queueWait.delete(d.rid); clearTimeout(w.timer); w.resolve(d); }
     } else if (d.type === 'queued') {
       const w = queueWait.get(d.rid);
       if (w) { queueWait.delete(d.rid); clearTimeout(w.timer); w.resolve(d.ok ? { ok: true, n: d.n } : { ok: false, why: d.why || 'not queued' }); }
@@ -407,6 +410,71 @@
       post({ type: 'queue-songs', ids, rid });
     });
   }
+  function askPage(msg, timeoutMs = 15000) {
+    return new Promise((resolve) => {
+      const rid = Math.random().toString(36).slice(2);
+      const timer = setTimeout(() => { queueWait.delete(rid); resolve({ ok: false, why: 'YouTube Music did not answer' }); }, timeoutMs);
+      queueWait.set(rid, { resolve, timer });
+      post({ ...msg, rid });
+    });
+  }
+
+  // ───────── Best Mix (spec/automix/best-mix.md) ─────────
+  // The upcoming songs reordered for the best transitions: summaries from saved analyses, else Apple's
+  // (rule 3); the order from src/automix/best-mix.js, checked by the planner (rule 6); the queue then
+  // rewritten by the page in one step (rule 7). "Restore order" puts back what it moved.
+  let bestMixUndo = null;   // { current, ids }: the upcoming order before the last sort
+  let bestMixBusy = false;
+  async function bestMix() {
+    const BM = window.__viviBestMix, A = window.__viviAutomix;
+    if (!BM || !A) return { ok: false, why: 'Best Mix is not loaded' };
+    if (bestMixBusy) return { ok: false, why: 'Best Mix is already sorting' };
+    bestMixBusy = true;
+    try {
+      const q = await askPage({ type: 'queue-upcoming' });
+      if (!q.ok) return { ok: false, why: q.why };
+      const ids = q.ids.slice(0, BM.MAX_SONGS);
+      const all = [q.current, ...ids];
+      const analyses = new Map(), summaries = new Map();
+      // (a few at a time: the Apple lookups go to the network)
+      const work = [...new Set(all)];
+      const one = async (id) => {
+        const a = await A.saved(id);
+        if (a?.durationSec > 0) { analyses.set(id, a); summaries.set(id, BM.fromOurs(a)); return; }
+        const ap = await A.appleFor(id);
+        if (ap?.attrs && ap.durationSec > 0) summaries.set(id, BM.fromApple(ap.attrs, ap.durationSec));
+      };
+      for (let i = 0; i < work.length; i += 6) await Promise.all(work.slice(i, i + 6).map((id) => one(id).catch(() => {})));
+      const song = (id) => ({ key: id, summary: summaries.get(id) || null, plannable: analyses.has(id) });
+      const planPair = (from, to) => {
+        const a = analyses.get(from), b = analyses.get(to);
+        return BM.planned(A.plan({ fromId: from, toId: to, from: a, to: b, durationSec: a.durationSec, pos: 30, earliest: 34.5 }));
+      };
+      const r = BM.sortQueue(ids.map(song), song(q.current), planPair);
+      if (r.refused) return { ok: false, why: r.refused };
+      const order = r.order.map((i) => ids[i]);
+      if (order.every((id, k) => id === ids[k])) return { ok: true, moved: 0, text: 'Best Mix: the queue is already in its best order' };
+      const w = await askPage({ type: 'queue-order', ids: order, current: q.current });
+      if (!w.ok) return { ok: false, why: w.why };
+      bestMixUndo = { current: q.current, ids: q.ids.slice() };
+      const text = `Best Mix: ${r.sorted} songs sorted, ${r.planned} pairs checked by the planner (${r.beatMatched} mix on the beat)`;
+      log(text, '| from Apple:', [...summaries.values()].filter((x) => x.source === 'apple').length, '| no data:', ids.filter((id) => !summaries.has(id)).length);
+      return { ok: true, moved: w.moved, text };
+    } catch (e) {
+      return { ok: false, why: String(e?.message || e) };
+    } finally { bestMixBusy = false; }
+  }
+  async function restoreOrder() {
+    if (!bestMixUndo) return { ok: false, why: 'nothing to restore' };
+    const q = await askPage({ type: 'queue-upcoming' });
+    if (!q.ok) return { ok: false, why: q.why };
+    // the songs it moved, back in their old order; songs added since stay after them (rule 1)
+    const w = await askPage({ type: 'queue-order', ids: bestMixUndo.ids });
+    if (!w.ok) return { ok: false, why: w.why };
+    bestMixUndo = null;
+    return { ok: true, text: 'Best Mix: the queue is back in its old order' };
+  }
+
   // Whole-song downloads (crossfade-page.js) of the playing and next song:
   // id → { state: loading|ready|failed, at, retried, why, client }
   const songs = new Map();
@@ -3362,6 +3430,9 @@
     setPairPick,
     importPairPicks,
     queueSongs,
+    bestMix,
+    restoreOrder,
+    canRestoreOrder: () => !!bestMixUndo,
     // editor.md §11 rule 6: the addon deck's take-over of song `id`: 'switching' until it is heard, then 'done'
     addonTakeover: (id) => (sdeck?.addon && sdeck.addonId === id ? (sdeck.audible ? 'done' : 'switching') : null),
     pairPicksAll: () => JSON.parse(JSON.stringify(pairPicks)),

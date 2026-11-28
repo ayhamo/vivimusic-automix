@@ -790,11 +790,41 @@
       mixing = !!d.on;
     } else if (d.type === 'set-volume') {
       setPlayerVolume(d.volume);
+    } else if (d.type === 'queue-upcoming') {
+      try { say({ type: 'upcoming', rid: d.rid, ok: true, ...upcomingSongs() }); } catch (err) { say({ type: 'upcoming', rid: d.rid, ok: false, why: String(err?.message || err) }); }
+    } else if (d.type === 'queue-order') {
+      try { say({ type: 'ordered', rid: d.rid, ok: true, ...orderUpcoming(Array.isArray(d.ids) ? d.ids.map(String) : [], String(d.current || '')) }); } catch (err) { say({ type: 'ordered', rid: d.rid, ok: false, why: String(err?.message || err) }); }
     } else if (d.type === 'queue-songs') {
       queueSongs(Array.isArray(d.ids) ? d.ids.map(String).slice(0, 601) : [])
         .then((n) => say({ type: 'queued', rid: d.rid, ok: true, n }), (e) => say({ type: 'queued', rid: d.rid, ok: false, why: String(e?.message || e) }));
     }
   });
+
+  // Best Mix (spec/automix/best-mix.md rules 2 and 7): the queue's songs after the playing one (not
+  // YouTube Music's Autoplay suggestions), and that part put in a new order in one step. Each queue entry
+  // is moved, never fetched again; the playing entry keeps its place.
+  const queueStore = () => document.querySelector('ytmusic-player-queue')?.queue?.store?.store;
+  const itemVideoId = (it) => (it?.playlistPanelVideoRenderer || it?.playlistPanelVideoWrapperRenderer?.primaryRenderer?.playlistPanelVideoRenderer)?.videoId || '';
+  function upcomingSongs() {
+    const q = queueStore()?.getState?.()?.queue;
+    if (!q?.items?.length || !(q.selectedItemIndex >= 0)) throw new Error("YouTube Music's queue isn't ready");
+    return { current: itemVideoId(q.items[q.selectedItemIndex]), ids: q.items.slice(q.selectedItemIndex + 1).map(itemVideoId) };
+  }
+  function orderUpcoming(ids, current) {
+    const store = queueStore(), q = store?.getState?.()?.queue;
+    if (!q?.items?.length || !(q.selectedItemIndex >= 0)) throw new Error("YouTube Music's queue isn't ready");
+    const sel = q.selectedItemIndex;
+    if (current && itemVideoId(q.items[sel]) !== current) throw new Error('another song is playing now');
+    const pool = q.items.slice(sel + 1), moved = [];
+    for (const id of ids) { const k = pool.findIndex((it) => itemVideoId(it) === id); if (k >= 0) moved.push(pool.splice(k, 1)[0]); }
+    const items = [...q.items.slice(0, sel + 1), ...moved, ...pool];
+    if (items.every((it, k) => it === q.items[k])) return { moved: 0 };
+    store.dispatch({ type: 'RESET_ITEMS', payload: items });
+    const after = store.getState().queue;
+    if (after.selectedItemIndex !== sel) log('Best Mix: the queue index moved from', sel, 'to', after.selectedItemIndex);
+    log('Best Mix: the', moved.length, 'songs after the playing one put in a new order');
+    return { moved: moved.length, index: after.selectedItemIndex };
+  }
 
   // "Play these mixes" (spec/automix/mix-file.md rule 7): a fresh queue of the file's songs, in order,
   // made the way YouTube Music makes its own (music/get_queue for the items, then the queue store's

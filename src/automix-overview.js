@@ -364,7 +364,26 @@
     playMixes.disabled = !lastImport?.ids.length;
     const fileNote = el('span', 'vivi-amx-ov-note', '');
     files.append(fileChips, fileInput, fileNote);
-    controls.append(presetRow.row, custom, drawRow, matchRow.row, barsRow.row, winRow, actions, files);
+    // Best Mix (spec/automix/best-mix.md): the upcoming songs reordered for the best transitions, and back
+    const queueRow = el('div', 'vivi-amx-ov-row vivi-amx-ov-files');
+    queueRow.append(el('span', 'vivi-amx-ov-label', 'Queue'));
+    const queueChips = el('div', 'vivi-amx-ov-chips');
+    const queueNote = el('span', 'vivi-amx-ov-note', '');
+    const queueBtn = (text, title, fn) => { const b = el('button', 'vivi-amx-ov-chip', text); b.type = 'button'; b.title = title; b.addEventListener('click', () => { if (!b.disabled) fn(); }); queueChips.append(b); return b; };
+    const bestMixBtn = queueBtn('Best Mix order', 'Put the next songs (up to 50) in the order that mixes best', async () => {
+      bestMixBtn.disabled = true; queueNote.textContent = 'Sorting…';
+      const r = await xf().bestMix();
+      bestMixBtn.disabled = false; restoreBtn.disabled = !xf().canRestoreOrder?.();
+      queueNote.textContent = r.ok ? r.text + '.' : 'Not sorted: ' + r.why + '.';
+    });
+    const restoreBtn = queueBtn('Restore order', 'Put the songs Best Mix moved back in their old order', async () => {
+      const r = await xf().restoreOrder();
+      restoreBtn.disabled = !xf().canRestoreOrder?.();
+      queueNote.textContent = r.ok ? r.text + '.' : 'Not restored: ' + r.why + '.';
+    });
+    restoreBtn.disabled = !xf()?.canRestoreOrder?.();
+    queueRow.append(queueChips, queueNote);
+    controls.append(presetRow.row, custom, drawRow, matchRow.row, barsRow.row, winRow, actions, files, queueRow);
     card.append(head, songsRow, well, prog, legend, controls);
     root.append(card);
     root.addEventListener('pointerdown', (e) => { if (e.target === root) hide(); });
