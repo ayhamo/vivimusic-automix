@@ -938,6 +938,67 @@
       }
     },
     {
+      "name": "(ours, credit versions) a sibling release: the version's names must be on the YouTube side too, so '(Suzy Version)' is YouTube's '(Official - Suzy)' and '(Baekhyun Version)' is another release (the user's word 2026-11-28)",
+      "target": {
+        "title": "Dream On Me (Official - Suzy)",
+        "artist": "Lumen",
+        "durationSec": 201
+      },
+      "candidates": [
+        {
+          "id": "suzy",
+          "title": "Dream On Me (Suzy Version)",
+          "artist": "Lumen, Suzy",
+          "durationSec": 201.2,
+          "album": null
+        },
+        {
+          "id": "baekhyun",
+          "title": "Dream On Me (Baekhyun Version)",
+          "artist": "Lumen, Baekhyun",
+          "durationSec": 201.0,
+          "album": null
+        }
+      ],
+      "expect": {
+        "pick": "suzy",
+        "ranked": [
+          "suzy"
+        ],
+        "scores": {
+          "suzy": 150
+        },
+        "rejected": [
+          "baekhyun"
+        ]
+      }
+    },
+    {
+      "name": "(ours, credit versions) a YouTube side that names no one takes no credit version: '(Suzy Version)' against plain 'Dream On Me' is another take (the user's word 2026-11-28)",
+      "target": {
+        "title": "Dream On Me",
+        "artist": "Lumen",
+        "durationSec": 201
+      },
+      "candidates": [
+        {
+          "id": "suzy",
+          "title": "Dream On Me (Suzy Version)",
+          "artist": "Lumen, Suzy",
+          "durationSec": 201.2,
+          "album": null
+        }
+      ],
+      "expect": {
+        "pick": null,
+        "ranked": [],
+        "scores": {},
+        "rejected": [
+          "suzy"
+        ]
+      }
+    },
+    {
       "name": "(ours, credit versions) Taylor's Version is a re-recording, not a credit: still kept apart",
       "target": {
         "title": "Love Story",
