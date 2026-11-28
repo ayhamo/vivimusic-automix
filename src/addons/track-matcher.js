@@ -262,13 +262,13 @@
     for (let pass = 0; pass < BRACKET_PASSES; pass++) {
       if (!BRACKETED_TEST.test(text)) continue;
       text = text.replace(BRACKETED, (_, inner        ) => {
-        classify(inner, versions, context);
+        classify(inner, versions, context, artist);
         return ' ';
       });
     }
     const open = text.search(/[([]/);
     if (open >= 0) {
-      classify(text.slice(open), versions, context);
+      classify(text.slice(open), versions, context, artist);
       text = text.slice(0, open);
     }
 
@@ -306,10 +306,18 @@
     return { words, core, versions, context };
   }
 
-  function classify(segment        , versions             , context             )       {
+  function classify(segment        , versions             , context             , artist = '')       {
     const words = wordsOf(segment);
     if (!words.length) return;
     if (NEUTRAL_SEGMENTS.has(words.join(''))) return;
+    // vivi+ (protocol.md §7, credit versions; ours, not in BitChord): a bracketed "<credited artists> Version"
+    // names who sings this release, not another take ("Mi Chico (Jason Derulo x Melody Version)" by
+    // DJ Goja, Jason Derulo & Melody); every other word must be a word of the row's own credit
+    if (artist && words.at(-1) === 'version' && words.length > 1) {
+      const names = new Set(wordsOf(normalize(artist)));
+      const rest = words.slice(0, -1).filter((w) => w !== 'x' && w !== 'and' && w !== 'vs');
+      if (rest.length && rest.every((w) => names.has(w))) return;
+    }
     const marks = words.filter((w) => VERSION_WORDS.has(w));
     if (marks.length) {
       marks.forEach((m) => versions.add(m));
