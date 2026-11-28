@@ -75,6 +75,7 @@
     '翻唱', '现场', '混音',
     '커버', '라이브', '리믹스',
   ]);
+  const CREDIT_GLUE = new Set(['x', 'and', 'vs', 'the', 'with', 'feat', 'ft', 'featuring']);   // between names in a credit version (vivi+)
   const TRAILING_TAKES = new Set(['instrumental', 'karaoke', 'acapella', 'acappella', 'remix', 'rmx', 'nightcore']);
   const NOVOCAL_TAKES = new Set(['instrumental', 'karaoke', 'acapella', 'acappella', 'backing', 'stems', 'stem']);
   const NEUTRAL_SEGMENTS = new Set([
@@ -312,11 +313,12 @@
     if (NEUTRAL_SEGMENTS.has(words.join(''))) return;
     // vivi+ (protocol.md §7, credit versions; ours, not in BitChord): a bracketed "<credited artists> Version"
     // names who sings this release, not another take ("Mi Chico (Jason Derulo x Melody Version)" by
-    // DJ Goja, Jason Derulo & Melody); every other word must be a word of the row's own credit
+    // DJ Goja, Jason Derulo & Melody); every other word must be a word of the row's own credit (accents
+    // aside), and none a version or noise word: "(Karaoke Kings Version)" by Karaoke Kings stays a take
     if (artist && words.at(-1) === 'version' && words.length > 1) {
-      const names = new Set(wordsOf(normalize(artist)));
-      const rest = words.slice(0, -1).filter((w) => w !== 'x' && w !== 'and' && w !== 'vs');
-      if (rest.length && rest.every((w) => names.has(w))) return;
+      const names = new Set(wordsOf(normalize(artist)).map(foldLatin));
+      const rest = words.slice(0, -1).filter((w) => !CREDIT_GLUE.has(w));
+      if (rest.length && rest.every((w) => names.has(foldLatin(w)) && !VERSION_WORDS.has(w) && !NOISE_WORDS.has(w))) return;
     }
     const marks = words.filter((w) => VERSION_WORDS.has(w));
     if (marks.length) {
