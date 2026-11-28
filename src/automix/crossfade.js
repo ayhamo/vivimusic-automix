@@ -469,7 +469,7 @@
     const q = await askPage({ type: 'queue-upcoming' });
     if (!q.ok) return { ok: false, why: q.why };
     // the songs it moved, back in their old order; songs added since stay after them (rule 1)
-    const w = await askPage({ type: 'queue-order', ids: bestMixUndo.ids });
+    const w = await askPage({ type: 'queue-order', ids: bestMixUndo.ids, restore: true });
     if (!w.ok) return { ok: false, why: w.why };
     bestMixUndo = null;
     return { ok: true, text: 'Best Mix: the queue is back in its old order' };

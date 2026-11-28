@@ -279,20 +279,21 @@
 
   // apple-analysis.md rule 2: the song on Apple and its analysis, from the background
   // (bg-apple-analysis.js). null: not found or failed, logged; the models then run (rule 7).
-  async function appleAnalysisOf(id) {
+  // forBestMix: only a summary is wanted (best-mix.md rule 3), nothing is analysed; its misses are logged as such
+  async function appleAnalysisOf(id, forBestMix = false) {
+    const miss = (why) => { log(forBestMix ? `Best Mix: no Apple Music analysis for ${id} (${why})` : `analysis of ${id}: Apple Music's analysis not used (${why}): our models`); return null; };
     try {
       const meta = await songMeta(id);
-      if (!meta?.song) { log(`analysis of ${id}: Apple Music's analysis not looked for (no title)`); return null; }
+      if (!meta?.song) return miss('no title to look for');
       const track = { videoId: id, title: meta.song, artist: meta.artist || '', album: meta.album || '', durationSec: Number(meta.duration) || null };
       const r = await Promise.race([
         chrome.runtime.sendMessage({ type: 'VIVI_APPLE_ANALYSIS', track }),
         new Promise((resolve) => setTimeout(() => resolve({ ok: false, why: 'Apple took too long' }), APPLE_WAIT_MS)),
       ]);
-      if (!r?.ok) { log(`analysis of ${id}: Apple Music's analysis not used (${r?.why || 'no answer'}): our models`); return null; }
+      if (!r?.ok) return miss(r?.why || 'no answer');
       return { id: r.id, durationSec: r.durationSec, attrs: r.attrs };
     } catch (e) {
-      log(`analysis of ${id}: Apple Music's analysis not used (${e?.message || e}): our models`);
-      return null;
+      return miss(e?.message || e);
     }
   }
 
@@ -2955,7 +2956,7 @@
     get: (id) => results.get(id) ?? null,
     // Best Mix (best-mix.md rule 3): a song's saved analysis without analysing it (null: none), and Apple's for it
     saved: async (id) => results.get(id) ?? withBarPhase(await askHostWhenReady({ type: 'cached', id }).catch(() => null)) ?? null,
-    appleFor: (id) => appleAnalysisOf(id),
+    appleFor: (id) => appleAnalysisOf(id, true),
     statusOf: (id) => status.get(id) ?? null,
     progressOf,
     plan,
