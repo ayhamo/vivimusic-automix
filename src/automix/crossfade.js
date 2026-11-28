@@ -605,9 +605,16 @@
     if (!L?.mix || !g) return false;
     const m = L.mix, now = g.ctx.currentTime;
     const onNew = !!st && st.id === m.nextId && st.id !== L.oldId;
+    // our Next is pressed and the player hasn't named the new song yet: the press is for the new song,
+    // never a second Next or Previous (playback.md "The queue during a mix" rule 7)
+    const coming = !onNew && !!L.askedAt;
     if (dir === 'prev') {
       abortLive('previous pressed');
-      if (onNew) {
+      if (coming) {
+        e?.preventDefault();
+        e?.stopImmediatePropagation();
+        jumpTo = null;   // (the new song plays from its start, as YouTube starts it)
+      } else if (onNew) {
         e?.preventDefault();
         e?.stopImmediatePropagation();
         post({ type: 'seek', t: 0 });
@@ -625,6 +632,8 @@
     if (onNew) {
       if (at != null) post({ type: 'seek', t: at });
       post({ type: 'play' });
+    } else if (coming) {
+      jumpTo = at != null && m.nextId ? { id: m.nextId, t: at, at: performance.now() } : null;
     } else {
       jumpTo = at != null && m.nextId ? { id: m.nextId, t: at, at: performance.now() } : null;
       post({ type: 'next' });
@@ -3236,7 +3245,8 @@
       } else if (!off1(want) && speedSet && v.playbackRate === speedSet) { v.playbackRate = 1; speedSet = 0; }
     }
     const eligible = !v.paused && (Math.abs(v.playbackRate - want) < 1e-3 || gliding) && !st.ad && !st.rep
-      && st.dur >= Math.max(30, N * 2 + 8) && st.id && st.id !== failedId;
+      && st.dur >= Math.max(30, N * 2 + 8) && st.id && st.id !== failedId
+      && st.next !== st.id;   // playback.md "The queue during a mix" rule 6: never mixed into itself (repeat all, one song)
     if (!eligible) { if (remaining0(v) < N + PREP_LEAD && !tick[st.id]) { tick[st.id] = 1; log('not eligible:', { paused: v.paused, rate: v.playbackRate, ad: st.ad, repeatOne: st.rep, dur: st.dur, id: st.id, failed: st.id === failedId }); } return; }
 
     if (!userAutoAdvance) return;
