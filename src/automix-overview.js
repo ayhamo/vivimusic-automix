@@ -359,7 +359,7 @@
     const lock = el('button', 'vivi-amx-ov-btn', 'Lock');
     lock.type = 'button';
     lock.setAttribute('aria-pressed', 'false');
-    lock.title = 'Keep this edit past the 300 kept pairs';
+    lock.title = 'Keep this edit past the 500 kept pairs';
     lock.addEventListener('click', () => { if (!lock.disabled) pick({ lock: lock.getAttribute('aria-pressed') !== 'true' }); });
     const reset = el('button', 'vivi-amx-ov-btn', 'Reset to Auto');
     reset.type = 'button';

@@ -650,7 +650,7 @@
   // the apps and to import ready-made ones. readMixFile → { mixes: [{ key, from, to, override }],
   // skipped: [{ n, why }] } or { refused }; writeMixFile → the file's object; importPlan sorts the
   // mixes against the saved overrides; mixChanges says what a replacement changes.
-  const MIX_FORMAT = 'vivi-mix', MIX_VERSION = 1, MIX_MAX = 300, MIX_FILE_MAX_BYTES = 2 * 1024 * 1024;
+  const MIX_FORMAT = 'vivi-mix', MIX_VERSION = 1, MIX_MAX = 500, MIX_FILE_MAX_BYTES = 2 * 1024 * 1024;
   const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
   const textOf = (t) => (typeof t === 'string' && t.trim() ? t.trim().slice(0, 200) : null);
   function mixSong(s) {
