@@ -24,6 +24,9 @@
   let lastRenderedKey = '';
   let anchorLineEl = null; // last line that was active; keeps blur distances stable in gaps
   let activeLineEl = null;
+  // vivi+: lines the early highlight (lyrics.md §2) moved off while their words are still being sung;
+  // they stay lit and keep sweeping on the clock until their last word ends (§2.3)
+  const finishingEls = new Set();
   let tabObserver = null;
   let syncRaf = null;
   let contentDirty = false; 
@@ -598,6 +601,7 @@
 
     panel.appendChild(wrap);
     activeLineEl = null;
+    finishingEls.clear();
   }
 
   function renderVideoBlockedState(panel) {
@@ -1337,6 +1341,7 @@
     panel.innerHTML = '';
     panel.appendChild(frag);
     activeLineEl = null;
+    finishingEls.clear();
     anchorLineEl = null;
     fluidScrollEl = null;
 
@@ -1410,25 +1415,35 @@
     }
     active = VP.activeLine ? VP.activeLine(lineEls, nowMs, currentResult.mode) : active; // vivi+ hook: early highlight, duets (lyrics.md §2)
 
-    if (active !== activeLineEl) {
-      activeLineEl?.classList.remove('vivi-lyrics-active');
+    const wordMode = currentResult.mode === 'word' || currentResult.mode === 'syllable';
+    const lastWordEnd = (line) => Math.max(-Infinity, ...[...line.querySelectorAll('.vivi-lyrics-word')].map((w) => Number(w.dataset.end)).filter(Number.isFinite));
+    const settleLine = (line) => {
+      line?.classList.remove('vivi-lyrics-finishing');
+      line?.classList.remove('vivi-lyrics-active');
       // Settle every word in the outgoing line to its final "sung" resting
       // state and strip any in-progress animation class/inline style. Left
       // untouched, a word whose line changed mid-glow (or mid-bounce, or
       // mid-fill) would keep its transient class forever — that's the stuck
       // glow on the last word of a finished line.
-      activeLineEl?.querySelectorAll('.vivi-lyrics-word').forEach((w) => {
+      line?.querySelectorAll('.vivi-lyrics-word').forEach((w) => {
         w.dataset.fillState = 'sung';
         w.classList.add('vivi-lyrics-word-sung');
         w.classList.remove('vivi-lyrics-word-glowing', 'vivi-lyrics-word-bouncing', 'vivi-lyrics-syl-swell');
         w.style.transitionDuration = '0s';
         w.style.backgroundPosition = VP.fillPos(w, true); // vivi+ hook: RTL
       });
-      activeLineEl?.querySelectorAll('.vivi-lyrics-wordgroup').forEach((g) => {
+      line?.querySelectorAll('.vivi-lyrics-wordgroup').forEach((g) => {
         g.dataset.gState = 'sung';
         g.classList.remove('vivi-lyrics-wordgroup-active');
         g.classList.add('vivi-lyrics-wordgroup-sung');
       });
+    };
+    if (active !== activeLineEl) {
+      // vivi+: a line the early highlight moved off mid-word keeps its look and its sweep (lyrics.md §2.3)
+      if (activeLineEl && active && wordMode && activeLineEl.isConnected && nowMs < lastWordEnd(activeLineEl) && nowMs >= Number(activeLineEl.dataset.start)) {
+        finishingEls.add(activeLineEl); activeLineEl.classList.add('vivi-lyrics-finishing');
+      } else settleLine(activeLineEl);
+      if (active) { finishingEls.delete(active); active.classList.remove('vivi-lyrics-finishing'); }
       active?.classList.add('vivi-lyrics-active');
       activeLineEl = active;
       if (active) anchorLineEl = active;
@@ -1447,7 +1462,11 @@
       if (target && target !== fluidScrollEl) { fluidScrollEl = target; scrollToActive(target); }
     }
 
-    if ((currentResult.mode === 'word' || currentResult.mode === 'syllable') && active) {
+    // vivi+: a finishing line is done once its last word ends, or when the clock went back before it (a seek)
+    for (const line of finishingEls) {
+      if (!line.isConnected || !wordMode || nowMs >= lastWordEnd(line) || nowMs < Number(line.dataset.start)) { finishingEls.delete(line); if (line !== activeLineEl) settleLine(line); }
+    }
+    for (const lineEl of (wordMode ? [active, ...finishingEls] : [])) if (lineEl) { const active = lineEl; // vivi+: the finishing lines sweep too
       const words = active.querySelectorAll('.vivi-lyrics-word');
       words.forEach((w) => {
         const ws = Number(w.dataset.start);
