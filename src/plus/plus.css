@@ -399,7 +399,7 @@ ytmusic-player-bar:has(ytmusic-player-expanding-menu:not([aria-hidden="true"]):n
   box-sizing: border-box;
   padding: 18px 20px 16px;
   border-radius: 16px;   /* editor.md §14 rule 1: Spotify's dark card */
-  background: #181818 !important;
+  background: #121212 !important;
   border: none;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.7);
   transform: translateY(12px) scale(0.98);
@@ -438,20 +438,23 @@ ytmusic-player-bar:has(ytmusic-player-expanding-menu:not([aria-hidden="true"]):n
   background: rgba(30, 215, 181, 0.2); color: #1ED7B5; cursor: default;
 }
 .vivi-amx-ov-arrow { flex: none; color: rgba(255, 255, 255, 0.5); font-size: 18px; }
-.vivi-amx-ov-well { position: relative; padding-bottom: 30px; background: transparent; }
-/* §14 rule 6: the round play button on the window; rule 7: the length pill under it */
+.vivi-amx-ov-well { position: relative; padding-bottom: 16px; background: transparent; }
+/* §14 rule 6: Spotify's rounded play button on the window; rule 7: the length pill on its bottom edge */
 .vivi-amx-ov-play {
-  position: absolute; transform: translate(-50%, -50%); width: 40px; height: 40px; border-radius: 50%;
-  border: none; background: #fff; color: #000; font-size: 15px; line-height: 40px; padding: 0; cursor: pointer;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5); transition: transform 0.12s;
+  position: absolute; transform: translate(-50%, -50%); width: 44px; height: 30px; border-radius: 12px;
+  border: none; background: #464646; color: #fff; font-size: 17px; line-height: 30px; padding: 0; cursor: pointer;
+  transition: transform 0.12s, background-color 0.12s;
 }
+.vivi-amx-ov-play:hover { background: #555; }
 .vivi-amx-ov-play:hover { transform: translate(-50%, -50%) scale(1.06); }
 .vivi-amx-ov-play[hidden], .vivi-amx-ov-pill[hidden] { display: none; }
 .vivi-amx-ov-pill {
-  position: absolute; bottom: 2px; transform: translateX(-50%);
+  position: absolute; top: 218px; transform: translate(-50%, -50%);   /* the canvas' window ends 2 px above its 220 px foot */
   appearance: none; -moz-appearance: none; -webkit-appearance: none;
-  background: rgba(255, 255, 255, 0.12); color: #fff; border: none; border-radius: 999px;
-  font: inherit; font-size: 12px; font-weight: 600; padding: 4px 12px; cursor: pointer; text-align: center;
+  /* the chevron (⌄) drawn as Spotify's thin one, beside the text */
+  background: #393838 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%23fff' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 10px center / 12px 12px;
+  color: #fff; border: none; border-radius: 999px;
+  font: inherit; font-size: 12px; font-weight: 600; padding: 4px 28px 4px 14px; cursor: pointer; text-align: center;
 }
 .vivi-amx-ov-pill option { background: #282828; color: #fff; }
 .vivi-amx-ov-pill:disabled { opacity: 0.4; cursor: default; }
@@ -472,18 +475,21 @@ ytmusic-player-bar:has(ytmusic-player-expanding-menu:not([aria-hidden="true"]):n
 }
 .vivi-amx-ov-key { display: inline-flex; align-items: center; gap: 5px; }
 .vivi-amx-ov-key i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+/* §14 rule 10: a lane's swatch is Spotify's short vertical bar */
+.vivi-amx-ov-key i.vivi-bar, .vivi-amx-ov-lane i { width: 3px; height: 12px; border-radius: 2px; }
 .vivi-amx-ov-clock { margin-left: auto; color: rgba(255, 255, 255, 0.85); font-variant-numeric: tabular-nums; }
 .vivi-amx-ov-controls { display: flex; flex-direction: column; gap: 10px; }
 .vivi-amx-ov-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .vivi-amx-ov-label { width: 56px; font-size: 12px; color: rgba(255, 255, 255, 0.6); }
 .vivi-amx-ov-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+/* §14 rule 10: Spotify's rounded-rectangle chips */
 .vivi-amx-ov-chip, .vivi-amx-ov-btn {
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: transparent; color: #fff;
+  border: 1px solid transparent;
+  background: #2A2A2A; color: #fff;
   font: inherit; font-size: 12px; font-weight: 600;
-  padding: 5px 12px; border-radius: 999px; cursor: pointer;
+  padding: 5px 12px; border-radius: 8px; cursor: pointer;
 }
-.vivi-amx-ov-chip:hover:not(:disabled), .vivi-amx-ov-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); }
+.vivi-amx-ov-chip:hover:not(:disabled), .vivi-amx-ov-btn:hover:not(:disabled) { background: #333; }
 .vivi-amx-ov-chip.vivi-on { background: #fff; border-color: #fff; color: #000; }
 .vivi-amx-ov-chip:disabled, .vivi-amx-ov-btn:disabled { opacity: 0.35; cursor: default; }
 .vivi-amx-ov-chip:focus-visible, .vivi-amx-ov-btn:focus-visible, .vivi-amx-ov-close:focus-visible { outline: 2px solid #3A9BDC; outline-offset: 2px; }
@@ -498,7 +504,7 @@ ytmusic-player-bar:has(ytmusic-player-expanding-menu:not([aria-hidden="true"]):n
 .vivi-amx-ov-custom.vivi-off { opacity: 0.35; pointer-events: none; }
 .vivi-amx-ov-custom summary { cursor: pointer; width: max-content; }
 .vivi-amx-ov-lane { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
-.vivi-amx-ov-lane i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+.vivi-amx-ov-lane i { display: inline-block; }
 .vivi-amx-ov-lane select { margin-left: auto; min-width: 210px; background: #1f1c2a; color: #fff; border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 8px; padding: 3px 6px; font: inherit; }
 .vivi-amx-ov-canvas { cursor: grab; touch-action: none; }
 .vivi-amx-ov-draw { margin-left: 82px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: rgba(255, 255, 255, 0.75); }
