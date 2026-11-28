@@ -11,6 +11,7 @@
   const PLAY_OUT = 20, BEAT_MATCH = 9;
   const PLANS_PER_SONG = 3;        // §6
   const MAX_MOVE = 3;              // §5
+  const SAME_SONG = 1000;   // §4: a song after another copy of itself
   const PLANNED = { clean: 0, warned: 4, bridge: 8, fade: 12, handoff: 20, failed: 40 };   // §6
   const VOCAL_SUNG = 0.25, MIN_VOCAL_COVER_SEC = 10;
   const APPLE_SUNG = new Set(['low', 'medium', 'high', 'very-high']);
@@ -209,13 +210,15 @@
     list.forEach((s, i) => { if (s.summary) run.push(i); else flush(i); });
     flush(null);
     for (let i = MAX_SONGS; i < songs.length; i++) order.push(i);
-    return { order, sorted: list.length, ...stats };
+    return { order, sorted: list.filter((s) => s.summary).length, ...stats };   // §8: the songs with a summary
   }
 
   function sortRun(run, prev, list, planPair, stats) {
     const n = run.length;
-    const start = run.map((i) => (prev?.summary ? predict(prev.summary.tail, list[i].summary.head) : 0));
-    const pair = run.map((i) => run.map((j) => (i === j ? Infinity : predict(list[i].summary.tail, list[j].summary.head))));
+    // §4: a song never follows itself or another copy of itself (the same video twice, or the playing song again)
+    const same = (a, b) => a?.key != null && a.key === b.key;
+    const start = run.map((i) => (same(prev, list[i]) ? SAME_SONG : prev?.summary ? predict(prev.summary.tail, list[i].summary.head) : 0));
+    const pair = run.map((i) => run.map((j) => (i === j ? Infinity : same(list[i], list[j]) ? SAME_SONG : predict(list[i].summary.tail, list[j].summary.head))));
     let order = optimize(start, pair);
     if (!planPair) return order.map((k) => run[k]);
     const done = new Map();   // "from>to" (indices into the run, from null: the song before) → its planned cost
@@ -226,7 +229,7 @@
         const from = k ? order[k - 1] : null;
         const fromSong = from == null ? prev : list[run[from]], toSong = list[run[to]];
         const id = `${from}>${to}`;
-        if (done.has(id) || !fromSong?.plannable || !toSong.plannable) return;
+        if (done.has(id) || !fromSong?.plannable || !toSong.plannable || same(fromSong, toSong)) return;
         pending.push([from, to, id]);
       });
       if (!pending.length) break;
@@ -249,7 +252,7 @@
     return order.map((k) => run[k]);
   }
 
-  const api = { fromOurs, fromApple, predict, harmony, tempoGap, planned, optimize, sortQueue, MAX_SONGS, PLANNED };
+  const api = { fromOurs, fromApple, predict, harmony, planned, optimize, sortQueue, MAX_SONGS };
   // on window: in a Firefox content script globalThis is the script's own sandbox, not the window crossfade.js reads
   if (typeof window === 'object') window.__viviBestMix = api; else globalThis.__viviBestMix = api;
   if (typeof module === 'object' && module.exports) module.exports = api;

@@ -3,8 +3,8 @@
  * The Automix overview (BitChord's MixViewPopup, with Spotify Mix's
  * per-transition choices): the coming mix, or the one playing, drawn on its
  * own clock. Each song gets a 3-band waveform (low under 200 Hz, mid to
- * 2.5 kHz, high above), dimmed outside the mix; the mix is framed, with its
- * beat grid (bars brighter) and each song's fader curve.
+ * 2.5 kHz, high above), dimmed where it is not heard; the mix is a lighter
+ * box with its beat grid (bars brighter) and each song's lanes (editor.md §14).
  *
  * Beyond BitChord, the transition editor (spec/automix/editor.md): a preset
  * or custom lanes, beat match, a length (Auto, 2 to 32 bars) and the window
@@ -22,8 +22,13 @@
   if (window.__viviAutomixOverview) return;
 
   // editor.md §14 rule 3: Spotify's band colours (the mid band brown with an orange edge)
-  const COLORS = { low: '#1432B4', mid: '#844C1A', midEdge: '#C68434', high: '#CBC3B3', frame: '#3A9BDC', playhead: '#1ED760' };
+  const COLORS = { low: '#1432B4', mid: '#844C1A', midEdge: '#C68434', high: '#CBC3B3', playhead: '#1ED760' };
   const OUTSIDE_ALPHA = 0.25;      // audio that is not heard (§14 rule 3)
+  // a band's colour dimmed onto the card (#121212): blended here, so overlapping bands don't show through each other
+  const DIM = Object.fromEntries(Object.entries(COLORS).map(([k, c]) => {
+    const v = [1, 3, 5].map((i) => Math.round(parseInt(c.slice(i, i + 2), 16) * OUTSIDE_ALPHA + 0x12 * (1 - OUTSIDE_ALPHA)));
+    return [k, '#' + v.map((x) => x.toString(16).padStart(2, '0')).join('')];
+  }));
   const BANDS = ['low', 'mid', 'high'];
   const FR = 40;                   // waveform columns per second of song
   const HOLD = 2;                  // frames each side a column's peak holds (50 ms: Spotify's solid envelope, editor.md §14 rule 3)
@@ -57,6 +62,7 @@
   // editor.md §14 rule 8: a key's Camelot code, for an analysis with a key name and no camelot field
   const PITCH = { c: 0, 'b#': 0, 'c#': 1, db: 1, d: 2, 'd#': 3, eb: 3, e: 4, fb: 4, f: 5, 'e#': 5, 'f#': 6, gb: 6, g: 7, 'g#': 8, ab: 8, a: 9, 'a#': 10, bb: 10, b: 11, cb: 11 };
   const CAMELOT_MAJOR = [8, 3, 10, 5, 12, 7, 2, 9, 4, 11, 6, 1], CAMELOT_MINOR = [5, 12, 7, 2, 9, 4, 11, 6, 1, 8, 3, 10];
+  const KEY_MIN_CONFIDENCE = 0.5;   // as automix.js shows a key (its log), editor.md §14 rule 8
   function camelotOf(an) {
     if (an?.camelot?.num) return `${an.camelot.num}${an.camelot.letter}`;
     const m = /^([A-Ga-g][#b]?)\s+(major|minor)$/.exec(String(an?.keyName || '').trim());
@@ -249,12 +255,13 @@
     const well = el('div', 'vivi-amx-ov-well');
     const canvas = el('canvas', 'vivi-amx-ov-canvas');
     const msg = el('div', 'vivi-amx-ov-msg', '');
-    // §14 rule 6: the round play button on the window (Preview; ■ pauses while the mix is near or playing)
+    // §14 rule 6: the play button on the window (Preview; ■ pauses while the mix is near or playing)
     const play = el('button', 'vivi-amx-ov-play', '▶');
     play.type = 'button';
     play.hidden = true;
     play.addEventListener('click', () => {
       const st = xf()?.overview?.();
+      if (play.dataset.mode === 'stop' && xf()?.pauseMix?.()) return;   // a mix that is heard stops as the player's own button stops it
       if (play.dataset.mode === 'stop' || play.dataset.mode === 'resume') {
         const btn = document.querySelector('#play-pause-button');
         const v = document.querySelector('video');
@@ -398,7 +405,7 @@
     const queueNote = el('span', 'vivi-amx-ov-note', '');
     const queueBtn = (text, title, fn) => { const b = el('button', 'vivi-amx-ov-chip', text); b.type = 'button'; b.title = title; b.addEventListener('click', () => { if (!b.disabled) fn(); }); queueChips.append(b); return b; };
     const bestMixBtn = queueBtn('Best Mix order', 'Put the next songs (up to 50) in the order that mixes best', async () => {
-      bestMixBtn.disabled = true; queueNote.textContent = 'Sorting…';
+      bestMixBtn.disabled = restoreBtn.disabled = true; queueNote.textContent = 'Sorting…';
       const r = await xf().bestMix();
       bestMixBtn.disabled = false; restoreBtn.disabled = !xf().canRestoreOrder?.();
       queueNote.textContent = r.ok ? r.text + '.' : 'Not sorted: ' + r.why + '.';
@@ -812,7 +819,7 @@
       g.stroke();
       xy.forEach(([x, y], i) => {
         g.fillStyle = pdrag && pdrag.side === side && pdrag.i === i ? '#fff' : '#121212';
-        g.beginPath(); g.arc(x, y, 5, 0, Math.PI * 2); g.fill();
+        g.beginPath(); g.arc(x, y, 3.75, 0, Math.PI * 2); g.fill();   // 10 px across with its 2.5 px ring (§14 rule 5)
         g.strokeStyle = LANE_COLORS[lane]; g.lineWidth = 2.5; g.stroke();
       });
     }
@@ -1049,12 +1056,14 @@
     for (const b of matchRow.chips) { mark(b, b.dataset.v === bm); b.disabled = !s?.toId || preset === 'loop' || preset === 'none'; }
     const isLoop = preset === 'loop' || (preset === 'auto' && s?.mix?.style === 'loop');
     // §14 rule 7: the pill reads the plan's length; its options are §6's
+    // (a plan with no bars, a crossfade-style one, shows its seconds; a Loop pick its loop's bars, no "Auto")
     const shown = s?.mix ? (s.mix.style === 'loop' ? s.mix.loop?.totalBars : s.mix.bars) : null;
+    const secs = s?.D ? `${s.D.toFixed(1)} s` : '';
     for (const o of pill.options) {
       const v = Number(o.value);
       o.disabled = isLoop && v !== 0;
-      if (!v) setIf(o, 'textContent', shown ? `Auto · ${shown} bars` : s?.D ? `Auto · ${s.D.toFixed(1)} s` : 'Auto');
-      else setIf(o, 'textContent', `${v} bars`);
+      if (!v) setIf(o, 'textContent', preset === 'loop' && shown ? `${shown} bars` : shown ? `Auto · ${shown} bars` : secs || 'Auto');
+      else setIf(o, 'textContent', v === (ov.bars || 0) && s?.mix && !shown && secs ? secs : `${v} bars`);
     }
     if (document.activeElement !== pill) setIf(pill, 'value', String(ov.bars || 0));
     pill.disabled = !s?.toId || preset === 'none';
@@ -1076,7 +1085,8 @@
     const left = s && s.at != null ? -s.at : null;
     const mixing = !!s?.mix && left != null && left <= 0 && -left <= s.D;
     const near = left != null && left > 0 && left < 25;
-    const paused = !!document.querySelector('video')?.paused;
+    // (a loop mix holds the player paused while it is heard: the engine says whether a mix plays)
+    const paused = !xf()?.active?.() && !!document.querySelector('video')?.paused;
     const mode = mixing || near ? (paused ? 'resume' : 'stop') : s?.editable && s.previewAt > 0 && left != null ? (paused ? 'resume' : 'preview') : '';
     ui.play.hidden = !mode || !s?.toId;
     if (ui.play.dataset.mode !== mode) {
@@ -1128,7 +1138,8 @@
       const an = A()?.get(id);
       // editor.md §14 rules 2 and 8: BPM, the Camelot pill (the key's name as its tooltip), the duration
       if (an?.bpm) c.tags.append(el('span', 'vivi-amx-ov-tag', `${Math.round(an.bpm)} BPM`));
-      const cam = camelotOf(an);
+      // (rule 8: a key under the confidence keys are shown at gets no pill)
+      const cam = an?.keyConfidence == null || an.keyConfidence >= KEY_MIN_CONFIDENCE ? camelotOf(an) : null;
       if (cam) {
         const k = el('span', 'vivi-amx-ov-camelot', cam);
         if (an.keyName) { k.title = an.keyName; k.setAttribute('aria-label', `Key ${cam}, ${an.keyName}`); }
@@ -1144,7 +1155,7 @@
     }
   }
 
-  // The static picture (waveforms, grid, frame, faders) is drawn once per
+  // The static picture (waveforms, window, grid, lanes) is drawn once per
   // plan; each frame only adds the playhead.
   function draw(s) {
     const cv = ui.canvas, dpr = window.devicePixelRatio || 1;
@@ -1159,7 +1170,7 @@
     if (want !== sig || !staticLayer || shape !== drawnShape) {
       sig = want;
       drawnShape = shape;
-      staticLayer = drawStatic(s, w, h, dpr, t0, t1);
+      staticLayer = drawStatic(s, w, h, dpr);
     }
     const g = cv.getContext('2d');
     g.setTransform(1, 0, 0, 1, 0, 0);
@@ -1186,10 +1197,11 @@
     setIf(ui.play.style, 'left', cx + 'px');
     setIf(ui.play.style, 'top', Math.round(h / 2) + 'px');
     setIf(ui.pill.style, 'left', cx + 'px');
+    setIf(ui.pill.style, 'top', (h - 2) + 'px');   // on the window's bottom edge, whatever the canvas' height (rule 7)
     ui.pill.hidden = !s.toId;
   }
 
-  function drawStatic(s, w, h, dpr, t0, t1) {
+  function drawStatic(s, w, h, dpr) {
     const layer = document.createElement('canvas');
     layer.width = Math.round(w * dpr); layer.height = Math.round(h * dpr);
     const g = layer.getContext('2d');
@@ -1226,24 +1238,23 @@
         const i1 = tt1 == null ? i : Math.min(wv.mid.length - 1, Math.max(i, Math.ceil(tt1 * wv.fr) - 1));
         const peak = (band) => { let m = 0; for (let j = Math.max(0, i - HOLD); j <= Math.min(wv[band].length - 1, i1 + HOLD); j++) if (wv[band][j] > m) m = wv[band][j]; return m; };
         // dimmed where it is not heard: the playing song after the window, the next song before it
-        g.globalAlpha = (lane === 0 ? t > s.D : t < 0) ? OUTSIDE_ALPHA : 1;
+        const P = (lane === 0 ? t > s.D : t < 0) ? DIM : COLORS;
         // Spotify's order, back to front: low, mid (brown, its outer 1 px orange), high
         for (const band of BANDS) {
           const a = peak(band) * half;
           if (a < 0.5) continue;
           if (band === 'mid') {
-            g.fillStyle = COLORS.midEdge;
+            g.fillStyle = P.midEdge;
             g.fillRect(x, yMid - a, step, a * 2);
             if (a <= 1) continue;
-            g.fillStyle = COLORS.mid;
+            g.fillStyle = P.mid;
             g.fillRect(x, yMid - a + 1, step, a * 2 - 2);
           } else {
-            g.fillStyle = COLORS[band];
+            g.fillStyle = P[band];
             g.fillRect(x, yMid - a, step, a * 2);
           }
         }
       }
-      g.globalAlpha = 1;
     }
     // faders
     const faders = [L.gOut, L.gIn];
@@ -1252,9 +1263,10 @@
     for (let lane = 0; lane < 2; lane++) {
       const y0 = top[lane] + laneH - 1, span = laneH - 4;
       g.beginPath();
-      for (let x = 0; x <= w; x += 2) {
+      // (inside the window only, as every lane: §14 rule 5)
+      for (let x = Math.max(0, Math.floor(fx0)); x <= Math.min(w, Math.ceil(fx1)); x += 2) {
         const y = y0 - faders[lane](T(x)) * span;
-        if (x === 0) g.moveTo(x, y); else g.lineTo(x, y);
+        if (x <= fx0 + 1) g.moveTo(x, y); else g.lineTo(x, y);
       }
       g.stroke();
     }
@@ -1269,7 +1281,6 @@
         const y0 = top[k] + 2, span = laneH - 6;
         g.strokeStyle = color;
         g.lineWidth = 2.5;   // editor.md §14 rule 5
-        g.setLineDash([]);   // §14 rule 5: solid, as Spotify's
         g.beginPath();
         for (let x = Math.max(0, Math.floor(fx0)); x <= Math.min(w, Math.ceil(fx1)); x += 2) {
           const y = y0 + (1 - toY(at(pts, T(x), geo))) * span;
@@ -1284,7 +1295,7 @@
         lane(side.bassDb, k, LANE_COLORS.eq, false, db);
         lane(side.highDb, k, LANE_COLORS.eq + 'aa', false, db);
         lane(side.lowpassHz, k, LANE_COLORS.effect, true, hzLp);
-        lane(side.highpassHz, k, LANE_COLORS.effect, true, hzHp);
+        lane(side.highpassHz, k, LANE_COLORS.effect + 'aa', true, hzHp);
         // editor.md §12: the mid band as the other EQ curves; noise and the sends 0 at the bottom, 1 at the top
         lane(side.midDb, k, LANE_COLORS.eq + '77', false, db);
         lane(side.noise, k, LANE_COLORS.effect + 'aa', false, (v) => v);
@@ -1292,7 +1303,6 @@
         lane(side.reverbSend, k, LANE_COLORS.fx + 'bb', false, (v) => v);
         lane(side.delaySend, k, LANE_COLORS.fx + '88', false, (v) => v);
       }
-      g.setLineDash([]);
     }
     // (no border on the window: §14 rule 4)
     return layer;

@@ -2956,7 +2956,7 @@
     get: (id) => results.get(id) ?? null,
     // Best Mix (best-mix.md rule 3): a song's saved analysis without analysing it (null: none), and Apple's for it
     saved: async (id) => results.get(id) ?? withBarPhase(await askHostWhenReady({ type: 'cached', id }).catch(() => null)) ?? null,
-    appleFor: (id) => appleAnalysisOf(id, true),
+    appleFor: (id) => (useApple ? appleAnalysisOf(id, true) : Promise.resolve(null)),   // best-mix.md rule 3: only while its setting is on
     statusOf: (id) => status.get(id) ?? null,
     progressOf,
     plan,
