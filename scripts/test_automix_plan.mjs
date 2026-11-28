@@ -968,7 +968,7 @@ test('Mix files: a file is refused whole for its format, version or size (mix-fi
   assert.match(A.readMixFile(js({ ...ok, version: 2 })).refused, /version 2, newer than this app reads \(1\): update the app/);
   assert.match(A.readMixFile(js({ ...ok, version: '1' })).refused, /no valid version/);
   assert.match(A.readMixFile(js({ ...ok, mixes: [] })).refused, /no mixes/);
-  assert.match(A.readMixFile(js({ ...ok, mixes: Array(301).fill(ok.mixes[0]) })).refused, /301 mixes: 300 is the most/);
+  assert.match(A.readMixFile(js({ ...ok, mixes: Array(501).fill(ok.mixes[0]) })).refused, /501 mixes: 500 is the most/);
   // a BOM and unknown fields at every level are fine
   const extra = { ...ok, app: 'x', mixes: [{ ...ok.mixes[0], note: 'hi', from: { ...ok.mixes[0].from, album: 'y' }, override: { ...ok.mixes[0].override, future: 1 } }] };
   const r = A.readMixFile('\uFEFF' + js(extra));

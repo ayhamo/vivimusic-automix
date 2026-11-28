@@ -331,7 +331,7 @@
   let amx = { id: '', state: 'idle', plan: null };
   // The Automix overview's choices, per pair of songs ("a>b" → { style, bars };
   // style: loop | blend | filter | crossfade, null for Auto; bars: 4..32, null for Auto)
-  const PICKS_KEY = 'automixPairPicks', MAX_PICKS = 300;
+  const PICKS_KEY = 'automixPairPicks', MAX_PICKS = 500;   // editor.md §1 (300 until 2026-11-28)
   let pairPicks = {};
   // spotify-mixes.md rule 10: each song's speed in the playlist its mixes came from (the picks' `speed`).
   // cameFrom: the song the last mix brought in and the one it came from; speedSet: a rate this code put
