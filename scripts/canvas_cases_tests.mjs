@@ -296,7 +296,7 @@ await run('songReset', (c) => CS.hasChoice(c.input.choice));
 await run('pickPart', (c) => CS.pickPart(c.input.startMs, c.input.others, c.input.pickMs));
 await run('videoArtists', (c) => V.artists(c.input.artist));
 await run('videoChoices', (c) => V.videoChoices(c.input.pairing, c.input.found, c.input.rejected));
-skip('badge', 'the shimmer is CSS only (plus.css:467-482); needs bandCentre(progress, width) and chromeWhite(alpha) if the PC adopts the chrome');
+skip('badge', 'the shimmer is CSS only (plus.css:525-586); needs bandCentre(progress, width) and chromeWhite(alpha) if the PC adopts the chrome');
 
 for (const g of Object.keys(cases).filter((k) => k !== 'notes' && !seen.has(k))) { diff++; console.log(`DIFF  ${g}: a group of the cases this file neither runs nor skips`); }
 console.log(`\ncanvas cases: ${ok} ok, ${diff} DIFF, ${skipped} skipped`);
