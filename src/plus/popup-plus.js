@@ -139,6 +139,14 @@
       </div>
       <p class="theme-sub" style="margin-top:2px;">Classic only (Automix v2 always checks keys), off by default. Every song is in a musical key (C major, A minor…). Two songs in keys that don't go together can sound out of tune while they play on top of each other. With this on, such a pair gets a short blend (2 bars, about 4–6 s) instead of the usual length, so the out-of-tune moment is brief. Keys that go together (the same key, its relative major/minor, or a neighbour on the Camelot wheel) keep the normal blend. Off: every pair gets the normal length, whatever the keys.</p>
       <div class="row" style="margin-top:6px;">
+        <span class="row-label">Use Apple Music's analysis</span>
+        <label class="switch">
+          <input type="checkbox" id="automixAppleToggle"/>
+          <span class="slider"></span>
+        </label>
+      </div>
+      <p class="theme-sub" style="margin-top:2px;">On by default. Apple Music has already worked out each song's beats, bars, key and where it is sung. With this on, a song Apple has is analysed in about a fifth of the time, with less work for your computer, once its beats are checked against YouTube's copy of the song. A song Apple doesn't have, or whose copy doesn't line up, is analysed the usual way. Songs already analysed keep their analysis.</p>
+      <div class="row" style="margin-top:6px;">
         <span class="row-label">Smooth hand-over <span class="beta-tag" style="background:rgba(255,255,255,0.15);color:#fff;">Test</span></span>
         <label class="switch">
           <input type="checkbox" id="automixStreamDeckToggle"/>
@@ -563,6 +571,13 @@
   });
   automixKeyAwareToggle?.addEventListener('change', () => {
     chrome.storage.local.set({ automixKeyAware: automixKeyAwareToggle.checked });
+  });
+  const automixAppleToggle = document.getElementById('automixAppleToggle');
+  chrome.storage.local.get({ automixAppleAnalysis: true }, (r) => {
+    if (automixAppleToggle) automixAppleToggle.checked = r.automixAppleAnalysis !== false;
+  });
+  automixAppleToggle?.addEventListener('change', () => {
+    chrome.storage.local.set({ automixAppleAnalysis: automixAppleToggle.checked });
   });
   automixVersionSelect?.addEventListener('change', () => {
     const v = asVersion(Number(automixVersionSelect.value));
