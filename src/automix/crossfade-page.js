@@ -793,7 +793,7 @@
     } else if (d.type === 'queue-upcoming') {
       try { say({ type: 'upcoming', rid: d.rid, ok: true, ...upcomingSongs() }); } catch (err) { say({ type: 'upcoming', rid: d.rid, ok: false, why: String(err?.message || err) }); }
     } else if (d.type === 'queue-order') {
-      try { say({ type: 'ordered', rid: d.rid, ok: true, ...orderUpcoming(Array.isArray(d.ids) ? d.ids.map(String) : [], String(d.current || '')) }); } catch (err) { say({ type: 'ordered', rid: d.rid, ok: false, why: String(err?.message || err) }); }
+      try { say({ type: 'ordered', rid: d.rid, ok: true, ...orderUpcoming(Array.isArray(d.ids) ? d.ids.map(String) : [], String(d.current || ''), !!d.restore) }); } catch (err) { say({ type: 'ordered', rid: d.rid, ok: false, why: String(err?.message || err) }); }
     } else if (d.type === 'queue-songs') {
       queueSongs(Array.isArray(d.ids) ? d.ids.map(String).slice(0, 601) : [])
         .then((n) => say({ type: 'queued', rid: d.rid, ok: true, n }), (e) => say({ type: 'queued', rid: d.rid, ok: false, why: String(e?.message || e) }));
@@ -810,7 +810,7 @@
     if (!q?.items?.length || !(q.selectedItemIndex >= 0)) throw new Error("YouTube Music's queue isn't ready");
     return { current: itemVideoId(q.items[q.selectedItemIndex]), ids: q.items.slice(q.selectedItemIndex + 1).map(itemVideoId) };
   }
-  function orderUpcoming(ids, current) {
+  function orderUpcoming(ids, current, restore = false) {
     const store = queueStore(), q = store?.getState?.()?.queue;
     if (!q?.items?.length || !(q.selectedItemIndex >= 0)) throw new Error("YouTube Music's queue isn't ready");
     const sel = q.selectedItemIndex;
@@ -822,7 +822,7 @@
     store.dispatch({ type: 'RESET_ITEMS', payload: items });
     const after = store.getState().queue;
     if (after.selectedItemIndex !== sel) log('Best Mix: the queue index moved from', sel, 'to', after.selectedItemIndex);
-    log('Best Mix: the', moved.length, 'songs after the playing one put in a new order');
+    log(restore ? `Best Mix: the queue's old order restored (${moved.length} songs after the playing one)` : `Best Mix: the ${moved.length} songs after the playing one put in a new order`);
     return { moved: moved.length, index: after.selectedItemIndex };
   }
 
