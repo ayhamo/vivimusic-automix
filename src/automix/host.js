@@ -20,7 +20,7 @@
   // BitChord's ANALYSIS_VERSION (8), plus ours: a change to either redoes the cache.
   const ANALYSIS_VERSION = 'bc8.v1';
   // An analysis whose grids, beats, key and vocals came from Apple (apple-analysis.md rule 6)
-  const APPLE_VERSION = ANALYSIS_VERSION + '+apple1';
+  const APPLE_VERSION = ANALYSIS_VERSION + '+apple2';   // (+apple2: a field Apple doesn't give keeps ours, §5.8)
   const AppleA = globalThis.__viviAppleAnalysis;
   let worker = null, fitWorker = null;
   const jobs = new Map();   // fileKey -> resolve, for songs analysed here
@@ -339,12 +339,14 @@
         else appleWhy = 'Apple has no beat grid';
       }
     }
-    const vocalWindows = fromApple ? [] : vocalStarts.map((s) => {
+    // §5.8: our models still run for what Apple gives none of
+    const need = fromApple ? AppleA.missing(fromApple, durationSec) : { beats: true, vocals: true };
+    const vocalWindows = !need.vocals ? [] : vocalStarts.map((s) => {
       const a = Math.round(s * ANALYSIS_SR);
       const b = Math.min(left.length, a + Math.floor(VOCAL_WINDOW_SEC * ANALYSIS_SR));
       return { offsetSec: s, left: left.slice(a, b), right: right.slice(a, b) };
     });
-    if (fromApple) beatWindows.length = 0;
+    if (!need.beats) beatWindows.length = 0;
 
     reply({ type: 'progress', fileKey, stage: 'models' });
     if (!worker) throw new Error('analysis worker not running');
@@ -356,7 +358,7 @@
       );
     });
     if (res.type !== 'result' || !res.result) throw new Error(res.message || 'analysis failed');
-    const analysis = { fileKey: id, durationSec, contentEndSec, ...low, ...res.result, ...(fromApple || {}), musicVideo: !!musicVideo, analysisVersion: fromApple ? APPLE_VERSION : ANALYSIS_VERSION };
+    const analysis = { fileKey: id, durationSec, contentEndSec, ...low, ...(fromApple ? AppleA.merge(res.result, fromApple) : res.result), musicVideo: !!musicVideo, analysisVersion: fromApple ? APPLE_VERSION : ANALYSIS_VERSION };
     reply({ type: 'progress', fileKey, stage: 'saving' });
     await putCached(analysis);
     return appleWhy ? { ...analysis, appleWhy } : analysis;   // (appleWhy only for the log, not saved)
