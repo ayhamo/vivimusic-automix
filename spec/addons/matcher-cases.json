@@ -875,6 +875,69 @@
       }
     },
     {
+      "name": "(ours, credit versions) the credit's names compare without accents: 'Melody' in the title is 'Mélody' of the credit (audit 2026-11-28)",
+      "target": {
+        "title": "Mi Chico (Official - Jason Derulo x Melody)",
+        "artist": "DJ Goja",
+        "durationSec": 125.4
+      },
+      "candidates": [
+        {
+          "id": "accented-credit",
+          "title": "Mi Chico (Jason Derulo x Melody Version)",
+          "artist": "DJ Goja, Jason Derulo & Mélody",
+          "durationSec": 125.357,
+          "album": null
+        }
+      ],
+      "expect": {
+        "pick": "accented-credit",
+        "ranked": [
+          "accented-credit"
+        ],
+        "scores": {
+          "accented-credit": 150
+        },
+        "rejected": []
+      }
+    },
+    {
+      "name": "(ours, credit versions) a version word is never a credit: '(Karaoke Kings Version)' by an artist credit with Karaoke Kings is still a karaoke take (audit 2026-11-28)",
+      "target": {
+        "title": "Dreams",
+        "artist": "Stevie Lane",
+        "durationSec": 210
+      },
+      "candidates": [
+        {
+          "id": "karaoke-credit",
+          "title": "Dreams (Karaoke Kings Version)",
+          "artist": "Stevie Lane, Karaoke Kings",
+          "durationSec": 210.5,
+          "album": null
+        },
+        {
+          "id": "original",
+          "title": "Dreams",
+          "artist": "Stevie Lane",
+          "durationSec": 209.8,
+          "album": null
+        }
+      ],
+      "expect": {
+        "pick": "original",
+        "ranked": [
+          "original"
+        ],
+        "scores": {
+          "original": 165
+        },
+        "rejected": [
+          "karaoke-credit"
+        ]
+      }
+    },
+    {
       "name": "(ours, credit versions) Taylor's Version is a re-recording, not a credit: still kept apart",
       "target": {
         "title": "Love Story",

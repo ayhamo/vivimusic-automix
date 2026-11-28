@@ -87,7 +87,8 @@ Functions on the PC: `onsetEnvelope`, `checkOffset`, `toAnalysis` in `src/automi
       `tailGrid`: the same, over the beats of the last 59 s (16 at least, else null).
    2. **The beat tracks** (`headBeats`, `tailBeats`): Apple's beats over the first 59 s and the last
       59 s (the beat model's two windows; no `tailBeats` for a song of 59 s or less), each bar moved
-      onto its nearest beat for `downbeats`; `bpm` 60 over the median gap; `confidence` 0.35 + 0.6 ×
+      onto its nearest beat for `downbeats` when that beat is within half a beat of it (a bar outside
+      the window is not moved onto its edge); `bpm` 60 over the median gap; `confidence` 0.35 + 0.6 ×
       the share of gaps within 10% of it, at most 0.95 (Orchard `apple.rs`).
    3. **Half or double tempo:** kept as Apple counts it, as analysis-cases.md "Half or full tempo"
       says for a beat model. (Apple counts 63 of the bench's songs at half Spotify's tempo, the PC's

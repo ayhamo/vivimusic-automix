@@ -9,7 +9,7 @@ good as they can be. Asked for 2026-11-28 (master relaying the user's plan). The
 - then the app's own planner checks the pairs next to each other, and its answer replaces the
   prediction, at a budget of 3 plans per song.
 
-Functions on the PC: `summary`, `predict`, `planned`, `optimize`, `sortQueue` in
+Functions on the PC: `fromOurs` and `fromApple` (the summaries), `predict`, `planned`, `optimize`, `sortQueue` in
 `src/automix/best-mix.js` (pure, no DOM); the queue read and rewrite in
 `src/automix/crossfade-page.js`; the button in the Automix overview (`src/automix-overview.js`).
 Test: `node scripts/best_mix_tests.mjs` (the cases in `best-mix-cases.json`).
@@ -18,7 +18,9 @@ Test: `node scripts/best_mix_tests.mjs` (the cases in `best-mix-cases.json`).
 
 1. **[all] The action.** "Best Mix order" in the Automix overview, never run on its own. "Restore
    order" undoes it: the songs it moved go back to the order they had, the songs added since stay
-   after them. Restore is offered until the queue is replaced (a new playlist, a radio).
+   after them. Restore is offered until the queue is replaced (a new playlist, a radio: fewer than
+   half of the songs it would move are still in it) and not while a sort runs. Neither runs while a
+   mix is playing ("a mix is playing"): rewriting the queue would end it.
 
 2. **[all] Which songs.** The song playing stays where it is and is where the path starts. The up to
    50 songs after it are sorted; any further songs stay after them as they were. YouTube Music's
@@ -29,8 +31,8 @@ Test: `node scripts/best_mix_tests.mjs` (the cases in `best-mix-cases.json`).
 
 3. **[all] A song's summaries.** Two per song: its **head** (the first 30 s) and its **tail** (the
    last 30 s). From the song's saved analysis when it has one (source "ours"), else from Apple's
-   analysis (apple-analysis.md rule 2; no audio downloaded and no offset check, since a summary
-   needs no beat times; source "apple"), else none.
+   analysis (apple-analysis.md rule 2, only while its setting is on; no audio downloaded and no
+   offset check, since a summary needs no beat times; source "apple"), else none.
 
    | Field | From our analysis | From Apple's |
    |---|---|---|
@@ -71,7 +73,8 @@ Test: `node scripts/best_mix_tests.mjs` (the cases in `best-mix-cases.json`).
 
    - The first song of a run: the same cost from the song before the run (the playing song, or the
      song without a summary before it); 0 when that song has no summary.
-   - A song never follows itself.
+   - A song never follows itself, nor another copy of itself (the same video twice in the queue, or
+     the playing song again): such a pair costs 1000 and is never planned.
 
 5. **[all] The search.** For each run:
    1. Nearest neighbour: from the song before the run, each next song is the cheapest one left (a tie:
@@ -115,5 +118,5 @@ Test: `node scripts/best_mix_tests.mjs` (the cases in `best-mix-cases.json`).
    songs as usual.
 
 8. **[all] What it says.** One line: "Best Mix: N songs sorted, M pairs checked by the planner (K
-   mix on the beat)". Nothing moved: "Best Mix: the queue is already in its best order". Refused:
+   mix on the beat)", N the songs with a summary. Nothing moved: "Best Mix: the queue is already in its best order". Refused:
    the reason.

@@ -65,6 +65,22 @@
         { "key": "c", "summary": { "head": { "bpm": 120, "key": { "num": 8, "letter": "B" } }, "tail": { "bpm": 120, "key": { "num": 8, "letter": "B" } } } }
       ],
       "plans": { "now>a": 0, "now>b": 0, "now>c": 0, "a>b": 0, "a>c": 0, "b>a": 0, "b>c": 0, "c>a": 0, "c>b": 0 },
-      "order": ["c", "b", "a"] }
+      "order": ["c", "b", "a"] },
+    { "name": "a song never follows another copy of itself: not the playing song again (rule 4, audit 2026-11-28)",
+      "before": { "key": "a", "summary": { "head": { "bpm": 120 }, "tail": { "bpm": 120 } } },
+      "songs": [
+        { "key": "a", "summary": { "head": { "bpm": 120 }, "tail": { "bpm": 120 } } },
+        { "key": "b", "summary": { "head": { "bpm": 120 }, "tail": { "bpm": 120 } } },
+        { "key": "c", "summary": { "head": { "bpm": 150 }, "tail": { "bpm": 150 } } }
+      ],
+      "order": ["b", "a", "c"] },
+    { "name": "a song never follows another copy of itself: the same video twice in the queue (rule 4, audit 2026-11-28)",
+      "before": null,
+      "songs": [
+        { "key": "x", "summary": { "head": { "bpm": 120 }, "tail": { "bpm": 120 } } },
+        { "key": "y", "summary": { "head": { "bpm": 126 }, "tail": { "bpm": 126 } } },
+        { "key": "x", "summary": { "head": { "bpm": 120 }, "tail": { "bpm": 120 } } }
+      ],
+      "order": ["x", "y", "x"] }
   ]
 }
