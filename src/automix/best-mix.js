@@ -250,6 +250,7 @@
   }
 
   const api = { fromOurs, fromApple, predict, harmony, tempoGap, planned, optimize, sortQueue, MAX_SONGS, PLANNED };
-  globalThis.__viviBestMix = api;
+  // on window: in a Firefox content script globalThis is the script's own sandbox, not the window crossfade.js reads
+  if (typeof window === 'object') window.__viviBestMix = api; else globalThis.__viviBestMix = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
 })();
