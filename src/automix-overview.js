@@ -21,7 +21,7 @@
   'use strict';
   if (window.__viviAutomixOverview) return;
 
-  const COLORS = { low: '#2E45E6', mid: '#E08B35', high: '#F1DDC4', frame: '#3A9BDC' };
+  const COLORS = { low: '#2E45E6', mid: '#E08B35', high: '#F1DDC4', frame: '#3A9BDC', playhead: '#1ED760' };
   const OUTSIDE_ALPHA = 0.32;      // audio outside the mix
   const BANDS = ['low', 'mid', 'high'];
   const FR = 40;                   // waveform columns per second of song
@@ -50,7 +50,17 @@
   for (const k of Object.keys(LANE_OPTIONS)) LANE_OPTIONS[k].push(['draw', 'Draw…']);
   // editor.md §13: the playing song loops its first N beats of the window (a shape only, never drawn)
   LANE_OPTIONS.looping = [['none', 'None'], ['loop1', '1 beat loop'], ['loop2', '2 beat loop'], ['loop4', '4 beat loop'], ['loop8', '8 beat loop'], ['loop16', '16 beat loop']];
-  const LANE_COLORS = { volume: '#4C8DFF', eq: '#F5C542', effect: '#A779FF', fx: '#E8E8E8', looping: '#5FD39A' };
+  // editor.md §14 rule 5: Spotify's lane colours (the legend's too)
+  const LANE_COLORS = { volume: '#4C8DFF', eq: '#FF6FB5', effect: '#FFFFFF', fx: '#F5C542', looping: '#5FD39A' };
+  // editor.md §14 rule 8: a key's Camelot code, for an analysis with a key name and no camelot field
+  const PITCH = { c: 0, 'b#': 0, 'c#': 1, db: 1, d: 2, 'd#': 3, eb: 3, e: 4, fb: 4, f: 5, 'e#': 5, 'f#': 6, gb: 6, g: 7, 'g#': 8, ab: 8, a: 9, 'a#': 10, bb: 10, b: 11, cb: 11 };
+  const CAMELOT_MAJOR = [8, 3, 10, 5, 12, 7, 2, 9, 4, 11, 6, 1], CAMELOT_MINOR = [5, 12, 7, 2, 9, 4, 11, 6, 1, 8, 3, 10];
+  function camelotOf(an) {
+    if (an?.camelot?.num) return `${an.camelot.num}${an.camelot.letter}`;
+    const m = /^([A-Ga-g][#b]?)\s+(major|minor)$/.exec(String(an?.keyName || '').trim());
+    const pc = m ? PITCH[m[1].toLowerCase()] : undefined;
+    return pc == null ? null : m[2] === 'minor' ? `${CAMELOT_MINOR[pc]}A` : `${CAMELOT_MAJOR[pc]}B`;
+  }
   const NUDGE_MS = 10, NUDGE_MAX_MS = 2000;
   // editor.md §10: the drawable curves: plan key, chip, lane, name in the stored deck, and the
   // lane's height (0 at the bottom, 1 at the top) as the canvas draws it
@@ -232,11 +242,30 @@
     close.setAttribute('aria-label', 'Close');
     close.addEventListener('click', hide);
     head.append(titles, close);
-    const songsRow = el('div', 'vivi-amx-ov-songs');
+    // editor.md §14 rule 2: the playing song above the waveforms, the next one below
+    const songOut = el('div', 'vivi-amx-ov-songs vivi-out'), songIn = el('div', 'vivi-amx-ov-songs vivi-in');
     const well = el('div', 'vivi-amx-ov-well');
     const canvas = el('canvas', 'vivi-amx-ov-canvas');
     const msg = el('div', 'vivi-amx-ov-msg', '');
-    well.append(canvas, msg);
+    // §14 rule 6: the round play button on the window (Preview; ■ pauses while the mix is near or playing)
+    const play = el('button', 'vivi-amx-ov-play', '▶');
+    play.type = 'button';
+    play.hidden = true;
+    play.addEventListener('click', () => {
+      const st = xf()?.overview?.();
+      if (play.dataset.mode === 'stop' || play.dataset.mode === 'resume') {
+        const btn = document.querySelector('#play-pause-button');
+        const v = document.querySelector('video');
+        if (btn) btn.click(); else if (v) { if (v.paused) v.play(); else v.pause(); }
+      } else if (st?.editable && st.previewAt > 0) xf().seekTo(st.previewAt);
+    });
+    // §14 rule 7: the length pill under the window (the choices of §6)
+    const pill = el('select', 'vivi-amx-ov-pill');
+    pill.setAttribute('aria-label', 'Length');
+    for (const [v, t] of BARS) { const o = el('option', '', v ? `${t} bars` : 'Auto'); o.value = String(v); pill.append(o); }
+    pill.addEventListener('change', () => pick({ bars: Number(pill.value) || null }));
+    pill.hidden = true;
+    well.append(canvas, play, pill, msg);
     // editor.md §11: the progress row, under the drawing well: hidden until first shown, then it keeps its room
     const prog = el('div', 'vivi-amx-ov-prog');
     const progText = el('div', 'vivi-amx-ov-prog-text', '');
@@ -297,7 +326,6 @@
     const drawHint = el('div', 'vivi-amx-ov-hint', '');
     drawRow.append(curveChips.row, rep, drawHint);
     const matchRow = chipRow('Beat match', BEAT_MATCH, (v) => pick({ beatMatch: v }));
-    const barsRow = chipRow('Length', BARS, (v) => pick({ bars: Number(v) || null }));
     const winRow = el('div', 'vivi-amx-ov-row');
     winRow.append(el('span', 'vivi-amx-ov-label', 'Window'));
     const nudges = el('div', 'vivi-amx-ov-chips');
@@ -334,9 +362,6 @@
     const reset = el('button', 'vivi-amx-ov-btn', 'Reset to Auto');
     reset.type = 'button';
     reset.addEventListener('click', () => { const s = xf()?.overview?.(); if (s?.pairKey && !reset.disabled) { xf().setPairPick(s.pairKey, null); refused = null; pendingDraw = null; sig = ''; } });   // (a Draw waiting on a loop mix goes with the edit)
-    const preview = el('button', 'vivi-amx-ov-btn', '▶ Preview');
-    preview.type = 'button';
-    preview.addEventListener('click', () => { const s = xf()?.overview?.(); if (s?.editable) xf().seekTo(s.previewAt); });
     const note = el('span', 'vivi-amx-ov-note', '');
     const badge = el('span', 'vivi-amx-ov-badge', 'Custom');
     badge.hidden = true;
@@ -346,7 +371,7 @@
     undoReplace.title = 'Bring the drawing back (Ctrl+Z)';
     undoReplace.hidden = true;
     undoReplace.addEventListener('click', undoDraw);
-    actions.append(preview, lock, reset, undoReplace, badge, note);
+    actions.append(lock, reset, undoReplace, badge, note);
     // mix files (spec/automix/mix-file.md rule 9): import ready-made mixes, export this pair's or all
     const files = el('div', 'vivi-amx-ov-row vivi-amx-ov-files');
     files.append(el('span', 'vivi-amx-ov-label', 'Mix files'));
@@ -383,12 +408,12 @@
     });
     restoreBtn.disabled = !xf()?.canRestoreOrder?.();
     queueRow.append(queueChips, queueNote);
-    controls.append(presetRow.row, custom, drawRow, matchRow.row, barsRow.row, winRow, actions, files, queueRow);
-    card.append(head, songsRow, well, prog, legend, controls);
+    controls.append(presetRow.row, custom, drawRow, matchRow.row, winRow, actions, files, queueRow);
+    card.append(head, songOut, well, songIn, prog, legend, controls);
     root.append(card);
     root.addEventListener('pointerdown', (e) => { if (e.target === root) hide(); });
     document.body.append(root);
-    ui = { root, card, sub, songsRow, canvas, msg, clock, prog, progText, progFill, presetRow, custom, laneSel, matchRow, barsRow, nudgeBtns, winReset, lateIn, preview, lock, reset, badge, note,
+    ui = { root, card, sub, songOut, songIn, canvas, play, pill, msg, clock, prog, progText, progFill, presetRow, custom, laneSel, matchRow, nudgeBtns, winReset, lateIn, lock, reset, badge, note,
       drawRow, curveChips, repUnit, repBtn, undoBtn, undoReplace, drawHint, importBtn, exportPair, exportAll, playMixes, fileNote };
     canvas.addEventListener('dblclick', (e) => pointDelete(e));
     canvas.addEventListener('contextmenu', (e) => { if (drawOn(xf()?.overview?.())) { e.preventDefault(); pointDelete(e); } });
@@ -949,7 +974,8 @@
       ui.msg.textContent = s?.why || '';
       ui.msg.hidden = false;
       ui.canvas.hidden = true;
-      ui.songsRow.replaceChildren();
+      ui.songOut.replaceChildren(); ui.songIn.replaceChildren();
+      ui.play.hidden = true; ui.pill.hidden = true;
       songsSig = '';
       // (No transition: the presets stay, to pick another)
       setControls(s?.noTransition ? s : null);
@@ -978,7 +1004,7 @@
 
   const setIf = (node, key, v) => { if (node[key] !== v) node[key] = v; };
   function setControls(s) {
-    const { presetRow, custom, laneSel, matchRow, barsRow, nudgeBtns, winReset, lateIn, preview, lock, reset, badge, note } = ui;
+    const { presetRow, custom, laneSel, matchRow, pill, nudgeBtns, winReset, lateIn, lock, reset, badge, note } = ui;
     const ov = A()?.migratePick?.(s?.pick) || {};
     const has = !!s?.pick;
     const preset = ov.preset || 'auto', bm = A()?.beatMatchOf?.(ov) || ov.beatMatch || 'auto';   // (an imported mix: Sync)
@@ -1020,12 +1046,17 @@
     custom.classList.toggle('vivi-off', preset === 'loop');
     for (const b of matchRow.chips) { mark(b, b.dataset.v === bm); b.disabled = !s?.toId || preset === 'loop' || preset === 'none'; }
     const isLoop = preset === 'loop' || (preset === 'auto' && s?.mix?.style === 'loop');
-    for (const b of barsRow.chips) {
-      const v = Number(b.dataset.v);
-      mark(b, v === (ov.bars || 0));
-      b.disabled = !s?.toId || preset === 'none' || (isLoop && v !== 0);
-      setIf(b, 'title', b.disabled && v !== 0 && s?.toId && preset !== 'none' ? 'A loop mix sets its own length' : '');
+    // §14 rule 7: the pill reads the plan's length; its options are §6's
+    const shown = s?.mix ? (s.mix.style === 'loop' ? s.mix.loop?.totalBars : s.mix.bars) : null;
+    for (const o of pill.options) {
+      const v = Number(o.value);
+      o.disabled = isLoop && v !== 0;
+      if (!v) setIf(o, 'textContent', shown ? `Auto · ${shown} bars ▾` : s?.D ? `Auto · ${s.D.toFixed(1)} s ▾` : 'Auto ▾');
+      else setIf(o, 'textContent', `${v} bars${v === (ov.bars || 0) ? ' ▾' : ''}`);
     }
+    if (document.activeElement !== pill) setIf(pill, 'value', String(ov.bars || 0));
+    pill.disabled = !s?.toId || preset === 'none';
+    setIf(pill, 'title', isLoop ? 'A loop mix sets its own length' : 'Length');
     const winOn = windowEditable(s);
     for (const b of nudgeBtns) b.disabled = !winOn;
     winReset.disabled = !winOn || !ov.window;
@@ -1039,9 +1070,19 @@
     reset.disabled = !has;
     ui.exportPair.disabled = !has;
     badge.hidden = !has;   // any saved override is an edit (a lone lock is never saved: editor.md §1, §2)
-    const left = s && s.editable && s.at != null ? -s.at : null;
-    preview.disabled = !s?.editable || !(s.previewAt > 0) || left == null || left < 25;
-    setIf(preview, 'title', preview.disabled ? '' : 'Jump to just before the mix');
+    // §14 rule 6: Preview while the mix is far; ■ (pause) while it is near or playing; ▶ resumes a paused player
+    const left = s && s.at != null ? -s.at : null;
+    const mixing = !!s?.mix && left != null && left <= 0 && -left <= s.D;
+    const near = left != null && left > 0 && left < 25;
+    const paused = !!document.querySelector('video')?.paused;
+    const mode = mixing || near ? (paused ? 'resume' : 'stop') : s?.editable && s.previewAt > 0 && left != null ? (paused ? 'resume' : 'preview') : '';
+    ui.play.hidden = !mode || !s?.toId;
+    if (ui.play.dataset.mode !== mode) {
+      ui.play.dataset.mode = mode;
+      ui.play.textContent = mode === 'stop' ? '■' : '▶';
+      ui.play.title = mode === 'stop' ? 'Pause' : mode === 'resume' ? 'Play' : 'Preview: jump to just before the mix';
+      ui.play.setAttribute('aria-label', ui.play.title);
+    }
     const m = s?.mix;
     let n = '';
     if (!s) n = '';
@@ -1062,32 +1103,36 @@
 
   async function drawSongs(s) {
     const key = songsSig;
-    const row = ui.songsRow;
-    row.replaceChildren();
+    ui.songOut.replaceChildren(); ui.songIn.replaceChildren();
     const card = (id, side) => {
       const c = el('div', 'vivi-amx-ov-song vivi-' + side);
       const img = el('img', 'vivi-amx-ov-cover');
       img.alt = '';
       img.decoding = 'async';
       if (id) img.src = `https://i.ytimg.com/vi/${encodeURIComponent(id)}/mqdefault.jpg`;
+      else img.hidden = true;
       const text = el('div', 'vivi-amx-ov-text');
       const t = el('div', 'vivi-amx-ov-name', id ? '…' : 'Nothing queued');
       const ar = el('div', 'vivi-amx-ov-artist', '');
       const tags = el('div', 'vivi-amx-ov-tags');
-      text.append(t, ar, tags);
-      c.append(img, text);
+      text.append(t, ar);
+      c.append(img, text, tags);
       return { c, t, ar, tags };
     };
     const a = card(s.fromId, 'out'), b = card(s.toId, 'in');
-    row.append(a.c, el('div', 'vivi-amx-ov-arrow', '→'), b.c);
+    ui.songOut.append(a.c); ui.songIn.append(b.c);
     for (const [id, c] of [[s.fromId, a], [s.toId, b]]) {
       if (!id) continue;
       const an = A()?.get(id);
-      const tags = [];
-      if (an?.bpm) tags.push(`${Math.round(an.bpm)} BPM`);
-      if (an?.camelot) tags.push(`${an.camelot.num}${an.camelot.letter}${an.keyName ? ' · ' + an.keyName : ''}`);
-      if (an?.durationSec) tags.push(fmt(an.durationSec));
-      for (const t of tags) c.tags.append(el('span', 'vivi-amx-ov-tag', t));
+      // editor.md §14 rules 2 and 8: BPM, the Camelot pill (the key's name as its tooltip), the duration
+      if (an?.bpm) c.tags.append(el('span', 'vivi-amx-ov-tag', `${Math.round(an.bpm)} BPM`));
+      const cam = camelotOf(an);
+      if (cam) {
+        const k = el('span', 'vivi-amx-ov-camelot', cam);
+        if (an.keyName) { k.title = an.keyName; k.setAttribute('aria-label', `Key ${cam}, ${an.keyName}`); }
+        c.tags.append(k);
+      }
+      if (an?.durationSec) c.tags.append(el('span', 'vivi-amx-ov-tag', fmt(an.durationSec)));
       A()?.meta?.(id).then((meta) => {
         if (!ui || songsSig !== key) return;
         c.t.textContent = meta?.song || id;
@@ -1127,13 +1172,19 @@
       else if (s.at > t1) clock = '';
       else {
         const x = X(s.at);
-        g.fillStyle = '#fff';
+        g.fillStyle = COLORS.playhead;   // editor.md §14 rule 9
         g.fillRect(Math.round(x) - 1, 4, 2, h - 8);
         clock = s.at < 0 ? `Mix in ${fmt(-s.at)}` : s.at <= s.D ? `Mixing · ${fmt(s.at)} / ${fmt(s.D)}` : '';
       }
     }
     ui.clock.textContent = s.paused && clock ? clock + ' (paused)' : clock;
     drawPoints(g, s, w, h);
+    // editor.md §14 rules 6, 7: the play button and the length pill centred on the window
+    const cx = Math.round(Math.min(w - 24, Math.max(24, X(s.D / 2))));
+    setIf(ui.play.style, 'left', cx + 'px');
+    setIf(ui.play.style, 'top', Math.round(h / 2) + 'px');
+    setIf(ui.pill.style, 'left', cx + 'px');
+    ui.pill.hidden = !s.toId;
   }
 
   function drawStatic(s, w, h, dpr, t0, t1) {
@@ -1143,14 +1194,12 @@
     g.scale(dpr, dpr);
     const { X, T, top, laneH } = layout(s.D, w, h);
     const L = lanes(s);
-    // grey well, the mix's frame
-    g.fillStyle = 'rgba(255,255,255,0.04)';
-    g.fillRect(0, 0, w, h);
+    // editor.md §14 rule 4: the mix window, a lighter rounded box over both songs, its beat grid inside it
     const fx0 = X(0), fx1 = X(s.D);
-    g.fillStyle = 'rgba(58,155,220,0.08)';
-    g.fillRect(fx0, 2, fx1 - fx0, h - 4);
-    // beat grid
-    for (const b of beatsOf(s, t0, t1)) {
+    g.fillStyle = 'rgba(255,255,255,0.08)';
+    roundRect(g, fx0, 2, fx1 - fx0, h - 4, 8);
+    g.fill();
+    for (const b of beatsOf(s, 0, s.D)) {
       const x = Math.round(X(b.t)) + 0.5;
       g.strokeStyle = `rgba(255,255,255,${b.bar ? 0.14 : 0.06})`;
       g.beginPath(); g.moveTo(x, 2); g.lineTo(x, h - 2); g.stroke();
@@ -1160,8 +1209,6 @@
     for (let lane = 0; lane < 2; lane++) {
       const id = ids[lane];
       const yMid = top[lane] + laneH / 2, half = laneH / 2 - 2;
-      g.strokeStyle = 'rgba(255,255,255,0.08)';
-      g.beginPath(); g.moveTo(0, yMid + 0.5); g.lineTo(w, yMid + 0.5); g.stroke();
       if (!id) continue;
       const wv = waveCache.get(id);
       if (!wv) continue;
@@ -1206,6 +1253,7 @@
         if (!pts?.length) return;
         const y0 = top[k] + 2, span = laneH - 6;
         g.strokeStyle = color;
+        g.lineWidth = 1.5;   // editor.md §14 rule 5: thin lines
         g.setLineDash(geo ? [4, 3] : []);
         g.beginPath();
         for (let x = Math.max(0, Math.floor(fx0)); x <= Math.min(w, Math.ceil(fx1)); x += 2) {
@@ -1231,24 +1279,11 @@
       }
       g.setLineDash([]);
     }
-    // frame
-    g.strokeStyle = COLORS.frame;
-    g.lineWidth = 2;
-    roundRect(g, fx0, 2, fx1 - fx0, h - 4, 6);
+    // the window's border (§14 rule 4; the length is the pill under it, rule 7)
+    g.strokeStyle = 'rgba(255,255,255,0.18)';
+    g.lineWidth = 1;
+    roundRect(g, fx0 + 0.5, 2.5, fx1 - fx0 - 1, h - 5, 8);
     g.stroke();
-    // the bars chip
-    const bars = s.mix.style === 'loop' ? s.mix.loop.totalBars : s.mix.bars;
-    if (bars) {
-      const text = `${bars} bars`;
-      g.font = '600 11px -apple-system, "Segoe UI", Roboto, sans-serif';
-      const tw = g.measureText(text).width + 14;
-      const cx = Math.min(Math.max(fx0 + (fx1 - fx0) / 2 - tw / 2, 2), w - tw - 2);
-      g.fillStyle = COLORS.frame;
-      roundRect(g, cx, h / 2 - 10, tw, 20, 10);
-      g.fill();
-      g.fillStyle = '#fff';
-      g.fillText(text, cx + 7, h / 2 + 4);
-    }
     return layer;
   }
   function roundRect(g, x, y, w, h, r) {
