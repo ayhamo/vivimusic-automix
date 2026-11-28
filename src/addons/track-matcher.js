@@ -183,7 +183,8 @@
   /** How confident this is the same recording, or null when it is not one. */
   function score(candidate                , target             )                {
     const wanted = parseTitle(target.title, target.artist ?? '');
-    const got = parseTitle(candidate.title, candidate.artist);
+    // (the row's credit versions must name someone the YouTube side names: protocol.md §7)
+    const got = parseTitle(candidate.title, candidate.artist, `${target.title} ${target.artist ?? ''}`);
     if (!wanted.core.trim() || !got.core.trim()) return null;
     // vivi+ (protocol.md §7, mashups; ours, not in BitChord a2d886e6): a mashup's title holds whole song titles,
     // so one of them inside it is another song; the whole title must match, and the credit must
@@ -255,21 +256,23 @@
 
   // ── Title ──────────────────────────────────────────────────────────────────
 
-  function parseTitle(raw        , artist = '')             {
+  function parseTitle(raw        , artist = '', other                = null)             {
     const versions = new Set        ();
     const context = new Set        ();
+    // vivi+ (credit versions): the words the other side (YouTube's title and credit) names, accents aside
+    const named = other == null ? null : new Set(wordsOf(normalize(other)).map(foldLatin));
     let text = normalize(raw);
 
     for (let pass = 0; pass < BRACKET_PASSES; pass++) {
       if (!BRACKETED_TEST.test(text)) continue;
       text = text.replace(BRACKETED, (_, inner        ) => {
-        classify(inner, versions, context, artist);
+        classify(inner, versions, context, artist, named);
         return ' ';
       });
     }
     const open = text.search(/[([]/);
     if (open >= 0) {
-      classify(text.slice(open), versions, context, artist);
+      classify(text.slice(open), versions, context, artist, named);
       text = text.slice(0, open);
     }
 
@@ -307,18 +310,21 @@
     return { words, core, versions, context };
   }
 
-  function classify(segment        , versions             , context             , artist = '')       {
+  function classify(segment        , versions             , context             , artist = '', named                     = null)       {
     const words = wordsOf(segment);
     if (!words.length) return;
     if (NEUTRAL_SEGMENTS.has(words.join(''))) return;
     // vivi+ (protocol.md §7, credit versions; ours, not in BitChord): a bracketed "<credited artists> Version"
     // names who sings this release, not another take ("Mi Chico (Jason Derulo x Melody Version)" by
     // DJ Goja, Jason Derulo & Melody); every other word must be a word of the row's own credit (accents
-    // aside), and none a version or noise word: "(Karaoke Kings Version)" by Karaoke Kings stays a take
+    // aside), and none a version or noise word: "(Karaoke Kings Version)" by Karaoke Kings stays a take.
+    // Matched against a YouTube song (named), each name must be one YouTube's title or credit names too:
+    // "(Baekhyun Version)" is another release than YouTube's "(Official - Suzy)", and a YouTube side that
+    // names no one takes no credit version
     if (artist && words.at(-1) === 'version' && words.length > 1) {
       const names = new Set(wordsOf(normalize(artist)).map(foldLatin));
       const rest = words.slice(0, -1).filter((w) => !CREDIT_GLUE.has(w));
-      if (rest.length && rest.every((w) => names.has(foldLatin(w)) && !VERSION_WORDS.has(w) && !NOISE_WORDS.has(w))) return;
+      if (rest.length && rest.every((w) => names.has(foldLatin(w)) && (!named || named.has(foldLatin(w))) && !VERSION_WORDS.has(w) && !NOISE_WORDS.has(w))) return;
     }
     const marks = words.filter((w) => VERSION_WORDS.has(w));
     if (marks.length) {
