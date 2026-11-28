@@ -23,6 +23,8 @@ spec/
     mixes/*.json           ready-made mix files (read by scripts/test_automix_plan.mjs)
     spotify-mixes.md       a Spotify mix export imported as it is, converted to overrides
     spotify-benchmark.md   each app's analyser scored against Spotify's own song analysis
+    apple-analysis.md      Apple Music's own analysis in place of the models: finding the song, the offset check, the mapping
+    apple-cases.json       made-up songs → the offset check's answer and the mapped fields
     plan-progress-row.md   the plan for the overview's progress row (a draft; editor.md §11 holds the rules)
   canvas/
     canvas.md              the canvas sources and their order, the part and clip picking, the display and backdrops
