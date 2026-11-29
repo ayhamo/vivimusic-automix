@@ -432,6 +432,7 @@
     card.append(head, songOut, well, songIn, prog, legend, controls);
     root.append(card);
     root.addEventListener('pointerdown', (e) => { if (e.target === root) hide(); });
+    document.getElementById(root.id)?.remove();   // (one closing, or left open by the copy before an update of the add-on)
     document.body.append(root);
     ui = { root, card, sub, songOut, songIn, canvas, play, pill, msg, clock, prog, progText, progFill, presetRow, custom, laneSel, matchRow, nudgeBtns, winReset, lateIn, lock, reset, badge, note,
       drawRow, curveChips, repUnit, repBtn, undoBtn, undoReplace, drawHint, importBtn, exportPair, exportAll, playMixes, fileNote };
@@ -1360,7 +1361,7 @@
     return b;
   }
   // YT Music redraws the player bar now and then: the button is put back each check.
-  let warned = '';
+  let warned = '', btn = null;   // (btn: this copy's own button)
   function syncButton() {
     const host = document.querySelector('ytmusic-player-bar .right-controls-buttons');
     if (!host) return;
@@ -1370,8 +1371,11 @@
     }
     const on = !!window.__viviAutomix?.isEnabled?.();
     let b = document.getElementById(BTN_ID);
+    // A button from before an update of the add-on: Firefox unloads the old scripts, its click handler with
+    // them, but the button stays in the page and did nothing when clicked. Ours replaces it.
+    if (b && b !== btn) { b.remove(); b = null; }
     if (!on) { if (b) b.hidden = true; return; }
-    if (!b) b = makeButton();
+    if (!b) b = btn || (btn = makeButton());
     // between the volume control (left) and Repeat (right)
     const kids = [...host.children];
     const at = kids.find((c) => c.matches('.repeat')) || kids.find((c) => c.matches('.volume'))?.nextElementSibling;
