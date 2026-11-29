@@ -101,9 +101,9 @@
   // few songs are kept. Without the download, the analysis' energy curve.
   const waves = new Map();       // id -> Promise<{ low, mid, high, fr, coarse? }>
   const waveCache = new Map();   // id -> the same, once there (the drawing is synchronous)
-  function waveOf(id) {
+  function waveOf(id, decoded = null) {
     if (waves.has(id)) return waves.get(id);
-    const p = (async () => {
+    const p = decoded ? bandsOf(decoded).catch(() => null) : (async () => {
       try {
         const bytes = await A().audioBytes(id);
         const ctx = new OfflineAudioContext(1, DECODE_SR, DECODE_SR);
@@ -134,17 +134,28 @@
     const a0 = 1 + al;
     return { b0: b[0] / a0, b1: b[1] / a0, b2: b[2] / a0, a1: (-2 * c) / a0, a2: (1 - al) / a0 };
   }
+  // Any decoded song (this file's mono 22 kHz one, or the deck's stereo one at the player's rate: primeWave),
+  // its channels averaged. Each 8 s slice is copied into an array of our own first: in Firefox a content
+  // script reads the page's AudioBuffer arrays through a wrapper, about 10x slower (crossfade.js ownChannel).
   async function bandsOf(buf) {
-    const x = buf.getChannelData(0), sr = buf.sampleRate, hop = Math.round(sr / FR);
-    const n = Math.floor(x.length / hop);
+    const sr = buf.sampleRate, hop = Math.round(sr / FR), chs = buf.numberOfChannels;
+    const n = Math.floor(buf.length / hop);
     const low = new Float32Array(n), mid = new Float32Array(n), high = new Float32Array(n);
     const L = biquad('lp', 200, sr), H = biquad('hp', 2500, sr);
     let l1 = 0, l2 = 0, ly1 = 0, ly2 = 0, h1 = 0, h2 = 0, hy1 = 0, hy2 = 0;
-    const slice = sr * 8;
+    const slice = sr * 8, x = new Float32Array(slice), tmp = chs > 1 ? new Float32Array(slice) : null;
     for (let start = 0; start < n * hop; start += slice) {
-      const end = Math.min(n * hop, start + slice);
+      const end = Math.min(n * hop, start + slice), len = end - start;
+      const xs = len === slice ? x : x.subarray(0, len);
+      buf.copyFromChannel(xs, 0, start);
+      for (let c = 1; c < chs; c++) {
+        const ts = len === slice ? tmp : tmp.subarray(0, len);
+        buf.copyFromChannel(ts, c, start);
+        for (let j = 0; j < len; j++) xs[j] += ts[j];
+      }
+      if (chs > 1) for (let j = 0; j < len; j++) xs[j] /= chs;
       for (let i = start; i < end; i++) {
-        const s = x[i];
+        const s = xs[i - start];
         const lo = L.b0 * s + L.b1 * l1 + L.b2 * l2 - L.a1 * ly1 - L.a2 * ly2;
         l2 = l1; l1 = s; ly2 = ly1; ly1 = lo;
         const hi = H.b0 * s + H.b1 * h1 + H.b2 * h2 - H.a1 * hy1 - H.a2 * hy2;
@@ -832,13 +843,18 @@
     try { clearPlayerBar(ui.root); render(); } catch (e) { console.warn('[ViVi automix overview]', e); }
     frame = requestAnimationFrame(loop);
   }
-  // The card ends above YouTube's player bar (it is drawn over the overlay), and scrolls inside
-  // what's left, so its last rows are never hidden under the bar.
+  // The card sits between YouTube's top bar and its player bar (both are drawn over the overlay),
+  // and scrolls inside what's left, so its head (the close button) and its last rows are never
+  // hidden under a bar, where a click would land on YouTube's bar instead.
   function clearPlayerBar(root) {
     const r = document.querySelector('ytmusic-player-bar')?.getBoundingClientRect();
     const under = r && r.height > 0 && r.top < innerHeight ? Math.round(innerHeight - r.top) : 0;
     const pad = `${16 + under}px`;
     if (root.style.paddingBottom !== pad) root.style.paddingBottom = pad;
+    const t = document.querySelector('ytmusic-nav-bar')?.getBoundingClientRect();
+    const over = t && t.height > 0 && t.bottom > 0 ? Math.round(Math.min(t.bottom, innerHeight / 3)) : 0;
+    const top = `${16 + over}px`;
+    if (root.style.paddingTop !== top) root.style.paddingTop = top;
   }
 
   function describe(m, s) {
@@ -1370,5 +1386,8 @@
   }
   setInterval(syncButton, 1000);
 
-  window.__viviAutomixOverview = { open, hide };
+  // crossfade.js hands over the next song it decoded for its deck (YouTube's copy, the whole song), so its
+  // waveform is ready before the overview opens and the song isn't decoded a second time.
+  const primeWave = (id, buf) => { if (id && buf && !waves.has(id)) waveOf(id, buf); };
+  window.__viviAutomixOverview = { open, hide, primeWave };
 })();
