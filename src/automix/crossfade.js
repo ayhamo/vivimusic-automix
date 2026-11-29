@@ -2242,6 +2242,9 @@
       await inDeck.load(id, buf, 0, end);
       if (inPrep !== me) return;
       me.end = end;
+      // the overview's waveform of the next song from this same decode (YouTube's whole song; an addon's span
+      // is on its own timeline and cut short), after the deck is ready
+      if (!me.addon) setTimeout(() => window.__viviAutomixOverview?.primeWave?.(id, buf), 0);
       // Automix v2's kick lock reads the opening's low end (automix.js kickSource)
       if (A.getVersion() === 3) {
         const ch = [];
