@@ -171,9 +171,10 @@
   let queue = [];
   let running = false;
 
-  // Songs over 8 minutes aren't analysed (Laya 1a1f324b; versions.md "Analysis length"): "too long",
-  // a status of its own (not a failure, never retried); they mix as songs without an analysis do.
-  const ANALYSIS_MAX_SEC = 480;
+  // Songs over 15 minutes aren't analysed (Laya 1a1f324b's 8, raised 2026-12-01 for extended versions;
+  // versions.md "Analysis length"): "too long", a status of its own (not a failure, never retried); they
+  // mix as songs without an analysis do. (The whole file is decoded: an hour-long set is about 1 GB.)
+  const ANALYSIS_MAX_SEC = 900;
   const APPLE_WAIT_MS = 15000;   // the Apple lookup's longest wait (the download runs alongside)
   function request(id, urgent = false, durationSec = null) {
     if (!id || !enabled) return;
@@ -221,7 +222,9 @@
         }
         status.set(id, 'done');
         stage.delete(id);
-        log(`analysis of ${id}${a.cached ? ' (saved)' : ''}${a.musicVideo ? ' (music video)' : ''}: ${a.bpm?.toFixed(1) ?? '?'} BPM (end ${a.tailGrid?.bpm?.toFixed(1) ?? '?'}), ${a.keyName ?? '?'}, grid ${a.gridConfidence.toFixed(2)} / end ${a.tailGrid?.gridConfidence?.toFixed(2) ?? '-'}, intro ends ${a.introEndSec?.toFixed(1) ?? '-'} s, outro from ${a.outroStartSec?.toFixed(1) ?? '-'} s${a.contentEndSec != null ? `, music ends ${a.contentEndSec.toFixed(1)} s` : ''}${a.subBassRatio != null ? `, sub-bass ${a.subBassRatio.toFixed(2)}` : ''}, in${Math.round(performance.now() - started)} ms`);
+        // (outroStartSec: the analyser's 16-beat energy windows, the song's end when it finds none; logged only,
+        // the planner finds its own outro over the music's end: so past the music end it reads as none)
+        log(`analysis of ${id}${a.cached ? ' (saved)' : ''}${a.musicVideo ? ' (music video)' : ''}: ${a.bpm?.toFixed(1) ?? '?'} BPM (end ${a.tailGrid?.bpm?.toFixed(1) ?? '?'}), ${a.keyName ?? '?'}, grid ${a.gridConfidence.toFixed(2)} / end ${a.tailGrid?.gridConfidence?.toFixed(2) ?? '-'}, intro ends ${a.introEndSec?.toFixed(1) ?? '-'} s, ${a.outroStartSec != null && a.contentEndSec != null && a.outroStartSec >= a.contentEndSec ? 'no outro before the music ends' : `outro from ${a.outroStartSec?.toFixed(1) ?? '-'} s`}${a.contentEndSec != null ? `, music ends ${a.contentEndSec.toFixed(1)} s` : ''}${a.subBassRatio != null ? `, sub-bass ${a.subBassRatio.toFixed(2)}` : ''}, in${Math.round(performance.now() - started)} ms`);
       } catch (e) {
         log('analysis of', id, 'failed:', e?.message || e);
         failedAt.set(id, Date.now());
@@ -436,10 +439,12 @@
     if (conf >= 0.45) return Math.min(requested, 8);
     return Math.min(requested, 4);
   }
-  // Automix v2 (Orchard's pairTempoHarmony): the speed-up a pair needs, however it is split
-  const V2_MAX_STRETCH = 0.08;
+  // Automix v2 (Orchard's pairTempoHarmony): the speed-up a pair needs, however it is split. 12% (the user,
+  // 2026-12-01: 8% left too many pairs unmatched): over 4% the glide plays it, each song at x1.0 at its loud end
+  const V2_MAX_STRETCH = 0.12;
+  const V2_LOOP_MAX_STRETCH = 0.08;   // the loop mix's (planLoopMix)
   const stretchOf = (ratio) => Math.max(ratio, 1 / ratio) - 1;
-  // Orchard pairTempoHarmony: a constant stretch up to 4%; 4-8% only as a glide
+  // Orchard pairTempoHarmony: a constant stretch up to 4%; 4-12% only as a glide
   // (both songs' tempo moves together across the blend, each at its own speed at its loud end)
   const V2_MAX_CONSTANT = 0.04;
   // The glide, one step per beat of the blend: the shared tempo moves
@@ -1123,7 +1128,9 @@
       if (!forced) return handoff(cur, next, earliest, `the keys clash (${cur.keyName} → ${next.keyName}, ${harmonic.score})`);
       warnings.push(`the keys clash (${cur.keyName} → ${next.keyName})`);
     }
-    if (!asked && !stretchAllowed(ratio)) {
+    // (Classic's limits: +25%, -10%. Automix v2's is V2_MAX_STRETCH above, either way: over 4% its glide
+    // slows a song only at its quiet end, so -10% to -12% plays as its glide too)
+    if (!asked && !v3 && !stretchAllowed(ratio)) {
       const why = `tempos ${Math.round(Math.abs(ratio - 1) * 100)}% apart`;
       if (!forced) return filterMix(cur, next, fromGrid, toGrid, requestedBars(cur, next, fromGrid, toGrid.downbeatSec, true), pos, earliest, why);
       warnings.push(`${why}: too far to stretch, plays without beat match`);
@@ -2593,28 +2600,29 @@
   const BASS_CUT_DB = -18;
 
   /**
-   * The bars to loop on each side; null when there is no usable grid or a
-   * music video, and { none: why } when a side has no instrumental bars (a
+   * The bars to loop on each side; null when there is no usable grid, and
+   * { none: why } when a side has no instrumental bars (a
    * sung word is never looped). [out] is the outgoing song as asOutgoing() gives it;
    * [sung] is each song's sung spans from its synced lyrics, when it has them.
    */
   function planLoopMix(out, outBuffer, inn, inBuffer, earliestOutSec, sung = {}) {
     if (!out.beatIntervalSec || out.firstDownbeatSec == null || !out.bpm) return null;
     if (!inn.beatIntervalSec || inn.firstDownbeatSec == null || !inn.bpm) return null;
-    // A music video's audio rarely matches the song's: nothing vouches for its bars.
-    if (out.musicVideo || inn.musicVideo) return null;
+    // A music video (2026-12-01): its analysis is of its own audio, so its beats and vocal mask are the
+    // video's; what doesn't fit it is the song's synced lyrics (loopSungSpans leaves them out) and a
+    // constant grid run over a spoken intro or a skit. Its loops sit on the beat model's own downbeats only.
     const outBar = out.beatIntervalSec * 4;
     const inBar = inn.beatIntervalSec * 4;
 
     // outgoing: the latest instrumental loop that ends before the song does
     const outEnd = Math.min(out.durationSec - 0.5, outBuffer.duration - 0.1);
     const outFirst = Math.max(earliestOutSec, out.durationSec - OUT_SEARCH_SEC);
-    const outPick = firstClean((bars) => loopsBetween(out.tailBeats, out.firstDownbeatSec, outBar, outFirst, outEnd, bars).reverse(), outBuffer, out.vocals ?? [], sung.out ?? null, out.beatIntervalSec);
-    if (!outPick) return { none: 'no instrumental bars near the end of the playing song' };
+    const outPick = firstClean((bars) => loopsBetween(out.tailBeats, out.firstDownbeatSec, outBar, outFirst, outEnd, bars, out.musicVideo).reverse(), outBuffer, out.vocals ?? [], sung.out ?? null, out.beatIntervalSec);
+    if (!outPick) return { none: `no instrumental bars near the end of the playing song${out.musicVideo ? ' (a music video: on its own downbeats only)' : ''}` };
     // incoming: the earliest instrumental loop in its opening
     const inEnd = Math.min(IN_SEARCH_SEC + LOOP_BARS * inBar, inBuffer.duration - 20);
-    const inPick = firstClean((bars) => loopsBetween(inn.headBeats, inn.firstDownbeatSec, inBar, 0, inEnd, bars), inBuffer, inn.vocals ?? [], sung.in ?? null, inn.beatIntervalSec);
-    if (!inPick) return { none: 'no instrumental bars in the opening of the next song' };
+    const inPick = firstClean((bars) => loopsBetween(inn.headBeats, inn.firstDownbeatSec, inBar, 0, inEnd, bars, inn.musicVideo), inBuffer, inn.vocals ?? [], sung.in ?? null, inn.beatIntervalSec);
+    if (!inPick) return { none: `no instrumental bars in the opening of the next song${inn.musicVideo ? ' (a music video: on its own downbeats only)' : ''}` };
     // a loop's own length is its tempo: its beats exactly, bar line to bar line
     const outBeat = (outPick.end - outPick.start) / (outPick.bars * 4);
     const inBeat = (inPick.end - inPick.start) / (inPick.bars * 4);
@@ -2622,8 +2630,9 @@
     const inBpm = 60 / inBeat;
     const fold = [1, 2, 0.5].reduce((best, f) => (Math.abs(Math.log(inBpm / f / outBpm)) < Math.abs(Math.log(inBpm / best / outBpm)) ? f : best));
     const target = inBpm / fold;
-    // v2: the loop ramps the tempo too, so the same cap (a wider gap: a blend or filter mix instead)
-    if (version === 3 && stretchOf(target / outBpm) > V2_MAX_STRETCH) return { none: `tempos ${Math.round(stretchOf(target / outBpm) * 100)}% apart (v2 stretches at most ${Math.round(V2_MAX_STRETCH * 100)}%)` };
+    // v2: the loop ramps the tempo over its bars, both loops heard at the ramped tempo, so it keeps the
+    // 8% cap (a wider gap: a blend or filter mix instead; Stereo Love -> Midnight Sun, 11%, is never a loop)
+    if (version === 3 && stretchOf(target / outBpm) > V2_LOOP_MAX_STRETCH) return { none: `tempos ${Math.round(stretchOf(target / outBpm) * 100)}% apart (a v2 loop mix stretches at most ${Math.round(V2_LOOP_MAX_STRETCH * 100)}%)` };
     const contrast = subBassContrast(out, inn);
     if (version === 3 && contrast >= V2_SUB_BASS_VETO) return { none: `different sub-bass styles (${contrast.toFixed(2)} apart)` };
     const harmonic = version === 3 ? harmonicEvidence(out, inn) : null;
@@ -2644,7 +2653,8 @@
 
   // [bars]-bar loops in [from, to]: on the model's own downbeats where it has
   // them (the seam is the music's bar line), else AutoMix's constant grid.
-  function loopsBetween(side, anchor, bar, from, to, bars) {
+  // modelOnly (a music video): no constant grid when the model's downbeats give no loop.
+  function loopsBetween(side, anchor, bar, from, to, bars, modelOnly = false) {
     const loops = [];
     if (side && side.downbeats.length >= bars + 1) {
       const beat = 60 / side.bpm;
@@ -2658,7 +2668,7 @@
       }
       if (loops.length) return loops;
     }
-    if (to < from) return loops;
+    if (to < from || modelOnly) return loops;
     const len = bars * bar;
     for (let t = anchor + Math.ceil((from - anchor) / bar) * bar; t + len <= to; t += bar) loops.push({ start: t, end: t + len });
     return loops;
@@ -2873,6 +2883,8 @@
     return spans;
   }
   async function loopSungSpans(id) {
+    // a music video: the song's lyrics aren't timed on its audio (as lyricSpans), so its vocal mask
+    if (results.get(id)?.musicVideo) return null;
     const shapes = await lyricLines(id);
     const spans = shapes ? loopSpansFromLines(shapes) : [];
     return spans.length ? spans : null;

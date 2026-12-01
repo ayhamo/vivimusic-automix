@@ -8,7 +8,7 @@ const VENDOR = ROOT + 'src/vendor/automix/';
 
 // host.js's constants: what the extension hands the worker
 export const ANALYSIS_SR = 44100, BEAT_SR = 22050, BEAT_WINDOW_SEC = 59, VOCAL_WINDOW_SEC = (958 * 1024) / 44100;
-// songs over 8 minutes aren't analysed (versions.md "Analysis length"); read from both files so the cases can't drift
+// songs over 15 minutes aren't analysed (versions.md "Analysis length"); read from both files so the cases can't drift
 export const ANALYSIS_MAX_SEC = (() => {
   const of = (f) => Number(/const ANALYSIS_MAX_SEC = (\d+)/.exec(readFileSync(ROOT + f, 'utf8'))?.[1]);
   const a = of('src/automix/automix.js'), h = of('src/automix/host.js');

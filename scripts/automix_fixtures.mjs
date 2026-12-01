@@ -113,8 +113,9 @@ for (const f of readdirSync(GOLDEN).filter((x) => x.endsWith('.json')).sort()) {
   const ok = want.startsWith('!') ? plays !== want.slice(1) : plays === want;
   if (!ok) { failed++; console.log('RULE', f, '| v3 plays', plays, '| must', want === '!loop' ? 'never be a loop' : 'be a ' + want); }
 }
-// versions.md "Tempo too far apart": pairs over 8% apart get a filter mix or an echo out, not the hand-over
-for (const [f, want] of [['2-', 'filter'], ['3-', 'echo'], ['5-', 'echo']]) {
+// versions.md "Tempo too far apart": pairs over 12% apart get a filter mix or an echo out, not the hand-over;
+// Stereo Love -> Midnight Sun (11%) is within it since 2026-12-01: beat-matched (a blend, never a loop above)
+for (const [f, want] of [['2-', 'blend'], ['3-', 'echo'], ['5-', 'echo']]) {
   const name = readdirSync(GOLDEN).find((x) => x.startsWith(f));
   const b = JSON.parse(readFileSync(new URL(name, GOLDEN), 'utf8')).v3.blend;
   const got = b.shape === 'echo' ? 'echo' : b.style;

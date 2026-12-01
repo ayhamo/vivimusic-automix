@@ -550,7 +550,7 @@ and 4 are ours. Draft and BitChord's notes: `plan-progress-row.md`.
    search still running: "Looking for a loop mix…", with an indeterminate bar.
 3. **[all]** A failed analysis: "Analysis of this song / the next song failed: <reason>", in the row's
    place, no bar, until the song is analysed again. The reason is always shown. Outcomes that aren't
-   failures get their own wording, never "failed": a song over the length limit ("is over 8 minutes:
+   failures get their own wording, never "failed": a song over the length limit ("is over 15 minutes:
    not analysed, a plain crossfade"), a party stopping the analysis, a decode too short, a song from
    a video.
 4. **[all]** Hidden during a live mix (the overview shows the mix itself then). Hidden until first

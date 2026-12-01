@@ -230,9 +230,9 @@ test('Editor: Sync or Glide picked beat-matches however far apart the tempos (ru
       }
     }
   }
-  // Auto beat match keeps Automix's own tempo limits
+  // Auto beat match keeps Automix's own tempo limits (12% since 2026-12-01)
   const A = loadAutomix('auto', { automixVersion: 3 });
-  assert.match((planPick(A, song(100, 200), song(111, 200), { preset: 'smooth', bars: 8 }).warnings || []).join(' '), /without beat match/);
+  assert.match((planPick(A, song(100, 200), song(115, 200), { preset: 'smooth', bars: 8 }).warnings || []).join(' '), /without beat match/);
 });
 
 test('Editor: Glide in range glides; Sync holds one rate', () => {
@@ -293,14 +293,14 @@ test('Editor: Glide on Classic glides too (the plan carries it)', () => {
 
 test('Editor: a preset on a pair too far apart in tempo keeps its length and says why', () => {
   const A = loadAutomix('auto', { automixVersion: 3 });
-  const auto = planPick(A, song(100, 200), song(111, 200), null);
+  const auto = planPick(A, song(100, 200), song(115, 200), null);
   // versions.md "Tempo too far apart": Auto plays a filter mix there (no beat match), not a hand-over
   assert.equal(auto.style, 'filter', 'Auto plays a filter mix');
-  assert.match(auto.reason, /11% apart.*a filter mix \(no beat match\)/);
-  const p = planPick(A, song(100, 200), song(111, 200), { preset: 'wave', bars: 8 });
+  assert.match(auto.reason, /15% apart.*a filter mix \(no beat match\)/);
+  const p = planPick(A, song(100, 200), song(115, 200), { preset: 'wave', bars: 8 });
   assert.equal(p.style, 'crossfade');
   assert.ok(Math.abs(p.durationSec - 8 * barSec(100)) < 1e-9);
-  assert.match(p.warnings.join(' '), /11% apart.*plays without beat match/);
+  assert.match(p.warnings.join(' '), /15% apart.*plays without beat match/);
 });
 
 test('Editor: an override keeps only the schema\'s values', () => {
@@ -404,16 +404,16 @@ test('Adlib outro: a voice that never pauses over a beatless end sings out; a 2 
 
 test('No effect three times in a row: two filter mixes heard, the third pair gets no filter mix', () => {
   const A = loadAutomix('auto', { automixVersion: 3 });
-  const p = planOf(A, song(120, 200), song(133, 200));
+  const p = planOf(A, song(120, 200), song(138, 200));
   assert.equal(p.style, 'filter');
   A.heard(p);
-  assert.equal(planOf(A, song(120, 200), song(133, 200)).style, 'filter', 'once is fine');
+  assert.equal(planOf(A, song(120, 200), song(138, 200)).style, 'filter', 'once is fine');
   A.heard(p);
-  const q = planOf(A, song(120, 200), song(133, 200));
+  const q = planOf(A, song(120, 200), song(138, 200));
   assert.notEqual(q.style, 'filter');
   assert.match(q.reason, /a filter mix the last two times/);
   A.heard({ style: 'blend', bars: 8 });
-  assert.equal(planOf(A, song(120, 200), song(133, 200)).style, 'filter', 'a blend in between resets it');
+  assert.equal(planOf(A, song(120, 200), song(138, 200)).style, 'filter', 'a blend in between resets it');
   assert.deepEqual([...A.recentMoves()], ['filter', 'filter', 'blend']);
 });
 
@@ -436,9 +436,9 @@ test('Editor: a filter mix picked with 16 bars plays 16; Automix’s own filter 
   assert.equal(q.bars, 4);
 });
 
-test('Mix files: an imported mix beat-matches as Sync, past 8% too, unless it says Off or the listener picks Auto (ruled 2026-11-26)', () => {
+test('Mix files: an imported mix beat-matches as Sync, past 12% too, unless it says Off or the listener picks Auto (ruled 2026-11-26)', () => {
   const A = loadAutomix('auto', { automixVersion: 3 });
-  const cur = song(100, 200), next = song(109, 200);   // 9% apart
+  const cur = song(100, 200), next = song(115, 200);   // 15% apart (over Automix's 12%)
   const imp = { preset: 'smooth', bars: 8, gridBpm: 100 };
   assert.equal(A.beatMatchOf(imp), 'sync');
   const p = planPick(A, cur, next, imp);
@@ -446,7 +446,7 @@ test('Mix files: an imported mix beat-matches as Sync, past 8% too, unless it sa
   assert.doesNotMatch((p.warnings || []).join(' '), /without beat match/);
   // the file says Off: Off
   assert.equal(planPick(A, cur, next, { ...imp, beatMatch: 'off' }).style, 'crossfade');
-  // the listener set it back to Auto: kept through normalizeOverride, Automix's 8% limit again
+  // the listener set it back to Auto: kept through normalizeOverride, Automix's 12% limit again
   const auto = A.normalizeOverride({ ...imp, beatMatch: 'auto' });
   assert.equal(auto.beatMatch, 'auto');
   assert.match((planPick(A, cur, next, auto).warnings || []).join(' '), /without beat match/);
@@ -480,9 +480,11 @@ test('Editor: a retired preset plays as Automatic, and says so', () => {
   assert.equal(p.style, planOf(A, song(120, 200), song(120, 200)).style);
 });
 
-test('Analysis length: a song over 8 minutes is "too long", not a failure, and never retried', () => {
+test('Analysis length: a song over 15 minutes is "too long", not a failure, and never retried; 8-15 minutes is analysed (2026-12-01)', () => {
   const A = loadAutomix('auto', { automixVersion: 3 });
-  A.request('long', true, 481);
+  A.request('extended', true, 493);   // Lr48rmYQLNI's length: "too long" until 2026-12-01
+  assert.notEqual(A.statusOf('extended'), 'tooLong');
+  A.request('long', true, 901);
   assert.equal(A.statusOf('long'), 'tooLong');
   A.request('long', true);
   assert.equal(A.statusOf('long'), 'tooLong');
@@ -506,7 +508,7 @@ test('Progress row: waiting, the frame stages at their fixed %, a failure with i
   const f = A.progressOf('a');
   assert.equal(f.status, 'error');
   assert.ok(f.why && f.why !== 'unknown', 'the reason is kept: ' + f.why);
-  A.request('long', true, 481);
+  A.request('long', true, 901);
   assert.deepEqual({ ...A.progressOf('long') }, { status: 'tooLong' });
 });
 
@@ -1410,8 +1412,9 @@ test('Song speed: the v2 tempo gate compares the played tempos (BitChord, BUDGET
   // BitChord's readings: 102.3 and 93.0 BPM, 10% apart raw; as they play 99.29 and 96.0, 3.4% apart
   const go = (speed) => A.plan({ fromId: 'a', toId: 'b', from: song(102.3, 220), to: song(93, 210), durationSec: 220, pos: 30, earliest: 34.5,
     pick: { preset: 'custom', bars: 2, lanes: { volume: 'fadeInFadeOut', eq: 'none', effect: 'none' } }, speed });
+  // raw, 10% apart: over the 4% a constant stretch covers, so a glide (under the 12% cap; 8% before 2026-12-01)
   const raw = go(null);
-  assert.ok(raw.style !== 'blend' && (raw.warnings || []).some((w) => /10% apart/.test(w)), JSON.stringify([raw.style, raw.warnings]));
+  assert.ok(raw.style === 'blend' && raw.glide, JSON.stringify([raw.style, raw.warnings]));
   const p = go({ out: 0.97057, in: 1.03228 });
   assert.equal(p.style, 'blend', JSON.stringify([p.style, p.reason, p.warnings]));
   assert.equal(p.bars, 2);
@@ -1420,7 +1423,7 @@ test('Song speed: the v2 tempo gate compares the played tempos (BitChord, BUDGET
   assert.ok(Math.abs(p.rate - (0.97057 * 102.3) / 93) < 1e-9, String(p.rate));   // B at A's played tempo
   assert.equal(p.speedIn, 1.03228);                                             // and back to its own after
   assert.ok(!p.glide && !p.rampBeats);
-  // played tempos still over 8% apart: no beat match
+  // played tempos over 12% apart (105.4 and 90.2 BPM, 17%): no beat match
   const far = go({ out: 1.03, in: 0.97 });
   assert.ok(far.style !== 'blend', far.style);
 });
@@ -1886,4 +1889,43 @@ test('Re-importing an own export lists as the same (mix-file.md rule 5): the bea
   const r = A.importPlan(exportOf({ v: 1, bars: 8, beatMatch: 'sync' }, 120), { [exportOf(own, 120)[0].key]: own });
   assert.equal(r.replace.length, 1);
   assert.ok(r.replace[0].changes.includes('beat match: auto → sync'), JSON.stringify(r.replace[0].changes));
+});
+
+test('Tempo (2026-12-01): Automix v2 beat-matches up to 12% apart with a glide; over 12% a filter mix', () => {
+  const A = loadAutomix('auto', { automixVersion: 3 });
+  const near = planOf(A, song(100, 200), song(110, 200));
+  assert.equal(near.style, 'blend', `${near.style} ${near.reason}`);
+  assert.ok(near.glide, '10% apart: a glide, each song at x1.0 at its loud end');
+  const steps = A.glideSteps(near.glide.q, near.bars * 4, 0.6);
+  assert.ok(Math.abs(steps.outRate[0] - 1) < 0.01 && Math.abs(steps.inRate.at(-1) - 1) < 0.01);
+  // the next song 11.5% faster (Classic would slow it 10.3%, past its -10%): the glide plays it
+  const faster = planOf(A, song(100, 200), song(111.5, 200));
+  assert.equal(faster.style, 'blend', `${faster.style} ${faster.reason}`);
+  assert.ok(faster.glide);
+  assert.notEqual(planOf(loadAutomix('auto', { automixVersion: 2 }), song(100, 200), song(111.5, 200)).style, 'blend', 'Classic keeps its -10%');
+  const far = planOf(A, song(100, 200), song(113, 200));
+  assert.equal(far.style, 'filter');
+  assert.match(far.reason, /13% apart \(v2 stretches at most 12%\)/);
+});
+
+test('Loop mix (2026-12-01): a music video loops on the beat model\'s own downbeats, never on a constant grid', () => {
+  const A = loadAutomix('auto', { automixVersion: 3 });
+  const pair = JSON.parse(readFileSync(new URL('../spec/automix/pairs/1-vaina-loca__si-no-es-contigo.json', import.meta.url), 'utf8'));
+  const [a, b] = pair.songs;
+  const bufferOf = (song) => { const n = song.loudness20Hz.length * 16, data = new Float32Array(n); song.loudness20Hz.forEach((v, w) => data.fill(v, w * 16, w * 16 + 16));
+    return { duration: song.decodedSec, sampleRate: 320, numberOfChannels: 1, length: n, getChannelData: () => data }; };
+  const pos = Math.max(30, a.analysis.durationSec - 95) + A.LOOP.LOOP_SETUP_SEC;
+  const sung = { out: A.loopSpansFromLines(a.lines), in: A.loopSpansFromLines(b.lines) };
+  const plan = (x, y) => A.planLoopMix(A.asOutgoing(x), bufferOf(a), y, bufferOf(b), pos, sung);
+  const song = plan(a.analysis, b.analysis);
+  assert.ok(song && !song.none, 'the songs loop');
+  // the same audio as music videos: the same loops (its own analysis, so its own downbeats)
+  const video = plan({ ...a.analysis, musicVideo: true }, { ...b.analysis, musicVideo: true });
+  assert.ok(video && !video.none, `the videos loop: ${video?.none}`);
+  assert.equal(JSON.stringify([video.out.loop, video.in.loop, video.totalBars]), JSON.stringify([song.out.loop, song.in.loop, song.totalBars]));
+  // without the model's downbeats at the next song's opening: a song falls back to the constant grid, a video doesn't
+  const noDowns = { ...b.analysis, headBeats: { ...b.analysis.headBeats, downbeats: [] } };
+  const vid = plan(a.analysis, { ...noDowns, musicVideo: true });
+  assert.match(vid.none, /in the opening of the next song \(a music video: on its own downbeats only\)/);
+  assert.doesNotMatch(plan(a.analysis, noDowns)?.none || '', /music video/);
 });

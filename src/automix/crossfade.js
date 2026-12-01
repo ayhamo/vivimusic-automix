@@ -570,7 +570,7 @@
   // failed, then every 2 minutes while it is still wanted (a failed fetch or a
   // 403 is often gone by then), up to 4 tries; analysed (BitChord's analyzer)
   // once it is in.
-  // (durationSec, when known: a song over 8 minutes is marked too long without being analysed)
+  // (durationSec, when known: a song over 15 minutes is marked too long without being analysed)
   function wantSong(id, durationSec = null) {
     const now = performance.now();
     let f = songs.get(id);
@@ -1678,7 +1678,6 @@
     try {
       const cur = A.asOutgoing(A.get(curId)), nxt = A.get(nextId);
       if (!A.gridOk(cur) || !A.gridOk(nxt)) return none('beat grid too weak');
-      if (cur.musicVideo || nxt.musicVideo) return none('a music video');
       if (typeof SignalsmithStretch !== 'function') return none('stretch engine missing');
       // where each song is sung: its synced lyrics (looked up meanwhile), else the vocal mask
       const lyrics = Promise.all([A.loopSungSpans(curId), A.loopSungSpans(nextId)]);
@@ -2811,6 +2810,12 @@
     } catch (e) { reply({ ok: false, error: String(e?.message || e) }); }
   }
 
+  // A level reading that can't be one (2026-12-01: the incoming deck went x1.00 -> x2.22, +7 dB, on
+  // gmN6PdloyGQ): YouTube's volume and normalisation only ever lower the player, so the player can't be
+  // louder than the deck's raw copy of the same sound. The ceiling: x1 on YouTube's copy, the fit's own
+  // level (YouTube's copy against the addon's, before its boost cap) on an addon's, +1 dB for decoders.
+  // A reading over it comes from two different moments (a quiet beat against a loud one) and is dropped.
+  const LEVEL_OVER_DB = 1;
   // The player's level for this song (YouTube's own volume and normalisation)
   // against the deck's, both playing the same moment: the deck is brought to it.
   // `by`: when the new level is reached. The blend's incoming deck (inBus), or
@@ -2831,8 +2836,13 @@
     const want = clamp(e / d, 0.05, 4);   // the gain that plays the deck at the player's level now
     const was = L[key] * L.k;
     if (Math.abs(want / (was || 1e-6) - 1) < 0.03) return;   // already there
+    const what = which === 'loop' ? 'loop' : 'incoming';
+    const addon = which === 'loop' ? !!loopPrep.inAddon : !!inPrep.addon;
+    const rec = addon ? readyRec(st?.id) : null, recDb = rec ? rec.lvl?.wantDb ?? rec.gainDb : 0;   // (wantDb: before the boost cap)
+    const ceiling = addon && !Number.isFinite(recDb) ? 4 : 10 ** ((recDb + LEVEL_OVER_DB) / 20);
+    if (want > ceiling) { log(`automix: ${what} deck level kept at ${was.toFixed(2)}: x${want.toFixed(2)} would play the ${addon ? "addon's" : "YouTube's"} copy louder than the player can be (at most x${ceiling.toFixed(2)}), a reading of two different moments`); return; }
     p.cancelScheduledValues(now); p.setValueAtTime(p.value, now); p.linearRampToValueAtTime(want, by);
-    log(`automix: ${which === 'loop' ? 'loop' : 'incoming'} deck level ${was.toFixed(2)} -> ${want.toFixed(2)} to match the player`);
+    log(`automix: ${what} deck level ${was.toFixed(2)} -> ${want.toFixed(2)} to match the player`);
     L[key] = want / (L.k || 1);
   }
   // A tap on a deck's plain output (before its own gain, the mix's curve), for matchInLevel.

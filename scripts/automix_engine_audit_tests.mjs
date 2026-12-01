@@ -139,3 +139,30 @@ test('BitChord PBK-R2: a Next or Previous between our Next and the new song acts
 test('BitChord PBK-04: a song the queue plays next after itself (repeat all, one song) gets no mix', () => {
   assert.match(between(xf, 'const eligible =', ';'), /st\.next !== st\.id/);
 });
+
+test('Level match (2026-12-01): a reading louder than the player can be is dropped (x1.00 -> x2.22 on gmN6PdloyGQ)', () => {
+  const run = ({ player, deck, addon = false, recDb = null }) => {
+    const ramps = [], logs = [];
+    const fill = (v) => ({ fftSize: 16384, getFloatTimeDomainData: (a) => a.fill(v) });
+    const L = { inBase: 1, k: 1, muted: false };
+    const ctx = vm.createContext({
+      live: L, st: { id: 'b', ad: false }, tap: fill(player), inTap: fill(deck), loopDecks: null, deckOut: null,
+      inBus: { gain: { value: 1, cancelScheduledValues() {}, setValueAtTime() {}, linearRampToValueAtTime: (v) => ramps.push(v) } },
+      graph: () => ({ ctx: { currentTime: 10, sampleRate: 48000 }, video: { seeking: false, paused: false } }),
+      loopPrep: {}, inPrep: { addon }, readyRec: () => (recDb == null ? null : { gainDb: recDb, lvl: { wantDb: recDb } }),
+      rms: (a) => Math.sqrt(a.reduce((s, x) => s + x * x, 0) / a.length), clamp: (x, lo, hi) => Math.min(hi, Math.max(lo, x)),
+      log: (...a) => logs.push(a.join(' ')),
+    });
+    vm.runInContext(between(xf, 'const LEVEL_OVER_DB', '// A tap on a deck') + '\nmatchInLevel(live, 12);', ctx);
+    return { ramps, logs };
+  };
+  // YouTube's copy: the player quieter than the deck is a level (its normalisation); louder isn't
+  assert.deepEqual(run({ player: 0.25, deck: 0.5 }).ramps, [0.5]);
+  const bad = run({ player: 0.555, deck: 0.25 });
+  assert.deepEqual(bad.ramps, [], 'x2.22 on YouTube\'s copy: kept');
+  assert.match(bad.logs.join(), /kept at 1\.00: x2\.22 would play the YouTube's copy louder/);
+  assert.equal(run({ player: 0.27, deck: 0.25 }).ramps.length, 1, '+0.7 dB: within a decoder\'s difference');
+  // an addon's copy 8 dB quieter than YouTube's (its fit): x2.22 is a level there
+  assert.equal(run({ player: 0.555, deck: 0.25, addon: true, recDb: 8 }).ramps.length, 1);
+  assert.deepEqual(run({ player: 0.555, deck: 0.25, addon: true, recDb: 0 }).ramps, []);
+});

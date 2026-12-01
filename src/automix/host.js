@@ -298,13 +298,13 @@
     return { subBassRatio: subBassRatio(c), bassCurve: bassCurve(c), ...chromaEvidence(mono, sr), loudnessCurve: loudnessCurve(mono, sr) };
   }
 
-  const ANALYSIS_MAX_SEC = 480;
+  const ANALYSIS_MAX_SEC = 900;
   // BitChord analyzer.ts analyzeOne, from the song's compressed bytes.
   // apple: { id, durationSec, attrs } from bg-apple-analysis.js, or null (the models only)
   async function analyzeSong(id, fileKey, bytes, musicVideo, apple) {
     const decodeCtx = new OfflineAudioContext({ numberOfChannels: 2, length: 1, sampleRate: ANALYSIS_SR });
     const buffer = await decodeCtx.decodeAudioData(bytes.slice(0));
-    // over 8 minutes: not analysed, and not saved (automix.js ANALYSIS_MAX_SEC; versions.md "Analysis length")
+    // over 15 minutes: not analysed, and not saved (automix.js ANALYSIS_MAX_SEC; versions.md "Analysis length")
     if (buffer.duration > ANALYSIS_MAX_SEC) return { tooLong: true, durationSec: buffer.duration };
     const mono = downmixToMono(buffer);
     const durationSec = buffer.duration;

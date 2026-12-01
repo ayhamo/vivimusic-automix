@@ -49,7 +49,7 @@ Test: `node scripts/best_mix_tests.mjs` (the cases in `best-mix-cases.json`).
    - **The kind first:**
      - sub-bass contrast |A − B| ≥ 0.9 (two production styles): a play-out, **20**;
      - else the tempo gap, folded: r = B / A, halved while over 1.5 and doubled while under 0.67;
-       the gap is max(|r − 1|, |1/r − 1|). Up to 0.08: a beat-matched mix, **9 + 0.5 × gap / 0.08**;
+       the gap is max(|r − 1|, |1/r − 1|). Up to 0.12 (the planner's limit, `V2_MAX_STRETCH`; 0.08 until 2026-12-01): a beat-matched mix, **9 + 0.5 × gap / 0.12**;
      - else (further apart, or no tempo): a play-out, **20**.
    - **Then on top** (they order pairs within a kind; together at most 1.85, so none moves a pair to
      another kind):
@@ -99,7 +99,7 @@ Test: `node scripts/best_mix_tests.mjs` (the cases in `best-mix-cases.json`).
    | the planner failed | 40 |
 
    The pair's cost is then that, plus the prediction's part on top of its kind (the tempo gap's
-   0.5 × gap / 0.08 and the soft terms of rule 4), so pairs the planner mixes alike keep the order
+   0.5 × gap / 0.12 and the soft terms of rule 4), so pairs the planner mixes alike keep the order
    the prediction gave them. (Classic's planner beat-matches nearly every pair; without these terms
    every checked pair would cost the same.)
 

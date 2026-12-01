@@ -7,7 +7,7 @@
   const EDGE_SEC = 30;             // §3: a head is the first 30 s, a tail the last 30 s
   const MAX_SONGS = 50;            // §2
   const STYLE_CLASH = 0.9;         // §4
-  const MAX_TEMPO_GAP = 0.08;
+  const MAX_TEMPO_GAP = 0.12;     // the planner's beat-match limit (automix.js V2_MAX_STRETCH; 8% until 2026-12-01)
   const PLAY_OUT = 20, BEAT_MATCH = 9;
   const PLANS_PER_SONG = 3;        // §6
   const MAX_MOVE = 3;              // §5

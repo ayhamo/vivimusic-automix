@@ -896,7 +896,7 @@
         const p = P(id);
         if (p.status === 'pending' || p.status === 'analyzing') { text = `Analysing ${who}: ${p.stage} · ${p.pct}%`; pct = p.pct; break; }
         if (p.status === 'error') { text = `Analysis of ${who} failed: ${p.why}`; kind = 'failed'; break; }
-        if (p.status === 'tooLong') { text = `${who === 'this song' ? 'This song' : 'The next song'} is over 8 minutes: not analysed, a plain crossfade`; kind = 'note'; break; }
+        if (p.status === 'tooLong') { text = `${who === 'this song' ? 'This song' : 'The next song'} is over 15 minutes: not analysed, a plain crossfade`; kind = 'note'; break; }
       }
       if (!text) { const a = addonStage(cur, !!s.paused); if (a) { text = a; kind = a.endsWith('…') ? 'busy' : 'note'; } }
       if (!text && s.loop?.state === 'loading') { text = 'Looking for a loop mix…'; kind = 'busy'; }
