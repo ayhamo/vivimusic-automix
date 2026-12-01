@@ -64,13 +64,13 @@ what v2 adds checks `version === 3`, so Original and Advanced plan as before.
 |---|---|---|
 | Tempo | Up to 4% apart: a constant stretch as before. 4-12% (8% until 2026-12-01): a beat-locked geometric glide on both decks, one rate per beat; the playing song starts at x1.0, the next ends at x1.0 (`glideSteps`); Classic's own limits (+25%, -10%) don't apply to v2, whose glide slows a song only at its quiet end. Over 12%: no beatmatch. A loop mix keeps 8% (`V2_LOOP_MAX_STRETCH`): both loops are heard at the ramped tempo, and Stereo Love → Midnight Sun (11%) is never a loop | `planFor`, `planLoopMix`; crossfade.js `glideOutgoing`, `deckGlideIn` |
 | Sub-bass veto | `subBassRatio` (log10 of 25-60 Hz over 60-250 Hz energy, the song's middle 60%) 0.9 or more apart: no blend or loop | host.js `lowEnd`; `subBassContrast` |
-| Beatmatch or do nothing | A pair that can't be beatmatched is never overlapped: a beatless bridge if both songs have 4+ s of beatless edge (`bassCurve`), else a straight hand-over at the playing song's music end (1.5 s fade) | `handoff`, `beatlessBridge` |
+| Beatmatch or do nothing | A pair that can't be beatmatched is never overlapped: a beatless bridge if both songs have 4+ s of beatless edge (`bassCurve`), else a straight hand-over at the playing song's music end (1.5 s fade). Since 2026-12-01 an effect comes first where one fits: the next song with no beat grid takes the "Tempo too far apart" ladder; a sub-bass or key clash, no room for a blend, or no drop-in or muffle takes an echo out (12 s, then 24 s back) before the hand-over. The playing song with no beat grid still hands over | `handoff`, `beatlessBridge`, `unmatchedMix`, `echoOrHandoff` |
 | Bass swap | Moved off the middle bar when the playing song is mid-line there, to the nearest clear bar (a quarter to three quarters in) | `vocalSafeSwap`, `djShape` |
-| Fallback ladder | A blend both songs would sing over (over 30% after the re-route), or with no intro to sit on: a drop-in (next song at full level on its first downbeat, two bars, exit off a sung line), else a muffle (the playing song closes behind a low-pass, the next fades in before the swap), else the hand-over | `planFor`, `ladderShape` |
+| Fallback ladder | A blend both songs would sing over (over 30% after the re-route), or with no intro to sit on: a drop-in (next song at full level on its first downbeat, two bars, exit off a sung line, at most 12 s back), else a muffle (the playing song closes behind a low-pass, the next fades in before the swap), else a drop-in up to 24 s back, else an echo out, else the hand-over. The re-route itself looks up to 24 s back when nothing within 12 s brings the two under 30% (`V2_LAST_REACH_SEC`, 2026-12-01: Spotify's mixes leave the playing song a median 28 s before its music ends) | `planFor`, `rerouteForVocals`, `ladderShape` |
 | Keys | Orchard's key table (same 1, fifth 0.85, relative 0.95, whole tone 0.65, semitone 0.3, tritone 0, ...) 0.7 of the score, the whole-song pitch profiles' cosine 0.3. Both keys trusted (`keyConfidence` 0.65): under 0.2 no blend or loop (the hand-over), under 0.55 a short blend (2-4 bars). The bridge checks where the songs meet: pitch profiles over 24 s correlated -0.3 or under with both sides tonal | host.js `chromaEvidence`; `harmonicEvidence`, `overlapHarmony` |
 | Loudness | Each overlap region's EBU R128 gated loudness against its whole song's (YouTube plays every song at its own normalised level). Over 1 dB apart the louder side is trimmed, at most 6 dB: the playing song down to it by the blend's end, or the next song up from it, on a smoothstep. Blends, drop-ins, muffles and bridges | host.js `loudnessCurve`; `loudnessTrim`, `trimmed` |
 | Kick lock | Over the blend and 8 beats either side, both songs' kick onsets (35-140 Hz, every 1 ms) folded into 256 bins of a beat; the next song's cue moves by the shift that lines them up (under an eighth of a beat), when they match 0.5 and 0.2 better than planned. In the engine, from the decoded songs, on the incoming deck only | `kickLock`, `kickSource`; crossfade.js `kickLockFor` |
-| Tempo too far apart | Over 12% apart (no beatmatch): the beatless bridge, else a filter mix placed at an anchor, else (both would sing over 30% of the filter mix) an echo out at one, else the hand-over. Rules under the table | `unmatchedMix`, `filterMix`, `echoOut` |
+| Tempo too far apart | Over 12% apart (no beatmatch): the beatless bridge, else a filter mix placed at an anchor, else (both would sing over 30% of the filter mix) an echo out at one, else a shorter or earlier filter mix, else an echo out up to 24 s back, else the hand-over. Rules under the table | `unmatchedMix`, `filterMix`, `quieterFilter`, `echoOut` |
 | Adlib outro | A drop-in's exit may cut a voice that sings out: the beat gone over the playing song's last 4 s of music and the voice never pausing 2 s from the exit to there. Rules under the table | `singsOut` |
 | No effect three times in a row | An effect move (filter mix, echo out, drop-in, muffle) heard on both of the last two mixes isn't picked for the next one; the next rung is. Rules under the table | `heard`, `avoidedMove` |
 | Where the blend sits | From the playing song's own shape, not a fixed bar before its end: candidates over its last min(60 s, 40%) of music, the best by Orchard's score; the rules are under the table | `anchoredMixOut` |
@@ -161,7 +161,14 @@ the editor, not a length picked), in this order:
      last 40 s have an unsung catch beat (the breath before a new line), and
      the echo takes 230.04 s. A catch on a line's last word would add one bar
      line there (203.82 s), which the mask hears as sung, so it isn't allowed.
-4. **The hand-over**, when none of these fits.
+4. **A shorter filter mix** (2026-12-01), when no echo out fits: the same
+   exit with 4 bars, then 2, then each length with its exit up to 12 s of
+   music earlier, longest first; the first that both sing over 30% of or less
+   (`quieterFilter`). It comes after the echo out, which lays no voices over
+   each other.
+5. **An echo out up to 24 s back** (`V2_LAST_REACH_SEC`, 2026-12-01), for a
+   song sung to its end: no unsung catch beat within 12 s.
+6. **The hand-over**, when none of these fits.
 
 Fixture rules: Stereo Love → Midnight Sun (11% apart) played a filter mix under
 the 8% cap; under 12% it is a beat-matched glide (and still never a loop).

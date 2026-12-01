@@ -338,9 +338,10 @@ test('Editor: Auto + a length: Automix picks the move, and the move plays the le
   assert.equal(d.shape, 'dropin');
   assert.equal(d.bars, 16);
   assert.ok(Math.abs(d.durationSec - 16 * bar) < 1e-6);
-  // plain Auto with no length stays Automix's: the short hand-over
+  // plain Auto with no length stays Automix's: an echo out of 8 beats (2026-12-01: before the hand-over)
   const r = planPick(A, song(120, 200, { sub: 0 }), song(120, 200, { sub: 1 }), { preset: 'auto' });
-  assert.ok(r.durationSec < 4, `${r.durationSec}`);
+  assert.equal(r.shape, 'echo');
+  assert.ok(Math.abs(r.durationSec - 8 * bar / 4) < 1e-6, `${r.durationSec}`);
   // no tempo on A: the length can't be laid out, and says so
   const n = planPick(A, { ...song(120, 200), bpm: 0, beatIntervalSec: 0 }, song(120, 200), { bars: 16 });
   assert.match((n.warnings || []).join(' '), /16 bars not used: .*no tempo for this song/);
@@ -1928,4 +1929,37 @@ test('Loop mix (2026-12-01): a music video loops on the beat model\'s own downbe
   const vid = plan(a.analysis, { ...noDowns, musicVideo: true });
   assert.match(vid.none, /in the opening of the next song \(a music video: on its own downbeats only\)/);
   assert.doesNotMatch(plan(a.analysis, noDowns)?.none || '', /music video/);
+});
+
+test('No plain hand-over while another move fits (2026-12-01)', () => {
+  const A = loadAutomix('auto', { automixVersion: 3 });
+  const voice = (sung, dur = 200) => [{ startSec: 0, fps: 20, curve: Array.from({ length: dur * 20 }, (_, i) => (sung(i / 20) ? 0.9 : 0.02)) }];
+  // 30% apart, the playing song sung to its end: the next one sings from 7.5 s, so a 4-bar filter mix
+  // (9.6 s, both sing 26% of it) where 8 bars would have them both singing 63%
+  const a = { ...song(100, 200), vocals: voice(() => true) };
+  const f = planOf(A, a, { ...song(130, 200), vocals: voice((t) => t >= 7.5) }, 100);
+  assert.equal(f.style, 'filter', f.reason);
+  assert.equal(f.bars, 4, f.reason);
+  assert.ok(f.clash <= 0.3, `${f.clash}`);
+  // it sings from 4 s: no echo out (every beat of the last 12 s sung), so a 2-bar filter mix (25%)
+  const f2 = planOf(A, a, { ...song(130, 200), vocals: voice((t) => t >= 4) }, 100);
+  assert.equal(f2.style, 'filter', f2.reason);
+  assert.equal(f2.bars, 2, f2.reason);
+  // it sings from its start: the echo out reaches up to 24 s back, to the playing song's last pause
+  const paused = { ...song(100, 200), vocals: voice((t) => t < 178 || t > 183) };
+  const e = planOf(A, paused, { ...song(130, 200), vocals: voice(() => true) }, 100);
+  assert.equal(e.shape, 'echo', e.reason);
+  assert.match(e.reason, /sings to its end/);
+  assert.ok(e.mixOutTrackTime > 178 && e.mixOutTrackTime <= 183.5, `${e.mixOutTrackTime}`);
+  // the same pause 30 s back is past the reach: the hand-over
+  const early = { ...song(100, 200), vocals: voice((t) => t < 165 || t > 170) };
+  assert.ok(planOf(A, early, { ...song(130, 200), vocals: voice(() => true) }, 100).handoff);
+  // the next song has no beat grid: a filter mix, not the hand-over
+  const g = planOf(A, song(120, 200), song(120, 200, { conf: 0 }), 100);
+  assert.equal(g.style, 'filter', g.reason);
+  assert.match(g.reason, /next song has no beat grid/);
+  // a key or sub-bass clash, or no intro and no drop-in: an echo out before the hand-over
+  const s = planOf(A, song(120, 200, { sub: 0 }), song(120, 200, { sub: 1 }), 100);
+  assert.equal(s.shape, 'echo', s.reason);
+  assert.match(s.reason, /different sub-bass styles/);
 });

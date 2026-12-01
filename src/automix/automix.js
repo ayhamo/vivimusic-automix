@@ -1106,7 +1106,7 @@
       if (pick.window?.out || pick.window?.in) warnings.push("a Filter mix places itself: the saved window isn't used (pick a preset to use it)");
       return filterMix(cur, next, fromGrid, toGrid && next.gridConfidence >= MIN_GRID_CONFIDENCE ? toGrid : null, requestedBars(cur, next, fromGrid, toGrid?.downbeatSec ?? 0, true), pos, earliest, 'picked in the overview');
     }
-    if (v3 && (!toGrid || next.gridConfidence < MIN_GRID_CONFIDENCE)) return handoff(cur, next, earliest, 'next song has no beat grid');
+    if (v3 && (!toGrid || next.gridConfidence < MIN_GRID_CONFIDENCE)) return unmatchedMix(cur, next, fromGrid, null, pos, earliest, 'next song has no beat grid');
     if (!toGrid || next.gridConfidence < MIN_GRID_CONFIDENCE) return filterMix(cur, next, fromGrid, null, requestedBars(cur, next, fromGrid, 0, true), pos, earliest, 'next song has no beat grid');
 
     const ratio = playedRatio(fromGrid, toGrid);
@@ -1120,12 +1120,12 @@
     }
     const contrast = subBassContrast(cur, next);
     if (v3 && contrast >= V2_SUB_BASS_VETO) {
-      if (!forced) return handoff(cur, next, earliest, `different sub-bass styles (${contrast.toFixed(2)} apart)`);
+      if (!forced) return echoOrHandoff(cur, next, fromGrid, toGrid, pos, earliest, `different sub-bass styles (${contrast.toFixed(2)} apart)`);
       warnings.push(`the productions clash (sub-bass ${contrast.toFixed(2)} apart)`);
     }
     const harmonic = v3 ? harmonicEvidence(cur, next) : null;
     if (harmonic?.severeClash) {
-      if (!forced) return handoff(cur, next, earliest, `the keys clash (${cur.keyName} → ${next.keyName}, ${harmonic.score})`);
+      if (!forced) return echoOrHandoff(cur, next, fromGrid, toGrid, pos, earliest, `the keys clash (${cur.keyName} → ${next.keyName}, ${harmonic.score})`);
       warnings.push(`the keys clash (${cur.keyName} → ${next.keyName})`);
     }
     // (Classic's limits: +25%, -10%. Automix v2's is V2_MAX_STRETCH above, either way: over 4% its glide
@@ -1196,7 +1196,7 @@
     if (wOut?.moved) warnings.push('the mix-out moved with a new beat grid');
     if (mixOut + outSpan > cur.durationSec - 0.3) {
       if (forced) { warnings.push('too close to the end for the window asked for'); return overlap(cur, next, fromGrid, pick, earliest, 'too close to the end for a blend', warnings); }
-      if (v3) return handoff(cur, next, earliest, 'too close to the end for a blend');
+      if (v3) return echoOrHandoff(cur, next, fromGrid, toGrid, pos, earliest, 'too close to the end for a blend');
       return filterMix(cur, next, fromGrid, toGrid, bars, pos, earliest, 'too close to the end for a blend');
     }
 
@@ -1246,13 +1246,15 @@
       const avoid = avoidedMove();   // an effect heard twice running isn't picked a third time
       const sung = { out: lyricSpans(cur), in: lyricSpans(next) };
       // drop-in: the next song on its first downbeat at full level, two bars over the
-      // playing song's exit, which may not cut a line (exit at most 12 s of music earlier)
+      // playing song's exit, which may not cut a line (exit at most 12 s of music earlier;
+      // 24 s once no muffle fits either)
       const dBars = pinnedBars || DROP_IN_BARS;   // a length picked: the drop-in's overlap is it
       const dSpan = dBars * fromGrid.barSec;
       const dGlide = glideQ ? glideSteps(glideQ, dBars * 4, fromGrid.beatSec) : null;
       const lo = Math.max(first, pos + rampSongSec);
       const natural = naturalMixOut(fromGrid, musicEnd(cur), dSpan);
-      for (let k = 0; avoid !== 'dropin' && k * fromGrid.barSec <= MAX_DISCARD_SEC; k++) {
+      const dropIn = (kFrom, reach) => {
+      for (let k = kFrom; avoid !== 'dropin' && k * fromGrid.barSec <= reach; k++) {
         const o = natural - k * fromGrid.barSec;
         if (o < lo) break;
         const cut = voiceRisk(cur, o + dSpan - 1.5, o + dSpan, sung.out);
@@ -1272,6 +1274,10 @@
           barSec: dGlide ? dDur / dBars : fromGrid.barSec / outRate, bpm: dGlide ? fromGrid.bpm * Math.sqrt(glideQ) : fromGrid.bpm * outRate, outBpm: fromGrid.bpm, inBpm: toGrid.bpm,
         };
       }
+      return null;
+      };
+      const near = dropIn(0, MAX_DISCARD_SEC);
+      if (near) return near;
       // muffle (Orchard muffle.js): the playing song keeps its level while a low-pass
       // closes over it, the next fades in over the bars before the bass swap and
       // takes the bass on it; the muffled song is gone two beats later
@@ -1287,7 +1293,9 @@
         shape = 'muffle'; muffleLead = lead;
         shapeWhy = `${why}: a muffle (the playing song closes behind a low-pass)`;
       } else {
-        return handoff(cur, next, earliest, `${why} and no drop-in or muffle fits`);
+        // v2's last reach (V2_LAST_REACH_SEC): a drop-in up to 24 s back, then an echo out
+        const far = dropIn(Math.floor(MAX_DISCARD_SEC / fromGrid.barSec) + 1, V2_LAST_REACH_SEC);
+        return far ?? echoOrHandoff(cur, next, fromGrid, toGrid, pos, earliest, `${why} and no drop-in or muffle fits`);
       }
     }
 
@@ -1311,14 +1319,15 @@
   // low-passed; outgoing drains through a rising high-pass; bass swaps in one bar.
   // picked: a length the user picked for a filter mix they picked, played as picked (no FILTER_MAX_BARS:
   // editor.md §6, ruled 2026-11-26, only Automix's own filter mixes keep the cap; the song's end still bounds it)
-  function filterMix(cur, next, fromGrid, toGrid, requested, pos, earliest, reason, anchorLo = null, picked = !!pinnedBars) {
+  function filterMix(cur, next, fromGrid, toGrid, requested, pos, earliest, reason, anchorLo = null, picked = !!pinnedBars, at = null) {
     let bars = picked ? requested : Math.min(requested, FILTER_MAX_BARS);
     let dur = bars * fromGrid.barSec;
     const v2 = adv();
     let mixOut = naturalMixOut(fromGrid, v2 ? musicEnd(cur) : cur, dur);
     // Automix v2's own filter mix (a tempo gap): placed as its blend is (versions.md "Where the blend sits")
-    const anchor = anchorLo != null ? anchoredMixOut(cur, fromGrid, dur, anchorLo) : null;
+    const anchor = at == null && anchorLo != null ? anchoredMixOut(cur, fromGrid, dur, anchorLo) : null;
     if (anchor) mixOut = anchor.mixOut;
+    if (at != null) mixOut = at;   // unmatchedMix's search: a set exit
     if (mixOut < pos) mixOut = phraseAtOrAfter(fromGrid, earliest);
     if (mixOut < earliest) mixOut = downbeatAtOrAfter(fromGrid, earliest);
     // never past the outgoing song's end: shorten to the bars that still fit
@@ -1347,6 +1356,10 @@
   const REROUTE_OVERLAP = 0.3;      // TP VOCAL_REROUTE_OVERLAP
   const REROUTE_GAIN = 0.5;         // an alternative must halve the overlap
   const MAX_DISCARD_SEC = 12;       // POL MAX_DISCARDED_MUSIC_SECONDS
+  // Automix v2's last reach (2026-12-01): Spotify's mixes (331 pairs) leave the playing song a median
+  // 28 s before its music ends, a quarter 47 s or more; where every exit within 12 s has both songs
+  // singing (or no unsung beat to echo), v2 looks up to 24 s back before it gives up a move
+  const V2_LAST_REACH_SEC = 24;
   const MAX_IN_SKIP = 0.25;         // TP MAX_INCOMING_SKIP_FRACTION
   const ENTRY_SHIFTS = [0, -4, 4, -8, 8];   // bars the incoming cue may move
 
@@ -1840,20 +1853,21 @@
   function rerouteForVocals(cur, next, fromGrid, toGrid, mixOut, mixIn, outSpan, inPerOut, earliestOut) {
     const sung = { out: lyricSpans(cur), in: lyricSpans(next) };
     const by = `${sung.out ? 'lyrics' : 'mask'}/${sung.in ? 'lyrics' : 'mask'}`;
-    const key = [cur.fileKey, next.fileKey, mixOut, mixIn, outSpan, inPerOut, fromGrid.barSec, toGrid.barSec, by].map(String).join('|');
+    const reach = version === 3 ? V2_LAST_REACH_SEC : MAX_DISCARD_SEC;
+    const key = [cur.fileKey, next.fileKey, mixOut, mixIn, outSpan, inPerOut, fromGrid.barSec, toGrid.barSec, by, reach].map(String).join('|');
     if (rerouteMemo?.key !== key) {
       const first = vocalOverlap(cur, next, mixOut, outSpan, mixIn, inPerOut, sung);
       const cands = [];
       if (first != null && first > REROUTE_OVERLAP) {
         const inCap = next.durationSec > 0 ? next.durationSec * MAX_IN_SKIP : Infinity;
-        for (let k = 0; k * fromGrid.barSec <= MAX_DISCARD_SEC; k++) {
+        for (let k = 0; k * fromGrid.barSec <= reach; k++) {
           for (const j of ENTRY_SHIFTS) {
             if (!k && !j) continue;
             const mi = mixIn + j * toGrid.barSec;
             if (mi < toGrid.downbeatSec - 1e-6 || mi > inCap) continue;
             const mo = mixOut - k * fromGrid.barSec;
             const o = vocalOverlap(cur, next, mo, outSpan, mi, inPerOut, sung);
-            if (o != null) cands.push({ o, cost: k + Math.abs(j) / 2, mo, mi, k, j });
+            if (o != null) cands.push({ o, cost: k + Math.abs(j) / 2, mo, mi, k, j, far: k * fromGrid.barSec > MAX_DISCARD_SEC });
           }
         }
       }
@@ -1864,8 +1878,14 @@
     if (primary == null || primary <= REROUTE_OVERLAP) return keep;
     let best = null;
     for (const c of cands) {
-      if (c.mo < earliestOut) continue;   // the playhead is past where its ramp would start
+      if (c.far || c.mo < earliestOut) continue;   // the playhead is past where its ramp would start
       if (!best || c.o < best.o - 1e-9 || (Math.abs(c.o - best.o) < 1e-9 && c.cost < best.cost)) best = c;
+    }
+    // v2: none within 12 s keeps them under V2_CLASH_MAX: the nearest that does, up to 24 s back
+    if (version === 3 && (best?.o ?? primary) > V2_CLASH_MAX) {
+      let far = null;
+      for (const c of cands) if (c.far && c.mo >= earliestOut && c.o <= V2_CLASH_MAX && (!far || c.cost < far.cost)) far = c;
+      if (far) best = far;
     }
     const pct = (x) => Math.round(x * 100) + '%';
     if (!best || best.o > primary * REROUTE_GAIN) return { ...keep, rerouted: `both sing ${pct(primary)} of it, no cleaner point` };
@@ -1890,20 +1910,54 @@
     const b = beatlessBridge(cur, next);
     if (!b.none && b.mixOut >= earliest) return handoff(cur, next, earliest, why);
     const lo = Math.max(earliest, pos), avoid = avoidedMove();
-    const f = filterMix(cur, next, fromGrid, toGrid, requestedBars(cur, next, fromGrid, toGrid.downbeatSec, true), pos, earliest, `${why}: a filter mix (no beat match)`, lo);
+    const fWhy = `${why}: a filter mix (no beat match)`;
+    const f = filterMix(cur, next, fromGrid, toGrid, requestedBars(cur, next, fromGrid, toGrid?.downbeatSec ?? 0, true), pos, earliest, fWhy, lo);
     if (f.style === 'filter' && f.clash <= V2_CLASH_MAX && avoid !== 'filter') return f;
+    const search = f.style === 'filter' && avoid !== 'filter' && !pinnedBars;
     const sang = f.style !== 'filter' ? '' : avoid === 'filter' ? ', a filter mix the last two times' : f.clash > V2_CLASH_MAX ? `, both would sing ${Math.round(f.clash * 100)}% of a filter mix` : '';
     // (no echo out at a playlist speed, spotify-mixes.md rule 10: it plays B at x1, a 'blend' that plan()'s speeds pass over)
     const e = avoid === 'echo' || planSpeed ? null : echoOut(cur, next, fromGrid, toGrid, lo, `${why}${sang}: an echo out (no beat match)`);
-    return e ?? handoff(cur, next, earliest, `${why}${sang}, and no ${avoid === 'echo' ? 'third echo out in a row or ' : ''}filter mix${planSpeed ? ' (no echo out at a playlist speed)' : ' or echo out'} fits`);
+    if (e) return e;
+    // no echo out: a shorter filter mix, or one further back, then an echo out up to 24 s back
+    const q2 = search ? quieterFilter(cur, next, fromGrid, toGrid, f, pos, earliest, fWhy, lo, 2) : null;
+    if (q2) return q2;
+    const e2 = avoid === 'echo' || planSpeed ? null : echoOut(cur, next, fromGrid, toGrid, lo, `${why}${sang}: an echo out (no beat match, the song sings to its end)`, V2_LAST_REACH_SEC);
+    return e2 ?? handoff(cur, next, earliest, `${why}${sang}, and no ${avoid === 'echo' ? 'third echo out in a row or ' : ''}filter mix${planSpeed ? ' (no echo out at a playlist speed)' : ' or echo out'} fits`);
+  }
+  // A filter mix whose two songs sang at once: the same exit with fewer bars (down to `min`), then
+  // exits up to 12 s of music earlier (POL MAX_DISCARDED_MUSIC_SECONDS), each length longest first;
+  // the first where they sing under V2_CLASH_MAX of it; tried after the echo out, which has
+  // no voices over each other (Spotify's mixes, 331 pairs: 4 bars a fifth of the time, 2 bars 4%).
+  function quieterFilter(cur, next, g, toGrid, f, pos, earliest, reason, lo, min) {
+    const lengths = [f.bars, 4, 2].filter((b, i, a) => b <= f.bars && b >= min && a.indexOf(b) === i);
+    for (let k = 0; k * g.barSec <= MAX_DISCARD_SEC; k++) {
+      for (const bars of lengths) {
+        if (!k && bars === f.bars) continue;
+        const at = f.mixOutTrackTime + (f.bars - bars) * g.barSec - k * g.barSec;
+        if (at < lo - 1e-6) continue;
+        const c = filterMix(cur, next, g, toGrid, bars, pos, earliest, `${reason} (${bars} bars${k ? `, exit ${k} bar${k === 1 ? '' : 's'} earlier` : ''}, off a sung line)`, null, true, at);
+        if (c.style === 'filter' && c.bars === bars && c.clash <= V2_CLASH_MAX) return c;
+      }
+    }
+    return null;
+  }
+  // No blend fits (the productions or keys clash, no intro, no room): an echo out, the playing
+  // song's dry sound gone on the catch, before a straight hand-over (2026-12-01)
+  function echoOrHandoff(cur, next, fromGrid, toGrid, pos, earliest, why) {
+    const avoid = avoidedMove();
+    const lo = Math.max(earliest, pos), no = avoid === 'echo' || planSpeed;
+    const e = no ? null : echoOut(cur, next, fromGrid, toGrid, lo, `${why}: an echo out`)
+      ?? echoOut(cur, next, fromGrid, toGrid, lo, `${why}: an echo out (the song sings to its end)`, V2_LAST_REACH_SEC);
+    return e ?? handoff(cur, next, earliest, `${why}, and no echo out fits`);
   }
   // Echo out (Prism MixMoves ECHO_OUT; editor.md §5): the beat before the catch (a bar line,
   // at an anchor) is fed to a 1-beat delay with feedback 0.53; the playing song's dry sound is
   // cut on the catch in 10 ms and the next song comes in there at full level on its first
   // downbeat (its first 10 s; else from its start), at its own speed, under 8 beats of echo.
-  // The repeated beat may not be sung; at most 12 s of music earlier than the anchor.
+  // The repeated beat may not be sung; at most 12 s of music earlier than the anchor (`reach`:
+  // 24 s as the last try before a hand-over, V2_LAST_REACH_SEC).
   const ECHO_BEATS = 8, ECHO_FEEDBACK = 0.53, ECHO_CUT_SEC = 0.01, ECHO_FIRST_BEAT_MAX_SEC = 10;
-  function echoOut(cur, next, g, toGrid, lo, reason) {
+  function echoOut(cur, next, g, toGrid, lo, reason, reach = MAX_DISCARD_SEC) {
     const beats = pinnedBars ? pinnedBars * 4 : ECHO_BEATS;   // a length picked: the echo runs it
     const beat = g.beatSec, D = beats * beat, sung = lyricSpans(cur);
     const end = Math.min(musicEnd(cur).durationSec, cur.durationSec - 0.3);
@@ -1911,7 +1965,7 @@
     const bar = (t) => g.downbeatSec + Math.floor((t - g.downbeatSec + 1e-6) / g.barSec) * g.barSec;
     const first = a ? bar(a.mixOut + beat) : bar(end - beat);
     // the anchor's bar, then the nearest bars either side (earlier first), within 12 s of it
-    for (let j = 0; j <= 2 * Math.floor(MAX_DISCARD_SEC / g.barSec); j++) {
+    for (let j = 0; j <= 2 * Math.floor(reach / g.barSec); j++) {
       const k = j % 2 ? (j + 1) / 2 : -j / 2;   // 0, 1, -1, 2, -2, ...: k bars earlier
       const c = first - k * g.barSec;
       if (c - beat < lo - 1e-6 || c < cur.durationSec / 2 || c + D > cur.durationSec - 0.3 || c > end) continue;
