@@ -1026,6 +1026,11 @@
     const q = queueStore()?.getState?.()?.queue;
     if (!q?.items?.length || !(q.selectedItemIndex >= 0)) throw new Error("YouTube Music's queue isn't ready");
     const ids = q.items.map(itemVideoId);
-    return { current: ids[q.selectedItemIndex] || '', index: q.selectedItemIndex, ids, shuffle: !!q.shuffleEnabled, playing: moviePlayer()?.getVideoData?.()?.video_id || '' };
+    // a song/video pair plays either one (music-only plays a video's song version): the entry's own id
+    // (2026-12-02: the song version of the playing video ended Best Mix as "the queue was replaced")
+    const raw = moviePlayer()?.getVideoData?.()?.video_id || '';
+    const other = (it) => it?.playlistPanelVideoWrapperRenderer?.counterpart?.[0]?.counterpartRenderer?.playlistPanelVideoRenderer?.videoId || '';
+    const at = raw && !ids.includes(raw) ? q.items.findIndex((it) => other(it) === raw) : -1;
+    return { current: ids[q.selectedItemIndex] || '', index: q.selectedItemIndex, ids, shuffle: !!q.shuffleEnabled, playing: at >= 0 ? ids[at] : raw };
   }
 })();

@@ -244,6 +244,7 @@
       if (d.state === 'dropped') { if (songs.get(d.id)?.state === 'loading') songs.delete(d.id); return; }
       const f = songs.get(d.id) || { retried: false };
       songs.set(d.id, { ...f, state: d.state, why: d.why || '', client: d.client || '', at: performance.now() });
+      if (analyseWhenIn.delete(d.id) && d.state === 'ready') window.__viviAutomix?.request(d.id, true);
     } else if (d.type === 'range') {
       // a song file the page may not fetch itself (CORS after redirects): fetched
       // here, where fetch goes through the background worker (net.js). Only YouTube's media servers.
@@ -469,6 +470,17 @@
     log(`Best Mix: block of ${order.length} after ${before} (${drawn.length} drawn, ${ids.filter((id) => summaries.has(id)).length} with a summary)`, r.refused ? '| not sorted: ' + r.refused : `| ${r.planned} pairs planned, ${r.beatMatched} on the beat`, '| pool left', bmk.pool.length);
     return { ids: order, r };
   }
+  // rule 7: the song now next is asked for at once, its download and then its analysis, first in line,
+  // also while paused (2026-12-02: pressed with the song paused, the new next song was never analysed: the
+  // tick that asks for it only runs while a song plays)
+  function bmFirst(id) {
+    const A = window.__viviAutomix;
+    if (!id || !A?.isEnabled?.()) return;
+    log('Best Mix: the next song is now', id, '| its download and analysis asked for');
+    if (songs.get(id)?.state === 'ready') { A.request(id, true); return; }
+    analyseWhenIn.add(id);
+    wantSong(id);
+  }
   function bmEnd(why) {
     if (!bmk.active) return;
     clearInterval(bmk.timer);
@@ -535,6 +547,7 @@
       const w = await askPage({ type: 'queue-own', ids: [current, ...ids] }, 60000);
       if (!w.ok) return { ok: false, why: w.why };
       bmk.written = new Set([current, ...ids]);
+      bmFirst(ids[0]);
       Object.assign(bmk, { active: true, block: 1, misses: 0 });
       bmk.timer = setInterval(() => { void bmCheck(); }, BM_CHECK_MS);
       const text = r.refused
@@ -561,6 +574,7 @@
     const w = await askPage({ type: 'queue-own', ids: [n.current, ...ids] }, 120000);
     if (!w.ok) return { ok: false, why: w.why };
     bmk.note = '';
+    bmFirst(ids[0]);
     bmTell();
     return { ok: true, text: `Best Mix: the playlist's order is back (${ids.length} songs after this one)` };
   }
@@ -649,6 +663,7 @@
   // Whole-song downloads (crossfade-page.js) of the playing and next song:
   // id → { state: loading|ready|failed, at, retried, why, client }
   const songs = new Map();
+  const analyseWhenIn = new Set();   // songs analysed once their download is in, paused or not (Best Mix's new next song)
   const MAX_MIX = 30;           // longest plain crossfade (s)
   const HAND_LEAD = 4;          // the old song moves to its decoded copy this long before the blend (s)
   const TAIL_LEAD = 14;         // and that copy is asked for this long before the move (s)

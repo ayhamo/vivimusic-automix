@@ -117,7 +117,9 @@ Test: `node scripts/best_mix_tests.mjs` (the cases in `best-mix-cases.json`).
    added or removed, the playing song plays on, and the songs keep everything YouTube Music knows
    about them (each queue entry is moved, not fetched again). Restore (rule 1) is one step too.
    Analyses are not waited for: Best Mix uses the saved ones and Apple's; Automix analyses the next
-   songs as usual.
+   songs as usual. Once the queue is written (Best Mix order or Restore), the song now next is asked for at once,
+   its download and then its analysis first in line, also while the song is paused (2026-12-02: pressed
+   while paused, the new next song was downloaded but never analysed).
 
 8. **[all] What it says.** One line: "Best Mix: N songs sorted, M pairs checked by the planner (K
    mix on the beat)", N the songs with a summary. Nothing moved: "Best Mix: the queue is already in its best order". Refused:
@@ -152,7 +154,8 @@ Test: `node scripts/best_mix_tests.mjs` (the cases in `best-mix-cases.json`).
       came after ours (duplicates, and one of ours skipped; seen 2026-12-02). Mix files' "Play these
       mixes" (mix-file.md rule 7) turns it off the same way.
    6. **It ends** when the song playing is not one of the queue it wrote (a new playlist, a radio,
-      a song picked elsewhere), when YouTube Music's Shuffle is turned on (it reorders the whole
+      a song picked elsewhere; a queue entry's song version playing in place of its video, as
+      music-only plays it, is that entry: seen 2026-12-02, it ended Best Mix 4 s after the press), when YouTube Music's Shuffle is turned on (it reorders the whole
       queue, songs already played too, so they would play again), and on "Restore order". Restore
       writes the songs of the pool, and the ones queued but not played yet, in the playlist's
       order after the playing song.

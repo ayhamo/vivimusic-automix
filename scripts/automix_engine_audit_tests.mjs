@@ -338,10 +338,11 @@ test('Best Mix keeps going (2026-12-02), rules 9.1-9.6: blocks drawn from the wh
   const all = Array.from({ length: 120 }, (_, i) => 's' + i);
   const make = () => {
     const fake = { ids: [], index: 0, shuffle: false, playing: '' };
-    const asks = [];
+    const asks = [], wanted = [];
     const ctx = vm.createContext({
-      window: { __viviBestMix: BM, __viviAutomix: { saved: async () => null, appleFor: async () => null, plan: () => null } },
+      window: { __viviBestMix: BM, __viviAutomix: { saved: async () => null, appleFor: async () => null, plan: () => null, isEnabled: () => true } },
       live: null, log: () => {}, Math, Map, Set, Promise, setInterval: () => 1, clearInterval: () => {},
+      wantSong: (id) => wanted.push(id), songs: new Map(), analyseWhenIn: new Set(),
       askPage: async (m) => {
         asks.push(m.type);
         if (m.type === 'queue-all') return { ok: true, current: 's0', ids: all.slice(), fromPlaylist: 70 };
@@ -352,14 +353,16 @@ test('Best Mix keeps going (2026-12-02), rules 9.1-9.6: blocks drawn from the wh
       },
     });
     vm.runInContext(block + '\nthis.bestMix = bestMix; this.bmCheck = bmCheck; this.restoreOrder = restoreOrder; this.state = bestMixState;', ctx);
-    return { ctx, fake, asks };
+    return { ctx, fake, asks, wanted };
   };
 
-  const { ctx, fake, asks } = make();
+  const { ctx, fake, asks, wanted } = make();
   const r = await ctx.bestMix();
   assert.equal(r.ok, true, r.why);
   assert.equal(fake.ids.length, 51, 'the playing song and a block of 50');
   assert.equal(fake.ids[0], 's0');
+  assert.deepEqual(wanted, [fake.ids[1]], 'the new next song is asked for (download, then analysis) at once (2026-12-02)');
+  assert.ok(ctx.analyseWhenIn.has(fake.ids[1]), 'and analysed once its download is in, also while paused (live 2026-12-02)');
   assert.equal(ctx.state().active, true);
   await ctx.bmCheck();
   assert.equal(fake.ids.length, 51, 'nothing added while more than 5 are left');
@@ -400,6 +403,7 @@ test('Best Mix keeps going (2026-12-02), rules 9.1-9.6: blocks drawn from the wh
   assert.equal(four.fake.ids[0], playing);
   const expected = all.filter((id) => id !== playing && !played.has(id));
   assert.deepEqual([...four.fake.ids.slice(1)], [...expected, 'mine'], "the songs not played yet in the playlist's order, the listener's song after them");
+  assert.equal(four.wanted.at(-1), four.fake.ids[1], 'after Restore too, the next song is asked for at once');
   assert.equal(four.ctx.state().active, false);
 
   // live test 3 (2026-12-02): seven blocks drawn for one that landed. Two checks at once add one block,
@@ -490,4 +494,20 @@ test('Preview (2026-12-02): 10 s before the mix once the outro copy is in hand; 
   const loop = make('loop', false);
   await loop.ctx.previewMix();
   assert.deepEqual(loop.posts.map((p) => p.type + (p.t != null ? ' ' + p.t : '')), ['seek 140'], 'a loop mix: its copy comes from its loop deck, at once');
+});
+
+test('Best Mix: a video played as its song version (music-only) is still its queue entry (live 2026-12-02)', () => {
+  const page = readFileSync(new URL('../src/automix/crossfade-page.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const pv = (id) => ({ playlistPanelVideoRenderer: { videoId: id } });
+  const paired = { playlistPanelVideoWrapperRenderer: { primaryRenderer: pv('vid'), counterpart: [{ counterpartRenderer: pv('song') }] } };
+  const q = { items: [pv('played'), paired, pv('a')], selectedItemIndex: 1, shuffleEnabled: false };
+  let playing = 'song';
+  const document = { querySelector: (s) => (s === 'ytmusic-player-queue' ? { queue: { store: { store: { getState: () => ({ queue: q }) } } } } : null) };
+  const ctx = vm.createContext({ document, moviePlayer: () => ({ getVideoData: () => ({ video_id: playing }) }) });
+  vm.runInContext(between(page, '  const queueStore = ', '\n  function upcomingSongs') + between(page, '  function queueNow', '\n})();') + '\nthis.queueNow = queueNow;', ctx);
+  const n = ctx.queueNow();
+  assert.equal(n.current, 'vid');
+  assert.equal(n.playing, 'vid', 'the song version playing is the entry it belongs to: Best Mix goes on');
+  playing = 'elsewhere';
+  assert.equal(ctx.queueNow().playing, 'elsewhere', 'a song from elsewhere is still not one of the queue');
 });
