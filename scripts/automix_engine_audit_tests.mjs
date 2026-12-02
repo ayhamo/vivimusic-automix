@@ -166,3 +166,32 @@ test('Level match (2026-12-01): a reading louder than the player can be is dropp
   assert.equal(run({ player: 0.555, deck: 0.25, addon: true, recDb: 8 }).ramps.length, 1);
   assert.deepEqual(run({ player: 0.555, deck: 0.25, addon: true, recDb: 0 }).ramps, []);
 });
+
+test('Play these mixes (2026-12-02): the fresh queue takes get_queue\'s new context, or Next replays the first song', async () => {
+  const page = readFileSync(new URL('../src/automix/crossfade-page.js', import.meta.url), 'utf8');
+  const item = (id) => ({ playlistPanelVideoRenderer: { videoId: id } });
+  let state = { queue: { items: [item('old')], selectedItemIndex: 0, queueContextParams: 'OLD', nextQueueItemId: 5 } };
+  const actions = [];
+  const store = {
+    getState: () => state,
+    dispatch: (a) => {
+      actions.push(a.type);
+      const q = state.queue;
+      if (a.type === 'CLEAR') state = { queue: { ...q, items: [] } };
+      if (a.type === 'SET_QUEUE_CONTEXT_PARAMS') state = { queue: { ...q, queueContextParams: a.payload } };
+      if (a.type === 'ADD_ITEMS') state = { queue: { ...q, items: [...a.payload.items] } };
+      if (a.type === 'RESET_ITEMS') state = { queue: { ...q, items: [...a.payload] } };
+      if (a.type === 'SET_INDEX') state = { queue: { ...q, selectedItemIndex: a.payload } };
+    },
+  };
+  const asked = [];
+  const document = { querySelector: (s) => (s === 'ytmusic-player-queue' ? { queue: { store: { store } } } : s === 'ytmusic-app'
+    ? { networkManager: { fetch: async (url, body) => { asked.push(body.queueContextParams); return { queueContextParams: 'NEW', queueDatas: body.videoIds.map((id) => ({ content: item(id) })) }; } } } : null) };
+  const ctx = vm.createContext({ document, moviePlayer: () => ({ getVideoData: () => ({ video_id: 'a' }) }), log: () => {} });
+  vm.runInContext(between(page, 'async function queueSongs', '\n})();') + '\nthis.queueSongs = queueSongs;', ctx);
+  assert.equal(await ctx.queueSongs(['a', 'b', 'c']), 3);
+  assert.equal(asked[0], 'OLD', 'asked with the playing queue\'s context');
+  assert.equal(state.queue.queueContextParams, 'NEW', 'the new queue\'s context is kept');
+  assert.ok(actions.indexOf('SET_QUEUE_CONTEXT_PARAMS') < actions.indexOf('ADD_ITEMS'));
+  assert.deepEqual(state.queue.items.map((it) => it.playlistPanelVideoRenderer.videoId), ['a', 'b', 'c']);
+});

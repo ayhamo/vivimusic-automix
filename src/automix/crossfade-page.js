@@ -844,6 +844,9 @@
     const mp = moviePlayer();
     const keep = ids[0] === (mp?.getVideoData?.()?.video_id || '');
     store.dispatch({ type: 'CLEAR' });
+    // the queue's new context, as YouTube Music's own queue adds keep it: without it Next asked the
+    // server for the old queue's next song, and the first song played again (seen 2026-12-02)
+    if (res.queueContextParams) store.dispatch({ type: 'SET_QUEUE_CONTEXT_PARAMS', payload: res.queueContextParams });
     store.dispatch({ type: 'ADD_ITEMS', payload: { nextQueueItemId: store.getState().queue.nextQueueItemId, index: 0, items, shuffleEnabled: false, shouldAssignIds: true } });
     // ADD_ITEMS puts a song YouTube Music had queued before first: the items back in the file's order
     const idOf = (it) => (it?.playlistPanelVideoRenderer || it?.playlistPanelVideoWrapperRenderer?.primaryRenderer?.playlistPanelVideoRenderer)?.videoId;
