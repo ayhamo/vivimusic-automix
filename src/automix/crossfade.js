@@ -2989,18 +2989,24 @@
     if (live !== L || !g || !tap || !deckTap || !p || st?.ad) return;   // (an ad on the player isn't the song's level)
     const now = g.ctx.currentTime;
     if (now > by - 0.1 || L.muted || g.video.seeking || g.video.paused) return;
+    // The most the player can be over the raw copy: its own volume (getVolume, before the loudness levelling,
+    // which only lowers it), where the player's output carries it (Firefox: the mix's `base` was measured
+    // there, at most that volume); else 1. Both bounds of the match scale with it (2026-12-02, volume 3: the floor of 0.05
+    // raised the incoming deck 0.03 -> 0.05, +4.4 dB, under a ceiling of x1, and Heartbeat fell 6 dB as the player took over.)
+    const uv = st?.uvol > 0 ? st.uvol / 100 : 0;
+    const pmax = uv > 0 && !(L.base > uv * 10 ** (LEVEL_OVER_DB / 20)) ? uv : 1;
     const n = Math.round(0.25 * g.ctx.sampleRate);
     const a = new Float32Array(tap.fftSize), b = new Float32Array(deckTap.fftSize);
     tap.getFloatTimeDomainData(a); deckTap.getFloatTimeDomainData(b);
     const e = rms(a.subarray(a.length - n)), d = rms(b.subarray(b.length - n));
-    if (e < 1e-3 || d < 1e-3) return;
-    const want = clamp(e / d, 0.05, 4);   // the gain that plays the deck at the player's level now
+    if (e < 1e-3 * pmax || d < 1e-3) return;
+    const want = clamp(e / d, 0.05 * pmax, 4);   // the gain that plays the deck at the player's level now (its floor at the volume: at 3 a floor of 0.05 was +4.4 dB)
     const was = L[key] * L.k;
     if (Math.abs(want / (was || 1e-6) - 1) < 0.03) return;   // already there
     const what = which === 'loop' ? 'loop' : 'incoming';
     const addon = which === 'loop' ? !!loopPrep.inAddon : !!inPrep.addon;
     const rec = addon ? readyRec(st?.id) : null, recDb = rec ? rec.lvl?.wantDb ?? rec.gainDb : 0;   // (wantDb: before the boost cap)
-    const ceiling = addon && !Number.isFinite(recDb) ? 4 : 10 ** ((recDb + LEVEL_OVER_DB) / 20);
+    const ceiling = pmax * (addon && !Number.isFinite(recDb) ? 4 : 10 ** ((recDb + LEVEL_OVER_DB) / 20));
     if (want > ceiling) { log(`automix: ${what} deck level kept at ${was.toFixed(2)}: x${want.toFixed(2)} would play the ${addon ? "addon's" : "YouTube's"} copy louder than the player can be (at most x${ceiling.toFixed(2)}), a reading of two different moments`); return; }
     p.cancelScheduledValues(now); p.setValueAtTime(p.value, now); p.linearRampToValueAtTime(want, by);
     log(`automix: ${what} deck level ${was.toFixed(2)} -> ${want.toFixed(2)} to match the player`);
