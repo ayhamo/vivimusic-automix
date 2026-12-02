@@ -3573,6 +3573,41 @@
   // The coming mix (or the one playing) on its own clock, 0 at its start:
   // what each song plays and how loud, as the mix will play it.
   let ovShape = { m: null, src: null };
+  // The overview's ▶ Preview (editor.md §6): 10 s before the mix is heard (before a blend's speed-up),
+  // the user's wish of 2026-12-02 (it was about 21 s). The mix needs the playing song's decoded copy at
+  // its hand-over, 4 s before the blend; in plain play it is asked for 14 s ahead (TAIL_LEAD). So the
+  // copy is asked for first and the jump made once it is in hand (from the downloaded song it takes
+  // milliseconds); without it in PREVIEW_WAIT_MS, the old, longer jump that leaves the tick time to ask.
+  const PREVIEW_LEAD = 10, PREVIEW_WAIT_MS = 5000;
+  function previewTimes(m) {
+    const ramp = m.style === 'blend' ? m.rampSongSec || 0 : 0;
+    return {
+      at: m.mixOutTrackTime - ramp - PREVIEW_LEAD,
+      safe: m.mixOutTrackTime - HAND_LEAD - (m.style === 'loop' ? 8 : TAIL_LEAD + 3 + (m.rampSongSec || 0)),
+      needFrom: Math.max(0, m.mixOutTrackTime - HAND_LEAD - ramp - 3), lead: HAND_LEAD + ramp,
+    };
+  }
+  async function previewMix() {
+    const g = graph(), m = !live && st?.id && amx.id === st.id ? amx.plan : null;
+    if (!g || !m) return false;
+    const id = st.id, t = previewTimes(m);
+    const seek = (x) => { if (!live && st?.id === id) post({ type: 'seek', t: Math.max(0, x) }); };
+    // (a loop mix's copy is cut from its loop deck, ready before its plan is: the tick takes it at once)
+    if (m.style === 'loop') { seek(t.at); return true; }
+    const inHand = () => !!(plan && st?.id === id && plan.id === id && plan.start <= st.off + t.needFrom && plan.start + plan.buf.duration >= st.off + st.dur - 1);
+    if (!inHand() && reqId !== id) {
+      reqId = id;
+      amx.state = 'waiting';
+      log(`automix: preview: asking for the outro first (the jump to ${t.at.toFixed(1)} s waits for it)`);
+      post({ type: 'prepare', id, sampleRate: g.ctx.sampleRate, needFrom: st.off + t.needFrom, cover: m.durationSec * (m.outRate || 1) + t.lead + 3, automix: true });
+    }
+    for (let w = 0; w < PREVIEW_WAIT_MS && !inHand(); w += 100) await new Promise((r) => setTimeout(r, 100));
+    if (inHand()) { seek(t.at); return true; }
+    log('automix: preview: the outro is not in hand yet, the longer jump');
+    seek(t.safe);
+    return true;
+  }
+
   function overviewSnapshot() {
     const g = graph(), A = window.__viviAutomix;
     if (!A?.isEnabled()) return { why: 'Automix is off' };
@@ -3627,7 +3662,7 @@
       loop: lp ? { state: lp.state, why: lp.why || '' } : null,
       // before the hand-over a pick can still change this mix, and a preview can jump to it
       editable: !live && st.id === fromId,
-      previewAt: m.mixOutTrackTime - HAND_LEAD - (m.style === 'loop' ? 8 : TAIL_LEAD + 3 + (m.rampSongSec || 0)),
+      previewAt: previewTimes(m).at,
     };
   }
 
@@ -3653,6 +3688,7 @@
     curveAt,
     // the preview: the playing song jumps to just before its mix
     seekTo: (t) => { if (!live && st) post({ type: 'seek', t: Math.max(0, t) }); },
+    previewMix,
     // While a blend is running the <video> already plays the next song, but
     // the old one is what you mostly hear until the middle of the blend.
     // Returns that song and its current position so the lyrics can stay on it.
