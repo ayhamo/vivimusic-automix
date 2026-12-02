@@ -41,7 +41,7 @@ function drive(live, { now = 15, enabled = true } = {}) {
     abortLive: (why) => calls.push('abort ' + why), askNext: () => calls.push('next'),
     performance: { now: () => 0 }, window: { __viviAutomix: { isEnabled: () => enabled } },
   });
-  vm.runInContext(between(xf, 'function driveLive(', 'const remaining0') + '\ndriveLive(g, v);', Object.assign(ctx, { g: { ctx: { currentTime: now }, video: v }, v }));
+  vm.runInContext(between(xf, 'function mixLevel(', 'const remaining0') + '\ndriveLive(g, v);', Object.assign(ctx, { g: { ctx: { currentTime: now }, video: v }, v }));
   return calls;
 }
 
@@ -194,4 +194,267 @@ test('Play these mixes (2026-12-02): the fresh queue takes get_queue\'s new cont
   assert.equal(state.queue.queueContextParams, 'NEW', 'the new queue\'s context is kept');
   assert.ok(actions.indexOf('SET_QUEUE_CONTEXT_PARAMS') < actions.indexOf('ADD_ITEMS'));
   assert.deepEqual(state.queue.items.map((it) => it.playlistPanelVideoRenderer.videoId), ['a', 'b', 'c']);
+});
+
+test('Analyse the queue (2026-12-02), rule 1: the playing song, the queue after it, then the rest of its playlist, each once', async () => {
+  const page = readFileSync(new URL('../src/automix/crossfade-page.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const item = (id) => ({ playlistPanelVideoRenderer: { videoId: id } });
+  const row = (id) => ({ musicResponsiveListItemRenderer: { playlistItemData: { videoId: id } } });
+  const more = (token) => ({ continuationItemRenderer: { continuationEndpoint: { continuationCommand: { token } } } });
+  const grey = (id) => ({ musicResponsiveListItemRenderer: { playlistItemData: { videoId: id }, musicItemRendererDisplayPolicy: 'MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT' } });
+  const blocked = (id) => ({ playlistPanelVideoRenderer: { videoId: id, unplayableText: { runs: [{ text: '[Video blocked in country]' }] } } });
+  const run = async (list) => {
+    const state = { queue: { items: [...['p0', 'cur', 'a', 'b'].map(item), blocked('x'), item('g')], selectedItemIndex: 1 } };
+    const asked = [];
+    const nm = { fetch: async (url, body) => {
+      asked.push(body.browseId || body.continuation);
+      if (body.browseId) return { contents: { shelf: [row('p0'), row('cur'), row('a'), row('c'), more('T1')] } };
+      if (body.continuation === 'T1') return { items: [row('d'), row('b'), grey('g'), grey('h'), row('e')] };
+      throw new Error('unexpected ' + JSON.stringify(body));
+    } };
+    const document = { querySelector: (s) => (s === 'ytmusic-player-queue' ? { queue: { store: { store: { getState: () => state } } } } : s === 'ytmusic-app' ? { networkManager: nm } : null) };
+    const ctx = vm.createContext({ document, location: { href: 'https://music.youtube.com/watch?v=cur&list=' + list }, URL, log: () => {} });
+    vm.runInContext(between(page, '  const queueStore = ', '\n  function orderUpcoming') + '\nthis.allQueueSongs = allQueueSongs;', ctx);
+    return { r: await ctx.allQueueSongs(), asked };
+  };
+  const pl = await run('PLx');
+  assert.deepEqual([...pl.r.ids], ['cur', 'a', 'b', 'p0', 'c', 'd', 'e'], "songs YouTube Music can't play here left out (blocked in the queue, greyed out in the playlist)");
+  assert.equal(pl.r.fromPlaylist, 4);
+  assert.deepEqual(pl.asked, ['VLPLx', 'T1']);
+  const radio = await run('RDAMVMcur');
+  assert.deepEqual([...radio.r.ids], ['cur', 'a', 'b', 'g'], 'a radio: only its loaded part (the blocked song left out)');
+  assert.deepEqual(radio.asked, []);
+});
+
+test('Analyse the queue (2026-12-02), rules 2-6: skips saved songs, one download at a time in its own slot, waits out a mix, stops', async () => {
+  const block = between(xf, '  const AQ_GAP_MS', '\n  // Whole-song downloads');
+  const make = (ids) => {
+    const posts = [], status = new Map();
+    const A = {
+      isEnabled: () => true,
+      statusOf: (id) => status.get(id) ?? null,
+      saved: async (id) => (id === 'saved' ? { durationSec: 200 } : null),
+      request: (id) => { status.set(id, 'analyzing'); setImmediate(() => status.set(id, id === 'bad' ? 'error' : 'done')); },
+    };
+    status.set('long', 'tooLong');
+    const ctx = vm.createContext({
+      window: { __viviAutomix: A }, live: null, log: () => {}, setImmediate,
+      // (no real waits: the long timers, the time-outs, never fire)
+      setTimeout: (f, ms) => (ms >= 60000 ? 0 : setTimeout(f, 0)), clearTimeout: () => {},
+      askPage: async () => ({ ok: true, ids, fromPlaylist: 0 }),
+      post: (m) => { posts.push({ ...m, live: !!ctx.live }); setImmediate(() => ctx.spareWaits.get(m.id)?.({ id: m.id, state: m.id === 'gone' ? 'failed' : 'ready' })); },
+      Date, Object, Set, Map, Promise,
+    });
+    vm.runInContext(block + '\nthis.analyseQueue = analyseQueue; this.aq = aq; this.spareWaits = spareWaits;'
+      + ' this.stopIt = () => { aq.stop = true; }; this.listen = (f) => aqListeners.add(f);', ctx);
+    return { ctx, posts };
+  };
+  const finished = (ctx) => new Promise((resolve) => ctx.listen((s) => { if (!s.running) resolve(s); }));
+
+  const { ctx, posts } = make(['saved', 'long', 'gone', 'ok', 'bad', 'ok']);
+  ctx.live = {};   // a mix is playing when it starts
+  setTimeout(() => { ctx.live = null; }, 1500);
+  const done = finished(ctx);
+  assert.equal((await ctx.analyseQueue()).ok, true);
+  const s = await done;
+  assert.deepEqual(posts.map((p) => p.id), ['gone', 'ok', 'bad', 'ok'], 'saved and too-long songs are not downloaded');
+  assert.ok(posts.every((p) => p.spare === true && p.type === 'prefetch'), 'its own download slot');
+  assert.ok(posts.every((p) => !p.live), 'no download while a mix plays');
+  assert.equal(s.total, 6);
+  assert.equal(s.checked, 6);
+  assert.equal(s.saved, 1);
+  assert.equal(s.tooLong, 1);
+  assert.equal(s.analysed, 2);
+  assert.equal(s.failed, 2);
+  assert.equal(s.note, 'finished');
+
+  const two = make(['x1', 'x2', 'x3']);
+  const stopped = finished(two.ctx);
+  await two.ctx.analyseQueue();
+  two.ctx.stopIt();
+  const t = await stopped;
+  assert.equal(t.note, 'stopped');
+  assert.ok(two.posts.length <= 1, 'nothing new after a stop');
+  assert.equal((await two.ctx.analyseQueue()).ok, true, 'a new run can start after a stop');
+});
+
+test("Best Mix keeps going (2026-12-02), rule 9.5: YouTube Music's own top-ups are off before a queue of ours is written", async () => {
+  const page = readFileSync(new URL('../src/automix/crossfade-page.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const item = (id) => ({ playlistPanelVideoRenderer: { videoId: id } });
+  const playing = item('cur');
+  let state = { queue: { items: [item('played'), playing, item('yt1'), item('yt2')], selectedItemIndex: 1, queueContextParams: 'PLAYLIST', nextQueueItemId: 5 } };
+  let cancelled = 0;
+  const qc = { continuation: 'PLAYLIST-NEXT-50', pendingFetchItemsRequest: { cancel: () => { cancelled++; } } };
+  const seen = [];
+  const store = {
+    getState: () => state,
+    dispatch: (a) => {
+      seen.push(`${a.type}:${qc.continuation === undefined ? 'off' : 'ON'}`);
+      const q = state.queue;
+      if (a.type === 'CLEAR') state = { queue: { ...q, items: [] } };
+      if (a.type === 'SET_QUEUE_CONTEXT_PARAMS') state = { queue: { ...q, queueContextParams: a.payload } };
+      if (a.type === 'ADD_ITEMS') { const items = [...q.items]; items.splice(a.payload.index, 0, ...a.payload.items); state = { queue: { ...q, items } }; }
+      if (a.type === 'RESET_ITEMS') state = { queue: { ...q, items: [...a.payload] } };
+    },
+  };
+  qc.store = { store };
+  const asked = [];
+  let endEmpty = false;   // live 2026-12-02: after a jump, INSERT_AT_END with the queue's context gave no songs
+  const nm = { fetch: async (url, body) => { asked.push(body); if (endEmpty && body.queueContextParams && body.queueInsertPosition === 'INSERT_AT_END') return { queueContextParams: 'OURS' }; return { queueContextParams: 'OURS', queueDatas: body.videoIds.map((id) => ({ content: item(id) })) }; } };
+  const document = { querySelector: (s) => (s === 'ytmusic-player-queue' ? { queue: qc } : s === 'ytmusic-app' ? { networkManager: nm } : null) };
+  const ctx = vm.createContext({ document, moviePlayer: () => ({ getVideoData: () => ({ video_id: 'cur' }) }), log: () => {} });
+  vm.runInContext(between(page, '  const queueStore = ', '\n  function upcomingSongs') + between(page, 'async function queueSongs', '\n})();')
+    + '\nthis.ownQueue = ownQueue; this.appendSongs = appendSongs;', ctx);
+  assert.equal(await ctx.ownQueue(['cur', 'a', 'b']), 2);
+  assert.equal(state.queue.items[1], playing, 'the playing entry is kept as it is (written anew it started over from 0:00)');
+  assert.deepEqual(state.queue.items.map((it) => it.playlistPanelVideoRenderer.videoId), ['played', 'cur', 'a', 'b'], "the songs played kept, YouTube Music's upcoming ones replaced");
+  assert.equal(cancelled, 1, "YouTube Music's pending top-up is called off");
+  assert.ok(seen.every((x) => x.endsWith(':off')), 'every write after the top-ups are off: ' + seen.join(' '));
+  qc.continuation = 'PLAYLIST-NEXT-50';   // (as if YouTube Music had set it again)
+  seen.length = 0;
+  assert.equal(await ctx.appendSongs(['c', 'd']), 2);
+  assert.ok(seen.every((x) => x.endsWith(':off')), 'the added songs too: ' + seen.join(' '));
+  assert.equal(asked.at(-1).queueInsertPosition, 'INSERT_AT_END');
+  assert.equal(asked.at(-1).queueContextParams, 'OURS', 'added with the queue context ours got');
+  assert.deepEqual(state.queue.items.map((it) => it.playlistPanelVideoRenderer.videoId), ['played', 'cur', 'a', 'b', 'c', 'd']);
+  endEmpty = true;
+  assert.equal(await ctx.appendSongs(['e', 'f']), 2, 'no songs for INSERT_AT_END: asked again after the current song');
+  assert.equal(asked.at(-1).queueInsertPosition, 'INSERT_AFTER_CURRENT_VIDEO');
+  assert.deepEqual(state.queue.items.map((it) => it.playlistPanelVideoRenderer.videoId), ['played', 'cur', 'a', 'b', 'c', 'd', 'e', 'f'], 'still added at the end');
+});
+
+test('Best Mix keeps going (2026-12-02), rules 9.1-9.6: blocks drawn from the whole playlist, the next at 5 left, none twice, the ends, Restore', async () => {
+  const require = (await import('node:module')).createRequire(import.meta.url);
+  const BM = require('../src/automix/best-mix.js');
+  const block = between(xf, '  const BM_LEFT', '  // ───────── Analyse the queue');
+  const all = Array.from({ length: 120 }, (_, i) => 's' + i);
+  const make = () => {
+    const fake = { ids: [], index: 0, shuffle: false, playing: '' };
+    const asks = [];
+    const ctx = vm.createContext({
+      window: { __viviBestMix: BM, __viviAutomix: { saved: async () => null, appleFor: async () => null, plan: () => null } },
+      live: null, log: () => {}, Math, Map, Set, Promise, setInterval: () => 1, clearInterval: () => {},
+      askPage: async (m) => {
+        asks.push(m.type);
+        if (m.type === 'queue-all') return { ok: true, current: 's0', ids: all.slice(), fromPlaylist: 70 };
+        if (m.type === 'queue-own') { fake.ids = m.ids.slice(); fake.index = 0; return { ok: true, n: m.ids.length }; }
+        if (m.type === 'queue-append') { if (fake.drop) return { ok: true, n: 0 }; fake.ids.push(...m.ids); return { ok: true, n: m.ids.length }; }
+        if (m.type === 'queue-now') return { ok: true, current: fake.ids[fake.index], index: fake.index, ids: fake.ids.slice(), shuffle: fake.shuffle, playing: fake.playing || fake.ids[fake.index] };
+        return { ok: false, why: 'unexpected ' + m.type };
+      },
+    });
+    vm.runInContext(block + '\nthis.bestMix = bestMix; this.bmCheck = bmCheck; this.restoreOrder = restoreOrder; this.state = bestMixState;', ctx);
+    return { ctx, fake, asks };
+  };
+
+  const { ctx, fake, asks } = make();
+  const r = await ctx.bestMix();
+  assert.equal(r.ok, true, r.why);
+  assert.equal(fake.ids.length, 51, 'the playing song and a block of 50');
+  assert.equal(fake.ids[0], 's0');
+  assert.equal(ctx.state().active, true);
+  await ctx.bmCheck();
+  assert.equal(fake.ids.length, 51, 'nothing added while more than 5 are left');
+  fake.index = 45;   // 5 left
+  await ctx.bmCheck();
+  assert.equal(fake.ids.length, 101, 'the next block once 5 are left');
+  fake.index = 95; ctx.live = {};
+  await ctx.bmCheck();
+  assert.equal(fake.ids.length, 101, 'nothing while a mix plays');
+  ctx.live = null;
+  await ctx.bmCheck();
+  assert.equal(fake.ids.length, 120, 'the last 19 songs');
+  assert.deepEqual([...fake.ids].sort(), [...all].sort(), 'every song of the playlist once, none twice');
+  fake.index = 117;
+  await ctx.bmCheck();
+  assert.equal(ctx.state().active, false);
+  assert.match(ctx.state().note, /every song of the playlist has been queued/);
+  assert.ok(!asks.includes('queue-order'), 'the queue is written as a queue of its own, not reordered');
+
+  const two = make();
+  await two.ctx.bestMix();
+  two.fake.shuffle = true;
+  await two.ctx.bmCheck();
+  assert.match(two.ctx.state().note, /Shuffle/);
+  const three = make();
+  await three.ctx.bestMix();
+  three.fake.ids = ['other', 'x', 'y']; three.fake.index = 0;
+  await three.ctx.bmCheck();
+  assert.match(three.ctx.state().note, /replaced/);
+
+  const four = make();
+  await four.ctx.bestMix();
+  four.fake.index = 10;
+  const playing = four.fake.ids[10], played = new Set(four.fake.ids.slice(0, 10));
+  four.fake.ids.push('mine');   // a song the listener added
+  const back = await four.ctx.restoreOrder();
+  assert.equal(back.ok, true, back.why);
+  assert.equal(four.fake.ids[0], playing);
+  const expected = all.filter((id) => id !== playing && !played.has(id));
+  assert.deepEqual([...four.fake.ids.slice(1)], [...expected, 'mine'], "the songs not played yet in the playlist's order, the listener's song after them");
+  assert.equal(four.ctx.state().active, false);
+
+  // live test 3 (2026-12-02): seven blocks drawn for one that landed. Two checks at once add one block,
+  // and a block that did not land goes back to the pool.
+  const five = make();
+  await five.ctx.bestMix();
+  five.fake.index = 45;
+  await Promise.all([five.ctx.bmCheck(), five.ctx.bmCheck(), five.ctx.bmCheck()]);
+  assert.equal(five.fake.ids.length, 101, 'three checks at once add one block');
+  assert.equal(five.ctx.state().queued, 100, 'only the songs written left the pool');
+  const six = make();
+  await six.ctx.bestMix();
+  six.fake.index = 45; six.fake.drop = true;
+  await six.ctx.bmCheck();
+  assert.equal(six.fake.ids.length, 51);
+  assert.equal(six.ctx.state().queued, 50, 'a block that did not land goes back to the pool');
+  assert.equal(six.ctx.state().active, true, 'one miss does not end it');
+  six.fake.drop = false;
+  await six.ctx.bmCheck();
+  assert.equal(six.fake.ids.length, 101, 'the next check adds it');
+  assert.deepEqual([...new Set(six.fake.ids)].length, 101, 'none twice');
+  six.fake.index = 95; six.fake.drop = true;
+  for (let i = 0; i < 3; i++) await six.ctx.bmCheck();
+  assert.equal(six.ctx.state().active, false, 'three misses in a row end it');
+  assert.match(six.ctx.state().note, /could not be added/);
+});
+
+test("Volume (2026-12-02): the wheel moves YouTube Music's own volume, a lower one never unmutes, a mix follows the slider to its end", async () => {
+  const page = readFileSync(new URL('../src/automix/crossfade-page.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  // YouTube Music's way: the player bar's updateVolume (slider, store and player together)
+  const store = { player: { volume: 40, muted: true } }, calls = [];
+  const bar = { updateVolume: (x) => { calls.push('update ' + x); store.player = { volume: x, muted: false }; } };
+  const video = { volume: 0.23, muted: true };
+  const make = (withBar) => {
+    const mp = { vol: 40, muted: true, getVolume() { return this.vol; }, setVolume(x) { calls.push('set ' + x); this.vol = x; }, isMuted() { return this.muted; }, unMute() { calls.push('unmute'); this.muted = false; } };
+    const c = vm.createContext({ moviePlayer: () => mp, queueStore: () => ({ getState: () => store }), document: { querySelector: (q) => (q === 'ytmusic-player-bar' ? (withBar ? bar : null) : video) }, Math, Number });
+    vm.runInContext(between(page, '  function stepPlayerVolume', '\n  // Repeat-one') + '\nthis.step = stepPlayerVolume;', c);
+    return { step: c.step, mp };
+  };
+  const yt = make(true);
+  yt.step(-5);
+  assert.deepEqual(calls, [], 'muted, lower: nothing (still silent, the mute kept)');
+  yt.step(5);
+  assert.deepEqual(calls, ['update 45'], "higher: through the slider's own way (it unmutes, as the slider does)");
+  yt.step(-5);
+  assert.deepEqual(calls, ['update 45', 'update 40']);
+  assert.equal(video.volume, 0.23, "the element's volume is left to YouTube Music (it holds the loudness levelling)");
+  store.player.volume = 98; yt.step(5); assert.equal(calls.at(-1), 'update 100');
+  store.player.volume = 3; yt.step(-5); assert.equal(calls.at(-1), 'update 0');
+  // no player bar: the player itself, same rules
+  calls.length = 0;
+  const bare = make(false);
+  bare.step(-5); assert.deepEqual(calls, [], 'muted, lower: nothing');
+  bare.step(5); assert.deepEqual(calls, ['set 45', 'unmute']);
+
+  const xfSrc = between(xf, '  function mixLevel', '\n  function driveLive');
+  const c2 = vm.createContext({});
+  vm.runInContext(xfSrc + '\nthis.mixLevel = mixLevel;', c2);
+  const live = { uvolRef: 80, volRef: 0.6, k: 1, askedAt: 5 };
+  const el = { volume: 0.9, muted: false };   // after Next: the new song's level on the element
+  assert.deepEqual({ ...c2.mixLevel(el, { uvol: 40, umute: false }, live) }, { muted: false, k: 0.5 }, 'after Next the slider still counts');
+  assert.equal(c2.mixLevel(el, { uvol: 40, umute: true }, live).muted, true, "YouTube Music's mute");
+  assert.equal(c2.mixLevel(el, { uvol: 0, umute: false }, live).muted, true, 'the slider at 0');
+  assert.equal(c2.mixLevel(el, { uvol: null }, live).k, 1, 'no slider value, after Next: the level kept');
+  assert.equal(c2.mixLevel(el, { uvol: null }, { ...live, askedAt: 0 }).k, 1.5, "no slider value, before Next: the element's volume");
 });

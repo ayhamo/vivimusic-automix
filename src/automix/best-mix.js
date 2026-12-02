@@ -6,6 +6,7 @@
 (() => {
   const EDGE_SEC = 30;             // §3: a head is the first 30 s, a tail the last 30 s
   const MAX_SONGS = 50;            // §2
+  const DRAW = 100;                // §9.2: the songs drawn for one block
   const STYLE_CLASH = 0.9;         // §4
   const MAX_TEMPO_GAP = 0.12;     // the planner's beat-match limit (automix.js V2_MAX_STRETCH; 8% until 2026-12-01)
   const PLAY_OUT = 20, BEAT_MATCH = 9;
@@ -252,7 +253,39 @@
     return order.map((k) => run[k]);
   }
 
-  const api = { fromOurs, fromApple, predict, harmony, planned, optimize, sortQueue, MAX_SONGS };
+  /**
+   * §9.2: which of the drawn songs make the next block. The drawn songs without a summary take their
+   * share of the block (as many as their share of the draw; they can't be judged, and the others go back
+   * to the pool, so none is left out); the rest of the block is the ones with a summary, chained from the
+   * song before the block, each next one the cheapest left (rule 4). Too few of those: more without.
+   *   drawn: [{ key, summary|null }]: the songs drawn at random; before: { key, summary|null }.
+   * Answers { take: [index into drawn, in block order], rest: [index into drawn] }.
+   */
+  function pickBlock(drawn, before, n = MAX_SONGS) {
+    const blind = [], judged = [];
+    drawn.forEach((s, i) => (s.summary ? judged : blind).push(i));
+    if (drawn.length <= n) return { take: [...judged, ...blind], rest: [] };
+    const share = Math.min(blind.length, Math.round((n * blind.length) / drawn.length));
+    const room = n - share;
+    const take = [];
+    let cur = before;
+    const left = judged.slice();
+    while (take.length < room && left.length) {
+      let best = 0, bestCost = Infinity;
+      left.forEach((i, k) => {
+        const c = cur?.key != null && cur.key === drawn[i].key ? SAME_SONG
+          : cur?.summary ? predict(cur.summary.tail, drawn[i].summary.head) : 0;
+        if (c < bestCost) { bestCost = c; best = k; }
+      });
+      const [i] = left.splice(best, 1);
+      take.push(i);
+      cur = drawn[i];
+    }
+    const blindTaken = blind.slice(0, n - take.length);
+    return { take: [...take, ...blindTaken], rest: [...left, ...blind.slice(blindTaken.length)] };
+  }
+
+  const api = { fromOurs, fromApple, predict, harmony, planned, optimize, sortQueue, pickBlock, MAX_SONGS, DRAW };
   // on window: in a Firefox content script globalThis is the script's own sandbox, not the window crossfade.js reads
   if (typeof window === 'object') window.__viviBestMix = api; else globalThis.__viviBestMix = api;
   if (typeof module === 'object' && module.exports) module.exports = api;

@@ -388,28 +388,27 @@
       const volSlider = target?.closest?.('.volume-slider, #sliderBar');
 
       if (!playerBar && !playerArt && !volSlider) return;
+      // over its own volume slider YouTube Music's wheel (onVolumeScroll) moves it: ours too was a
+      // double step (2026-12-02)
+      if (volSlider) return;
 
       if (!playerBar && !volSlider && target?.closest?.('#queue, #contents, #lyrics, .ytmusic-player-page-lyrics')) {
         if (!e.altKey && !e.ctrlKey) return;
       }
 
-      const video = document.querySelector('video');
-      if (!video) return;
+      if (!document.querySelector('video')) return;
 
       e.preventDefault();
       const delta = e.deltaY;
       if (delta === 0) return;
 
-      const curVol = video.volume;
-      const next = curVol + (delta < 0 ? WHEEL_VOLUME_STEP : -WHEEL_VOLUME_STEP);
-      const clamped = Math.round(Math.min(1, Math.max(0, next)) * 100) / 100;
-      video.volume = clamped;
-
+      // YouTube Music's own volume moved by the page script (crossfade-page.js stepPlayerVolume): the
+      // element's volume carries YouTube's loudness levelling, so it is not set here (2026-12-02)
       window.postMessage({
         ch: 'vivi-xfade',
         dir: 'in',
-        type: 'set-volume',
-        volume: clamped,
+        type: 'step-volume',
+        step: (delta < 0 ? WHEEL_VOLUME_STEP : -WHEEL_VOLUME_STEP) * 100,
       }, window.location.origin);
     }, { passive: false });
   }

@@ -415,18 +415,53 @@
     const queueChips = el('div', 'vivi-amx-ov-chips');
     const queueNote = el('span', 'vivi-amx-ov-note', '');
     const queueBtn = (text, title, fn) => { const b = el('button', 'vivi-amx-ov-chip', text); b.type = 'button'; b.title = title; b.addEventListener('click', () => { if (!b.disabled) fn(); }); queueChips.append(b); return b; };
-    const bestMixBtn = queueBtn('Best Mix order', 'Put the next songs (up to 50) in the order that mixes best', async () => {
-      bestMixBtn.disabled = restoreBtn.disabled = true; queueNote.textContent = 'Sorting…';
+    // (best-mix.md rule 9: pressed once, it keeps adding blocks of 50 drawn from the whole playlist)
+    const bestMixBtn = queueBtn('Best Mix order', 'Play the whole playlist in blocks of up to 50 songs drawn at random and put in the order that mixes best; the next block comes by itself', async () => {
+      bestMixBtn.disabled = restoreBtn.disabled = true; queueNote.textContent = 'Drawing songs and sorting…';
       const r = await xf().bestMix();
       bestMixBtn.disabled = false; restoreBtn.disabled = !xf().canRestoreOrder?.();
       queueNote.textContent = r.ok ? r.text + '.' : 'Not sorted: ' + r.why + '.';
     });
-    const restoreBtn = queueBtn('Restore order', 'Put the songs Best Mix moved back in their old order', async () => {
+    const restoreBtn = queueBtn('Restore order', "Stop Best Mix and play the songs not played yet in the playlist's order", async () => {
+      restoreBtn.disabled = true;
       const r = await xf().restoreOrder();
       restoreBtn.disabled = !xf().canRestoreOrder?.();
       queueNote.textContent = r.ok ? r.text + '.' : 'Not restored: ' + r.why + '.';
     });
     restoreBtn.disabled = !xf()?.canRestoreOrder?.();
+    const bmOff = xf()?.onBestMix?.((s) => {
+      if (!root.isConnected && bmOff) { bmOff(); return; }
+      restoreBtn.disabled = !xf().canRestoreOrder?.();
+      if (!xf().analyseQueueState?.().running && s.note && !s.busy) queueNote.textContent = s.note + (s.note.endsWith('.') ? '' : '.');
+    });
+    const bmNow = xf()?.bestMixState?.();
+    if (bmNow?.note) queueNote.textContent = bmNow.note + (bmNow.note.endsWith('.') ? '' : '.');
+    // Analyse the queue (spec/automix/analyse-queue.md): every song in it saved with our analysis; the same
+    // button stops it (rule 6), and the note keeps its count (rule 7)
+    const aqText = (s) => {
+      const parts = [`${s.checked} / ${s.total}`];
+      if (s.analysed) parts.push(`${s.analysed} analysed now`);
+      if (s.saved) parts.push(`${s.saved} analysed before`);
+      if (s.failed) parts.push(`${s.failed} failed`);
+      if (s.tooLong) parts.push(`${s.tooLong} too long`);
+      const head = s.running ? (s.stop ? 'Stopping' : 'Analysing the queue') : s.note === 'stopped' ? 'Analysis stopped' : 'Queue analysed';
+      return `${head}: ${parts.join(', ')}${s.running && s.note ? ` (${s.note})` : ''}.`;
+    };
+    const aqShow = (s) => {
+      aqBtn.textContent = s.running ? 'Stop analysing' : 'Analyse the queue';
+      aqBtn.disabled = !!(s.running && s.stop);
+      if (s.running || s.total) queueNote.textContent = aqText(s);
+    };
+    const aqBtn = queueBtn('Analyse the queue', 'Analyse every song in the queue and the rest of its playlist, one at a time, so Best Mix and the mixes know them all. Songs analysed before are skipped.', async () => {
+      if (xf().analyseQueueState?.().running) { xf().stopAnalyseQueue(); return; }
+      aqBtn.disabled = true; queueNote.textContent = 'Reading the queue…';
+      const r = await xf().analyseQueue();
+      aqBtn.disabled = false;
+      if (!r.ok) queueNote.textContent = 'Not analysed: ' + r.why + '.';
+    });
+    const aqOff = xf()?.onAnalyseQueue?.((s) => { if (!root.isConnected && aqOff) { aqOff(); return; } aqShow(s); });
+    const aqNow = xf()?.analyseQueueState?.();
+    if (aqNow?.running) aqShow(aqNow);
     queueRow.append(queueChips, queueNote);
     controls.append(presetRow.row, custom, drawRow, matchRow.row, winRow, actions, files, queueRow);
     card.append(head, songOut, well, songIn, prog, legend, controls);
