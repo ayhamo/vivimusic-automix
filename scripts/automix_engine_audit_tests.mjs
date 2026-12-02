@@ -458,3 +458,28 @@ test("Volume (2026-12-02): the wheel moves YouTube Music's own volume, a lower o
   assert.equal(c2.mixLevel(el, { uvol: null }, live).k, 1, 'no slider value, after Next: the level kept');
   assert.equal(c2.mixLevel(el, { uvol: null }, { ...live, askedAt: 0 }).k, 1.5, "no slider value, before Next: the element's volume");
 });
+
+test('Preview (2026-12-02): 10 s before the mix once the outro copy is in hand; the old, longer jump without it; a loop mix at once', async () => {
+  const src = between(xf, '  const PREVIEW_LEAD', '\n  function overviewSnapshot').replace('PREVIEW_WAIT_MS = 5000', 'PREVIEW_WAIT_MS = 300');
+  const make = (style, answer) => {
+    const posts = [];
+    const ctx = vm.createContext({
+      HAND_LEAD: 4, TAIL_LEAD: 14, live: null, reqId: '', plan: null, setTimeout, Math, Promise,
+      st: { id: 'a', off: 0, dur: 200 }, log: () => {}, graph: () => ({ ctx: { sampleRate: 48000 } }),
+      amx: { id: 'a', state: 'idle', plan: { style, mixOutTrackTime: 150, rampSongSec: 2, durationSec: 12, outRate: 1 } },
+    });
+    ctx.post = (m) => { posts.push(m); if (m.type === 'prepare' && answer) setTimeout(() => { ctx.plan = { id: 'a', start: m.needFrom - 1, buf: { duration: 60 } }; }, 50); };
+    vm.runInContext(src + '\nthis.previewMix = previewMix; this.previewTimes = previewTimes;', ctx);
+    return { ctx, posts };
+  };
+  const ok = make('blend', true);
+  assert.equal(ok.ctx.previewTimes(ok.ctx.amx.plan).at, 138, '10 s before the blend is heard (its 2 s speed-up first)');
+  await ok.ctx.previewMix();
+  assert.deepEqual(ok.posts.map((p) => p.type + (p.t != null ? ' ' + p.t : '')), ['prepare', 'seek 138'], 'the outro first, then the jump');
+  const late = make('blend', false);
+  await late.ctx.previewMix();
+  assert.deepEqual(late.posts.map((p) => p.type + (p.t != null ? ' ' + p.t : '')), ['prepare', 'seek 127'], 'no outro in time: the old jump (150 - 4 - 14 - 3 - 2)');
+  const loop = make('loop', false);
+  await loop.ctx.previewMix();
+  assert.deepEqual(loop.posts.map((p) => p.type + (p.t != null ? ' ' + p.t : '')), ['seek 140'], 'a loop mix: its copy comes from its loop deck, at once');
+});

@@ -277,7 +277,7 @@
         const btn = document.querySelector('#play-pause-button');
         const v = document.querySelector('video');
         if (btn) btn.click(); else if (v) { if (v.paused) v.play(); else v.pause(); }
-      } else if (st?.editable && st.previewAt > 0) xf().seekTo(st.previewAt);
+      } else if (st?.editable && st.previewAt > 0) { if (xf().previewMix) void xf().previewMix(); else xf().seekTo(st.previewAt); }
     });
     // §14 rule 7: the length pill under the window (the choices of §6)
     const pill = el('select', 'vivi-amx-ov-pill');
