@@ -239,6 +239,7 @@
       // a media key during a mix (crossfade-page.js); the mix may have ended meanwhile
       if (!skipDuringMix(null, d.dir)) post({ type: d.dir === 'next' ? 'next' : 'previous' });
     } else if (d.type === 'prefetch') {
+      if (d.spare) { spareWaits.get(d.id)?.(d); return; }   // "Analyse the queue" (its own slot on the page)
       // dropped by the page before it finished: forgotten here, so it is asked for again when wanted
       if (d.state === 'dropped') { if (songs.get(d.id)?.state === 'loading') songs.delete(d.id); return; }
       const f = songs.get(d.id) || { retried: false };
@@ -422,67 +423,227 @@
   // ───────── Best Mix (spec/automix/best-mix.md) ─────────
   // The upcoming songs reordered for the best transitions: summaries from saved analyses, else Apple's
   // (rule 3); the order from src/automix/best-mix.js, checked by the planner (rule 6); the queue then
-  // rewritten by the page in one step (rule 7). "Restore order" puts back what it moved.
-  let bestMixUndo = null;   // { current, ids }: the upcoming order before the last sort
-  let bestMixBusy = false;
+  // written by the page as a queue of its own (rule 9.5). "Restore order" puts the playlist's order back.
+  // Pressed once it keeps going (rule 9): a block of up to 50 songs drawn at random from the playlist
+  // and chained for the best mixes, the next one added when 5 or fewer are left, no song twice.
+  const BM_LEFT = 5;          // rule 9.4: the next block once this many songs or fewer are left
+  const BM_CHECK_MS = 4000;
+  const bmk = { active: false, busy: false, pool: [], playlist: [], written: new Set(), block: 0, total: 0, timer: 0, misses: 0, note: '' };
+  const bmListeners = new Set();
+  const bmTell = () => { for (const f of bmListeners) { try { f(bestMixState()); } catch { /* ignore */ } } };
+  function bestMixState() {
+    return { active: bmk.active, busy: bmk.busy, block: bmk.block, total: bmk.total, queued: bmk.total - bmk.pool.length, note: bmk.note };
+  }
+  // the summaries (rule 3) and saved analyses of some songs, a few at a time (the Apple lookups go to the network)
+  async function bmData(ids, analyses, summaries) {
+    const BM = window.__viviBestMix, A = window.__viviAutomix;
+    const one = async (id) => {
+      if (summaries.has(id) || analyses.has(id)) return;
+      const a = await A.saved(id);
+      if (a?.durationSec > 0) { analyses.set(id, a); summaries.set(id, BM.fromOurs(a)); return; }
+      const ap = await A.appleFor(id);
+      if (ap?.attrs && ap.durationSec > 0) summaries.set(id, BM.fromApple(ap.attrs, ap.durationSec));
+    };
+    const work = [...new Set(ids)];
+    for (let i = 0; i < work.length; i += 6) await Promise.all(work.slice(i, i + 6).map((id) => one(id).catch(() => {})));
+  }
+  // rule 9.2: draw, pick and sort the next block after song `before`; its songs leave the pool
+  async function bmNextBlock(before) {
+    const BM = window.__viviBestMix, A = window.__viviAutomix;
+    const pool = bmk.pool, k = Math.min(BM.DRAW, pool.length);
+    for (let i = 0; i < k; i++) { const j = i + Math.floor(Math.random() * (pool.length - i)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+    const drawn = pool.slice(0, k);
+    const analyses = new Map(), summaries = new Map();
+    await bmData([before, ...drawn], analyses, summaries);
+    const song = (id) => ({ key: id, summary: summaries.get(id) || null, plannable: analyses.has(id) });
+    const pick = BM.pickBlock(drawn.map(song), song(before));
+    const ids = pick.take.map((i) => drawn[i]);
+    const taken = new Set(ids);
+    bmk.pool = pool.filter((id) => !taken.has(id));
+    const planPair = (from, to) => {
+      const a = analyses.get(from), b = analyses.get(to);
+      return BM.planned(A.plan({ fromId: from, toId: to, from: a, to: b, durationSec: a.durationSec, pos: 30, earliest: 34.5 }));
+    };
+    const r = BM.sortQueue(ids.map(song), song(before), planPair);
+    const order = r.refused ? ids : r.order.map((i) => ids[i]);
+    log(`Best Mix: block of ${order.length} after ${before} (${drawn.length} drawn, ${ids.filter((id) => summaries.has(id)).length} with a summary)`, r.refused ? '| not sorted: ' + r.refused : `| ${r.planned} pairs planned, ${r.beatMatched} on the beat`, '| pool left', bmk.pool.length);
+    return { ids: order, r };
+  }
+  function bmEnd(why) {
+    if (!bmk.active) return;
+    clearInterval(bmk.timer);
+    Object.assign(bmk, { active: false, busy: false, timer: 0, note: `Best Mix stopped: ${why}` });
+    log('Best Mix stopped:', why);
+    bmTell();
+  }
+  // rule 9.4, 9.6: the next block once 5 or fewer songs are left, and the ends
+  async function bmCheck() {
+    if (!bmk.active || bmk.busy || live) return;
+    bmk.busy = true;   // before the first await: a tick while queue-now is out must not draw a second block
+    let ids = null;
+    try {
+      const n = await askPage({ type: 'queue-now' });
+      if (!bmk.active || !n.ok) return;
+      if (n.shuffle) { bmEnd('Shuffle is on'); return; }
+      if (!bmk.written.has(n.current) || (n.playing && !n.ids.includes(n.playing))) { bmEnd('the queue was replaced'); return; }
+      if (n.ids.length - 1 - n.index > BM_LEFT) return;
+      if (!bmk.pool.length) { bmEnd('every song of the playlist has been queued'); return; }
+      bmTell();
+      ({ ids } = await bmNextBlock(n.ids[n.ids.length - 1]));
+      if (!bmk.active) return;
+      const w = await askPage({ type: 'queue-append', ids }, 60000);
+      if (!w.ok) { bmEnd('the next block could not be added (' + w.why + ')'); return; }
+      // rule 9.4: only the songs now in the queue count as written; the rest go back to the pool
+      const m = await askPage({ type: 'queue-now' });
+      const inQueue = new Set(m.ok ? m.ids : []);
+      const landed = ids.filter((id) => inQueue.has(id));
+      log(`Best Mix: block appended, ${w.n} of ${ids.length} added by YouTube Music, ${landed.length} in the queue (${inQueue.size} songs)`);
+      const back = ids.filter((id) => !inQueue.has(id));
+      ids = null;
+      if (back.length) bmk.pool.push(...back);
+      if (!landed.length) {
+        bmk.misses++;
+        if (bmk.misses >= 3) bmEnd('the next block could not be added (three tries)');
+        return;
+      }
+      bmk.misses = 0;
+      landed.forEach((id) => bmk.written.add(id));
+      bmk.block++;
+      bmk.note = `Best Mix keeps going: block ${bmk.block}, ${bmk.total - bmk.pool.length} of ${bmk.total} songs queued`;
+    } catch (e) {
+      log('Best Mix: the next block failed:', e?.message || e);
+      if (ids) bmk.pool.push(...ids);
+    } finally { if (bmk.active) bmk.busy = false; bmTell(); }
+  }
   async function bestMix() {
     const BM = window.__viviBestMix, A = window.__viviAutomix;
     if (!BM || !A) return { ok: false, why: 'Best Mix is not loaded' };
-    if (bestMixBusy) return { ok: false, why: 'Best Mix is already sorting' };
+    if (bmk.busy) return { ok: false, why: 'Best Mix is already sorting' };
     if (live) return { ok: false, why: 'a mix is playing' };   // (rewriting the queue would end it: rule 1)
-    bestMixBusy = true;
+    bmEnd('pressed again');
+    bmk.busy = true; bmTell();
     try {
-      const q = await askPage({ type: 'queue-upcoming' });
+      const q = await askPage({ type: 'queue-all' }, 120000);
       if (!q.ok) return { ok: false, why: q.why };
-      const ids = q.ids.slice(0, BM.MAX_SONGS);
-      const all = [q.current, ...ids];
-      const analyses = new Map(), summaries = new Map();
-      // (a few at a time: the Apple lookups go to the network)
-      const work = [...new Set(all)];
-      const one = async (id) => {
-        const a = await A.saved(id);
-        if (a?.durationSec > 0) { analyses.set(id, a); summaries.set(id, BM.fromOurs(a)); return; }
-        const ap = await A.appleFor(id);
-        if (ap?.attrs && ap.durationSec > 0) summaries.set(id, BM.fromApple(ap.attrs, ap.durationSec));
-      };
-      for (let i = 0; i < work.length; i += 6) await Promise.all(work.slice(i, i + 6).map((id) => one(id).catch(() => {})));
-      const song = (id) => ({ key: id, summary: summaries.get(id) || null, plannable: analyses.has(id) });
-      const planPair = (from, to) => {
-        const a = analyses.get(from), b = analyses.get(to);
-        return BM.planned(A.plan({ fromId: from, toId: to, from: a, to: b, durationSec: a.durationSec, pos: 30, earliest: 34.5 }));
-      };
-      const r = BM.sortQueue(ids.map(song), song(q.current), planPair);
-      if (r.refused) return { ok: false, why: r.refused };
-      const order = r.order.map((i) => ids[i]);
-      if (order.every((id, k) => id === ids[k])) return { ok: true, moved: 0, text: 'Best Mix: the queue is already in its best order' };
-      const w = await askPage({ type: 'queue-order', ids: order, current: q.current });
+      const current = q.current;
+      bmk.playlist = q.ids.slice();
+      bmk.pool = q.ids.filter((id) => id !== current);
+      bmk.total = bmk.pool.length;
+      if (bmk.pool.length < 3) return { ok: false, why: 'not enough songs in the queue' };
+      const { ids, r } = await bmNextBlock(current);
+      if (live) return { ok: false, why: 'a mix is playing' };
+      const w = await askPage({ type: 'queue-own', ids: [current, ...ids] }, 60000);
       if (!w.ok) return { ok: false, why: w.why };
-      bestMixUndo = { current: q.current, ids: q.ids.slice() };
-      const text = `Best Mix: ${r.sorted} songs sorted, ${r.planned} pairs checked by the planner (${r.beatMatched} mix on the beat)`;
-      log(text, '| from Apple:', [...summaries.values()].filter((x) => x.source === 'apple').length, '| no data:', ids.filter((id) => !summaries.has(id)).length);
-      return { ok: true, moved: w.moved, text };
+      bmk.written = new Set([current, ...ids]);
+      Object.assign(bmk, { active: true, block: 1, misses: 0 });
+      bmk.timer = setInterval(() => { void bmCheck(); }, BM_CHECK_MS);
+      const text = r.refused
+        ? `Best Mix: ${ids.length} songs queued at random (${r.refused})`
+        : `Best Mix: ${r.sorted} songs sorted, ${r.planned} pairs checked by the planner (${r.beatMatched} mix on the beat)`;
+      bmk.note = `${text}. It keeps going: ${bmk.total - bmk.pool.length} of ${bmk.total} songs queued`;
+      return { ok: true, text: bmk.note.replace(/\.$/, '') };
     } catch (e) {
       return { ok: false, why: String(e?.message || e) };
-    } finally { bestMixBusy = false; }
+    } finally { bmk.busy = false; bmTell(); }
   }
+  // rule 9.6: the songs not played yet back in the playlist's order, after the playing one
   async function restoreOrder() {
-    if (!bestMixUndo) return { ok: false, why: 'nothing to restore' };
-    if (bestMixBusy) return { ok: false, why: 'Best Mix is sorting' };
+    if (!bmk.active) return { ok: false, why: 'Best Mix is not running' };
+    if (bmk.busy) return { ok: false, why: 'Best Mix is sorting' };
     if (live) return { ok: false, why: 'a mix is playing' };
-    const q = await askPage({ type: 'queue-upcoming' });
-    if (!q.ok) return { ok: false, why: q.why };
-    // offered until the queue is replaced (rule 1): fewer than half of the songs are still in it
-    const have = new Set([q.current, ...q.ids]);
-    if (bestMixUndo.ids.filter((id) => have.has(id)).length * 2 < bestMixUndo.ids.length) {
-      bestMixUndo = null;
-      return { ok: false, why: 'the queue was replaced' };
-    }
-    // the songs it moved, back in their old order; songs added since stay after them (rule 1). The song
-    // that played then leads them, so after going back a song it is not left at the end.
-    const w = await askPage({ type: 'queue-order', ids: [bestMixUndo.current, ...bestMixUndo.ids], restore: true });
+    const n = await askPage({ type: 'queue-now' });
+    if (!n.ok) return { ok: false, why: n.why };
+    const after = n.ids.slice(n.index + 1);
+    const keep = new Set([...bmk.pool, ...after.filter((id) => bmk.written.has(id))]);
+    const theirs = after.filter((id) => !bmk.written.has(id));   // songs the listener added stay, after them
+    const ids = [...bmk.playlist.filter((id) => keep.has(id) && id !== n.current), ...theirs];
+    bmEnd('Restore order');
+    const w = await askPage({ type: 'queue-own', ids: [n.current, ...ids] }, 120000);
     if (!w.ok) return { ok: false, why: w.why };
-    bestMixUndo = null;
-    return { ok: true, text: 'Best Mix: the queue is back in its old order' };
+    bmk.note = '';
+    bmTell();
+    return { ok: true, text: `Best Mix: the playlist's order is back (${ids.length} songs after this one)` };
+  }
+
+  // ───────── Analyse the queue (spec/automix/analyse-queue.md) ─────────
+  // Every song in the queue (and the rest of its playlist) analysed and saved, one at a time, skipping
+  // songs analysed before: so Best Mix and the mixes have our own analysis for all of them.
+  const AQ_GAP_MS = 2000;            // rule 4: a short rest between two downloads
+  const AQ_DOWNLOAD_MS = 120000;     // one song's download, at most
+  const AQ_ANALYSIS_MS = 300000;     // one song's analysis, at most
+  const aq = { running: false, stop: false, total: 0, checked: 0, analysed: 0, saved: 0, failed: 0, tooLong: 0, current: '', note: '' };
+  const aqListeners = new Set();
+  const spareWaits = new Map();      // id -> resolve, for the page's "spare" downloads (rule 3)
+  const aqTell = () => { for (const f of aqListeners) { try { f({ ...aq }); } catch { /* ignore */ } } };
+  const aqSleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  function spareDownload(id) {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => { spareWaits.delete(id); resolve({ state: 'failed', why: 'download timed out' }); }, AQ_DOWNLOAD_MS);
+      spareWaits.set(id, (d) => { clearTimeout(timer); spareWaits.delete(id); resolve(d); });
+      post({ type: 'prefetch', id, spare: true });
+    });
+  }
+  async function aqAnalysed(id) {
+    const A = window.__viviAutomix;
+    const t0 = Date.now();
+    A.request(id, false);
+    for (;;) {
+      const s = A.statusOf(id);
+      if (s === 'done' || s === 'error' || s === 'tooLong') return s;
+      if (s == null || Date.now() - t0 > AQ_ANALYSIS_MS) return 'error';
+      await aqSleep(500);
+    }
+  }
+  // rule 5: nothing new starts while a mix plays
+  async function aqWaitForQuiet() {
+    while (live && !aq.stop) { aq.note = 'waiting for the mix to end'; aqTell(); await aqSleep(1000); }
+    aq.note = '';
+  }
+  async function analyseQueue() {
+    const A = window.__viviAutomix;
+    if (!A) return { ok: false, why: 'Automix is not loaded' };
+    if (!A.isEnabled()) return { ok: false, why: 'Automix is off' };
+    if (aq.running) return { ok: false, why: 'already analysing' };
+    const q = await askPage({ type: 'queue-all' }, 120000);
+    if (!q.ok) return { ok: false, why: q.why };
+    Object.assign(aq, { running: true, stop: false, total: q.ids.length, checked: 0, analysed: 0, saved: 0, failed: 0, tooLong: 0, current: '', note: '' });
+    log(`Analyse the queue: ${q.ids.length} songs (${q.fromPlaylist || 0} of them from the rest of the playlist)`);
+    aqTell();
+    void (async () => {
+      try {
+        for (const id of q.ids) {
+          if (aq.stop || !A.isEnabled()) break;
+          aq.current = id;
+          // rule 2: a song analysed before is only counted
+          const known = A.statusOf(id);
+          if (known === 'tooLong') { aq.tooLong++; aq.checked++; aqTell(); continue; }
+          const had = await A.saved(id).catch(() => null);
+          if (had?.durationSec > 0) { aq.saved++; aq.checked++; aqTell(); continue; }
+          await aqWaitForQuiet();
+          if (aq.stop) break;
+          aqTell();
+          const d = await spareDownload(id);
+          let s = 'error';
+          if (d.state === 'ready') {
+            await aqWaitForQuiet();
+            if (aq.stop) break;
+            s = await aqAnalysed(id);
+          } else log('Analyse the queue: download of', id, 'failed:', d.why || d.state);
+          if (s === 'done') aq.analysed++; else if (s === 'tooLong') aq.tooLong++; else aq.failed++;
+          aq.checked++;
+          aqTell();
+          await aqSleep(AQ_GAP_MS);
+        }
+      } catch (e) {
+        log('Analyse the queue stopped:', e?.message || e);
+      } finally {
+        const stopped = aq.stop;
+        Object.assign(aq, { running: false, stop: false, current: '', note: stopped ? 'stopped' : 'finished' });
+        log(`Analyse the queue ${aq.note}: ${aq.checked} of ${aq.total} checked, ${aq.analysed} analysed now, ${aq.saved} had been before, ${aq.failed} failed, ${aq.tooLong} too long`);
+        aqTell();
+      }
+    })();
+    return { ok: true, total: q.ids.length };
   }
 
   // Whole-song downloads (crossfade-page.js) of the playing and next song:
@@ -1055,7 +1216,7 @@
     const me = {
       phase: 'asked', oldId: st.id, N, mix, src, srcGain, fade, bass, mid: midB, high, hp, lp, vol, base, muted: false, echo, sends,
       // the player's volume `base` was measured at, and the level since (the slider moved: k = volume / volRef)
-      volRef: v.volume || 1, k: 1, deckBase: base, inBase: base,
+      volRef: v.volume || 1, k: 1, deckBase: base, inBase: base, uvolRef: st.uvol > 0 ? st.uvol : 0,
       aPos: p.start + idxT / sr - st.off,   // old song's position (s) at T, for the lyrics
       T, askedAt: 0, playedAt: 0, newId: '', newAt: 0, mixEnd: 0,
       tailEnd: T + (p.buf.duration - idxT / sr),
@@ -2866,20 +3027,27 @@
     if (!L.clock || now > L.clock.ctx + 1e-6) { L.clock = { ctx: now, wall }; return false; }
     return wall - L.clock.wall > CLOCK_STALL_MS;
   }
+  // The listener's mute and volume during a mix: the slider's own value, sent with the page's state
+  // (no loudness levelling in it), for the whole mix. Without it, the element's volume until Next;
+  // after Next the element carries the new song's level, so only a mute (before 2026-12-02 always so:
+  // a volume lowered after Next came only when the mix ended).
+  function mixLevel(v, s, l) {
+    const muted = v.muted || v.volume === 0 || s?.umute === true || s?.uvol === 0;
+    const k = l.uvolRef > 0 && s?.uvol > 0 ? s.uvol / l.uvolRef
+      : !l.askedAt && v.volume > 0 ? v.volume / l.volRef : l.k;
+    return { muted, k };
+  }
   function driveLive(g, v) {
     const now = g.ctx.currentTime;
     if (seconds() === 0 || !v || g.video !== v) { abortLive('crossfade off or player changed'); return; }
     if (clockStalled(live, now, performance.now())) { abortLive(CLOCK_STOPPED); return; }
 
     // Honour a mute, and the volume slider, while the copy and the decks play.
-    // Until Next the player still holds the old song, so its volume is the
-    // user's; after Next YouTube may set the new song's own level on it, so
-    // only a mute is followed from then on.
-    const muted = v.muted || v.volume === 0;
-    const k = !live.askedAt && v.volume > 0 ? v.volume / live.volRef : live.k;
+    const { muted, k } = mixLevel(v, st, live);
     if ((muted !== live.muted || Math.abs(k - live.k) > 0.005) && now > live.T + 0.1) {
       live.muted = muted;
       live.k = k;
+      log("mix: the listener's volume:", muted ? 'muted' : 'x' + k.toFixed(2), live.askedAt ? '(after Next)' : '(before Next)');
       const f = muted ? 0 : k;
       live.vol.gain.cancelScheduledValues(now);
       live.vol.gain.setTargetAtTime(live.base * f, now, 0.03);
@@ -3469,10 +3637,16 @@
     overview: overviewSnapshot,
     setPairPick,
     importPairPicks,
-    queueSongs,
+    queueSongs: (ids) => { bmEnd('Play these mixes'); return queueSongs(ids); },
     bestMix,
     restoreOrder,
-    canRestoreOrder: () => !!bestMixUndo && !bestMixBusy,
+    canRestoreOrder: () => bmk.active && !bmk.busy,
+    bestMixState,
+    onBestMix: (f) => { bmListeners.add(f); return () => bmListeners.delete(f); },
+    analyseQueue,
+    stopAnalyseQueue: () => { if (aq.running) { aq.stop = true; aqTell(); } },
+    analyseQueueState: () => ({ ...aq }),
+    onAnalyseQueue: (f) => { aqListeners.add(f); return () => aqListeners.delete(f); },
     // editor.md §11 rule 6: the addon deck's take-over of song `id`: 'switching' until it is heard, then 'done'
     addonTakeover: (id) => (sdeck?.addon && sdeck.addonId === id ? (sdeck.audible ? 'done' : 'switching') : null),
     pairPicksAll: () => JSON.parse(JSON.stringify(pairPicks)),
