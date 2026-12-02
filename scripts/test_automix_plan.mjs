@@ -941,18 +941,23 @@ test('Mix files: the drawings play: the gate and the jump reach plan curves (edi
   const beatSec = 60 / 133, D = 64 * beatSec;
   const pc = A.pointCurves(yq.lanes, D, beatSec);
   const g = pc.out.gain;
-  // the gates: on at beat 1.5, off at 3, on again at 4.5 (8 ms ramps), A out at the window's end
+  // Spotify's lane (redrawn 2026-12-02 from the editor video): gates on to beat 2.25, off to 4, on again
+  // (8 ms ramps); 2-beat teeth from 16 (1, falling to 0.2) and from 42; A out at the window's end
   const at = (t) => { let v = g[0][1]; for (let i = 0; i < g.length; i++) { if (g[i][0] <= t) v = g[i][1]; } return v; };
-  assert.equal(at(1 * beatSec), 0);
-  assert.equal(at(2 * beatSec), 1);
-  assert.equal(at(3.75 * beatSec), 0);
+  assert.equal(at(1 * beatSec), 1);
+  assert.equal(at(3 * beatSec), 0);
   assert.equal(at(5 * beatSec), 1);
-  // the drawn filter: a high-pass up to 1 kHz at beat 18, zigzags down at 19.5, open again (20 Hz) at 27.5
-  assert.ok(pc.out.highpassHz.some(([t, v]) => Math.abs(t - 18 * beatSec) < 1e-3 && v === 1000));
-  assert.ok(pc.out.highpassHz.some(([t, v]) => Math.abs(t - 19.5 * beatSec) < 1e-3 && v === 30));
-  assert.ok(pc.out.highpassHz.some(([t, v]) => Math.abs(t - 27.5 * beatSec) < 1e-3 && v === 20));
-  // the white Effects line: reverb flat to beat 40, rising to 0.25 by beat 48 (about 62-75% of the window)
-  assert.equal(JSON.stringify(pc.out.reverbSend), JSON.stringify([[0, 0], [40 * beatSec, 0], [48 * beatSec, 0.25]].map(([t, v]) => [Math.round(t * 1e6) / 1e6, v])));
+  const line = (t) => { for (let i = 1; i < g.length; i++) if (g[i][0] >= t) { const [t0, a] = g[i - 1], [t1, b] = g[i]; return t1 > t0 ? a + (b - a) * (t - t0) / (t1 - t0) : b; } return g[g.length - 1][1]; };
+  assert.ok(Math.abs(line(17 * beatSec) - 0.6) < 0.01, 'a tooth falls from 1 at beat 16 to 0.2 at 18');
+  assert.equal(at(18.1 * beatSec), 1);
+  assert.ok(Math.abs(line(43 * beatSec) - 0.6) < 0.01);
+  assert.equal(at(50 * beatSec), 1);
+  // no filter (Spotify's editor shows no filter line); the white Effects line: reverb from beat 40 to 0.09 at 48, then cut
+  assert.equal(pc.out.highpassHz, undefined);
+  const rv = pc.out.reverbSend;
+  assert.ok(rv.some(([t, v]) => Math.abs(t - 48 * beatSec) < 1e-3 && v === 0.09));
+  assert.equal(Math.max(...rv.map(([, v]) => v)), 0.09);
+  assert.equal(rv[rv.length - 1][1], 0);
   assert.ok(Math.abs(g[g.length - 1][0] - D) < 1e-6 && g[g.length - 1][1] === 0);
   const ci = A.readMixFile(MIX_FILES[0]).mixes[0].override;
   // drawn on the PC's grid for Cinderella (130 BPM: Spotify's 8 bars at 65 are 16 here, 29.5 s)
@@ -1013,7 +1018,7 @@ test('Mix files: an import sorts new, replacing (with its changes) and the same 
   assert.equal(js(p.add.map((m) => m.key)), js(['x>y']));
   assert.equal(js(p.same.map((m) => m.key)), js([ci.key]));
   assert.equal(js(p.replace.map((m) => [m.key, m.changes])), js([[yq.key, [
-    'preset: auto → custom', 'volume: auto → drawn', 'eq: auto → none', 'effect: auto → drawn', 'effects: auto → drawn', 'length: 8 bars → 16 bars', 'beat match: off → sync',
+    'preset: auto → custom', 'volume: auto → drawn', 'eq: auto → none', 'effect: auto → none', 'effects: auto → drawn', 'length: 8 bars → 16 bars', 'beat match: off → sync',
   ]]]));
   // two drawings that differ
   const moved = JSON.parse(js(yq.override)); moved.lanes.volume.in = [[0, 0.5]];

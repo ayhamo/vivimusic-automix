@@ -141,12 +141,12 @@ test('BitChord PBK-04: a song the queue plays next after itself (repeat all, one
 });
 
 test('Level match (2026-12-01): a reading louder than the player can be is dropped (x1.00 -> x2.22 on gmN6PdloyGQ)', () => {
-  const run = ({ player, deck, addon = false, recDb = null }) => {
+  const run = ({ player, deck, addon = false, recDb = null, uvol, base, inBase = 1 }) => {
     const ramps = [], logs = [];
     const fill = (v) => ({ fftSize: 16384, getFloatTimeDomainData: (a) => a.fill(v) });
-    const L = { inBase: 1, k: 1, muted: false };
+    const L = { inBase, k: 1, muted: false, base };
     const ctx = vm.createContext({
-      live: L, st: { id: 'b', ad: false }, tap: fill(player), inTap: fill(deck), loopDecks: null, deckOut: null,
+      live: L, st: { id: 'b', ad: false, uvol }, tap: fill(player), inTap: fill(deck), loopDecks: null, deckOut: null,
       inBus: { gain: { value: 1, cancelScheduledValues() {}, setValueAtTime() {}, linearRampToValueAtTime: (v) => ramps.push(v) } },
       graph: () => ({ ctx: { currentTime: 10, sampleRate: 48000 }, video: { seeking: false, paused: false } }),
       loopPrep: {}, inPrep: { addon }, readyRec: () => (recDb == null ? null : { gainDb: recDb, lvl: { wantDb: recDb } }),
@@ -165,6 +165,14 @@ test('Level match (2026-12-01): a reading louder than the player can be is dropp
   // an addon's copy 8 dB quieter than YouTube's (its fit): x2.22 is a level there
   assert.equal(run({ player: 0.555, deck: 0.25, addon: true, recDb: 8 }).ramps.length, 1);
   assert.deepEqual(run({ player: 0.555, deck: 0.25, addon: true, recDb: 0 }).ramps, []);
+  // 2026-12-02, volume 3 (Talking Body -> Heartbeat): the player's output carries its volume (base 0.03), so it
+  // is at most x0.03 of the raw copy; 0.03 -> 0.05 came from the floor of 0.05 (and a ceiling of x1) and Heartbeat fell 6 dB at the take-over
+  const v3 = run({ player: 0.0125, deck: 0.25, uvol: 3, base: 0.03, inBase: 0.03 });
+  assert.deepEqual(v3.ramps, [], 'x0.05 at volume 3: kept');
+  assert.match(v3.logs.join(), /kept at 0\.03: x0\.05 would play the YouTube's copy louder than the player can be \(at most x0\.03\)/);
+  assert.deepEqual(run({ player: 0.005, deck: 0.25, uvol: 3, base: 0.03, inBase: 0.03 }).ramps.map((x) => +x.toFixed(4)), [0.02], 'quieter (its levelling): matched, under the old floor of 0.05');
+  // a player whose output doesn't carry its volume (its base over that volume): the ceiling stays x1
+  assert.deepEqual(run({ player: 0.125, deck: 0.25, uvol: 3, base: 0.9, inBase: 0.9 }).ramps, [0.5]);
 });
 
 test('Play these mixes (2026-12-02): the fresh queue takes get_queue\'s new context, or Next replays the first song', async () => {
