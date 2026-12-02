@@ -773,9 +773,18 @@ getSecretDict = async function getSecretDict() {
     } catch { /* ignore */ }
   }
 
-  // Throws on network errors, a missing token and a 401 that a fresh token did
-  // not fix, so callers report a failed lookup instead of caching "no Canvas".
+  // Apple's catalog API answers 429 "Too Many Requests" once it has had too many (seen 2026-12-02,
+  // after about 800 lookups in 20 minutes of Best Mix tests; then it refused every one). Every request
+  // then waits instead of asking again: 5 min, doubling up to 1 h while the 429s go on (Apple's own
+  // Retry-After when it sends one), and back to normal at the first good answer.
+  const AMP_WAIT_FIRST_MS = 5 * 60 * 1000, AMP_WAIT_MAX_MS = 60 * 60 * 1000;
+  let ampWaitUntil = 0, ampWaitMs = 0;
+  const ampWaitError = () => new Error('Apple Music asks us to wait (too many requests)');
+
+  // Throws on network errors, a missing token, a 401 that a fresh token did not fix and a 429 (and
+  // while its wait lasts), so callers report a failed lookup instead of caching "no Canvas".
   ampGet = async function ampGet(path, params, retried = false) {
+    if (Date.now() < ampWaitUntil) throw ampWaitError();
     const token = await getOrFetchAmpToken();
     if (!token) throw new Error('no Apple Music token');
     const url = new URL(AMP_BASE_URL + path);
@@ -790,6 +799,14 @@ getSecretDict = async function getSecretDict() {
       if (retried) throw new Error('Apple Music token rejected');
       return ampGet(path, params, true);
     }
+    if (res.status === 429) {
+      const asked = Number(res.headers?.get?.('retry-after')) * 1000;
+      ampWaitMs = Math.min(AMP_WAIT_MAX_MS, ampWaitMs ? ampWaitMs * 2 : AMP_WAIT_FIRST_MS);
+      ampWaitUntil = Date.now() + (asked > 0 ? Math.min(asked, AMP_WAIT_MAX_MS) : ampWaitMs);
+      console.warn(`[Vivi Apple] too many requests: no Apple Music requests for ${Math.round((ampWaitUntil - Date.now()) / 60000)} min`);
+      throw ampWaitError();
+    }
+    if (res.ok) ampWaitMs = 0;
     if (!res.ok) return null;
     try {
       return await plusRead(res, PLUS_JSON_MAX, 'json');

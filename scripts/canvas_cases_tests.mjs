@@ -187,6 +187,32 @@ await run('appleToken', async (c) => {
   await ctx.getOrFetchAmpToken();
   report('appleToken', 'a failed bundle read: the next bundle is read, and no 30 min wait', { got: got === own, rescraped: ctx.fetchLog.length > 0 }, { got: true, rescraped: true });
 }
+{
+  // a 429 (2026-12-02): no Apple request for 5 min, then 10 while the 429s go on, back to normal at
+  // the first good answer; requests while waiting throw (a failed lookup, not "not on Apple Music")
+  const own = `${b64u({ alg: 'ES256', kid: 'WebPlayKid' })}.${b64u({ iss: 'AMPWebPlay', exp: 1863400000 })}.fakeSigOwn`;
+  let now = 1763400000000;
+  const ctx = appleTokenCtx(now, [own]);
+  ctx.__now = () => now;
+  vm.runInContext('Date.now = () => __now();', ctx);
+  await ctx.getOrFetchAmpToken();
+  let status = 429, asked = 0;
+  ctx.fetch = async () => { asked++; return { status, ok: status === 200, headers: { get: () => null }, json: async () => ({}) }; };
+  const tryIt = async () => { try { await ctx.ampGet('/v1/test', {}); return 'answer'; } catch (e) { return /wait/.test(e.message) ? 'wait' : e.message; } };
+  const got = [];
+  got.push(await tryIt(), asked);               // the 429: waits
+  now += 4 * 60000; got.push(await tryIt(), asked);   // 4 min on: not asked
+  now += 2 * 60000; got.push(await tryIt(), asked);   // 6 min: asked, 429 again: 10 min now
+  now += 9 * 60000; got.push(await tryIt(), asked);   // 9 min on: not asked
+  status = 200;
+  now += 2 * 60000; got.push(await tryIt(), asked);   // 11 min: asked, an answer
+  got.push(await tryIt(), asked);               // and the next goes straight through
+  status = 429;
+  got.push(await tryIt());
+  now += 5 * 60000 + 1; status = 200; got.push(await tryIt());   // the wait starts from 5 min again
+  report('appleToken', 'a 429: 5 min without Apple requests, doubling while they go on, normal after an answer', got,
+    ['wait', 1, 'wait', 1, 'wait', 2, 'wait', 2, 'answer', 3, 'answer', 4, 'wait', 'answer']);
+}
 await run('appleMotion', async (c) => {
   const primary = apCtx.extractEditorialVideoUrl(c.video, false);
   if (!primary) return null;
