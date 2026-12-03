@@ -30,7 +30,7 @@ const WIN = 0.02, MAX_LAG = 15, MIN_ALIGN = 0.6, SUNG_AT = 50, SUNG_GAP = 0.3;
 const TOL = 0.07, TEMPO_TOL = 0.02, VOCAL_SUNG = 0.25, VOCAL_GRID = 0.05;
 const r3 = (x) => Math.round(x * 1000) / 1000;
 const readJson = (f) => JSON.parse(readFileSync(f, 'utf8'));
-const exports = () => Object.fromEntries(EXPORTS.map((f) => [f, readJson(RESEARCH + f + '.json')]));
+const exports = () => Object.fromEntries(EXPORTS.map((f) => [f, readJson(RESEARCH + 'sources/' + f + '.json')]));
 const audioOf = (id) => { const f = existsSync(BENCH + 'audio') ? readdirSync(BENCH + 'audio').find((x) => x.startsWith(id + '.') && !x.endsWith('.part')) : null; return f ? BENCH + 'audio/' + f : null; };
 const decode = (file, sr, ch) => { const raw = execFileSync('ffmpeg', ['-v', 'error', '-i', file, '-ac', String(ch), '-ar', String(sr), '-f', 'f32le', '-'], { maxBuffer: 2 ** 31 }); return new Float32Array(raw.buffer, raw.byteOffset, raw.byteLength >> 2).slice(); };
 const median = (a) => { const s = [...a].sort((x, y) => x - y); return s.length ? (s.length % 2 ? s[s.length >> 1] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : null; };
