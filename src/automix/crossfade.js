@@ -3474,6 +3474,13 @@
       if (st.next && st.next !== st.id) wantSong(st.next);
       if (songs.get(st.id)?.state === 'ready') A.request(st.id, true, st.dur);   // the playing song's mix-out comes first
     } else if (amx.state !== 'fallback' && amx.state !== 'done') amx.state = 'off';
+    // a saved mix planned before its songs were analysed (automix.js planFor, unanalysed): planned
+    // again once both are, as replanPair does, while there is still time before its hand-over
+    if (amxOn && ['waiting', 'ready'].includes(amx.state) && amx.plan?.unanalysed && !live && A.get(st.id) && (!st.next || A.get(st.next))
+      && pos < amx.plan.mixOutTrackTime - HAND_LEAD - 6) {
+      log('automix: both songs analysed now: the saved mix is planned again with beat match');
+      amx.state = 'idle'; reqId = '';
+    }
 
     if (amx.state === 'idle' || amx.state === 'waiting' || amx.state === 'ready') {
       if (amx.state === 'idle') {

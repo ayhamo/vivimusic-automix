@@ -329,6 +329,13 @@ What the limits are, in words:
 - A saved mix-out the playhead has already passed isn't moved to "now": the planner's own mix-out
   plays instead, with "the mix-out at X s has already played" shown.
 - A length that doesn't fit before A's end plays as long as there is room, with the reason shown.
+- **A song not analysed yet** (live 2026-12-03, The Hills → After Hours): a saved mix with a
+  window or a length still plays as saved, on its window in seconds, its length and drawn beats on
+  the file's `gridBpm` (else 0.5 s a beat), without beat match, with "a song not analysed in time:
+  the saved mix plays without beat match" shown. Once both songs are analysed, up to 10 s before its
+  mix-out, it is planned again with beat match. A saved preset with neither window nor length
+  plays the plain fade, with "a plain fade instead of the saved mix" shown. Before, either played
+  the plain fade and said nothing.
 - **No cap on a length picked** (ruled 2026-11-26 [all]: only Automix's own choices have rules): a
   length picked plays as picked, however long against either song. It was shortened to a third of
   either song before. Only the songs' ends bound it ("doesn't fit before the end", above).

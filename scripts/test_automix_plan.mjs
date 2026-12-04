@@ -1968,3 +1968,39 @@ test('No plain hand-over while another move fits (2026-12-01)', () => {
   assert.equal(s.shape, 'echo', s.reason);
   assert.match(s.reason, /different sub-bass styles/);
 });
+
+// The Hills -> After Hours (live 2026-12-03): the pair's saved custom mix played as Automix's plain fade
+// when a song wasn't analysed yet, and nothing said so
+test('A saved custom mix and a song not analysed yet: the mix as saved, on its window and file tempo, marked unanalysed', () => {
+  const A = loadAutomix('auto');
+  const lanes = { volume: { unit: 'beat', out: [[0, 1], [32, 1], [32, 0]], in: [[0, 1], [32, 1]] }, eq: 'centerBassSwap', effect: 'none' };
+  const ov = A.normalizeOverride({ v: 1, preset: 'custom', lanes, bars: 8, window: { out: { sec: 203.972 }, in: { sec: 17.69 } }, gridBpm: 113.07 });
+  for (const [from, to] of [[null, null], [song(113.07, 243), null], [null, song(108, 362)]]) {
+    const p = A.plan({ fromId: 'a', toId: 'b', from, to, durationSec: 243, pos: 20, earliest: 24.5, pick: ov });
+    assert.equal(p.preset, 'custom', JSON.stringify(p.warnings));
+    assert.equal(p.unanalysed, true);
+    assert.ok(!p.fallback);
+    assert.ok(Math.abs(p.mixOutTrackTime - 203.972) < 1e-6, `mix-out ${p.mixOutTrackTime}`);
+    assert.ok(Math.abs(p.mixInTrackTime - 17.69) < 1e-6, `mix-in ${p.mixInTrackTime}`);
+    assert.ok(Math.abs(p.durationSec - 8 * 240 / 113.07) < 1e-6, `${p.durationSec} s`);
+    assert.ok(p.warnings.some((w) => /not analysed in time: the saved mix plays without beat match/.test(w)), JSON.stringify(p.warnings));
+    // the drawn volume lane on the file's beat: A cut at beat 32
+    const out = p.curves.out.gain;
+    assert.ok(out && Math.abs(out[out.length - 1][0] - 32 * 60 / 113.07) < 0.01, JSON.stringify(out));
+  }
+  // both analysed: the usual beat-matched plan, not marked
+  const both = A.plan({ fromId: 'a', toId: 'b', from: song(113.07, 243), to: song(113.07, 362), durationSec: 243, pos: 20, earliest: 24.5, pick: ov });
+  assert.equal(both.preset, 'custom');
+  assert.ok(!both.unanalysed);
+});
+
+test('A saved preset with no window or length and no analysis: the plain fade, and it says the saved mix is not played', () => {
+  const A = loadAutomix('auto');
+  const ov = A.normalizeOverride({ v: 1, preset: 'custom', lanes: { volume: 'crossfade', eq: 'none', effect: 'none' } });
+  const p = A.plan({ fromId: 'a', toId: 'b', from: null, to: null, durationSec: 150, pos: 10, earliest: 14.5, pick: ov });
+  assert.ok(p.fallback);
+  assert.ok(!p.preset && !p.unanalysed);
+  assert.ok(p.warnings?.some((w) => /a plain fade instead of the saved mix/.test(w)), JSON.stringify(p.warnings));
+  // no pick: the placeholder as before, no note
+  assert.equal(A.plan({ fromId: 'a', toId: 'b', from: null, to: null, durationSec: 150, pos: 10, earliest: 14.5 }).warnings, undefined);
+});

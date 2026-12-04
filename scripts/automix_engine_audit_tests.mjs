@@ -511,3 +511,27 @@ test('Best Mix: a video played as its song version (music-only) is still its que
   playing = 'elsewhere';
   assert.equal(ctx.queueNow().playing, 'elsewhere', 'a song from elsewhere is still not one of the queue');
 });
+
+test('A saved mix planned before its songs were analysed is planned again once both are, while there is time (live 2026-12-03)', () => {
+  const block = between(xf, '// a saved mix planned before its songs were analysed', "    if (amx.state === 'idle' || amx.state === 'waiting'");
+  const run = ({ state = 'waiting', unanalysed = true, analysed = ['a', 'b'], pos = 180, live = null, next = 'b', on = true } = {}) => {
+    const logs = [];
+    const ctx = vm.createContext({
+      amxOn: on, amx: { id: 'a', state, plan: { mixOutTrackTime: 203.972, unanalysed } }, st: { id: 'a', next }, pos, live, reqId: 'a',
+      HAND_LEAD: 4, A: { get: (id) => (analysed.includes(id) ? { id } : null) }, log: (...a) => logs.push(a.join(' ')),
+    });
+    vm.runInContext(block + '\nglobalThis.out = { state: amx.state, reqId };', ctx);
+    return { ...ctx.out, logs };
+  };
+  // both in, 24 s before the mix-out: planned again from idle, the outro asked again
+  assert.deepEqual(run(), { state: 'idle', reqId: '', logs: ['automix: both songs analysed now: the saved mix is planned again with beat match'] });
+  assert.equal(run({ state: 'ready' }).state, 'idle');
+  // one still missing, a plan made with analyses, too close to the hand-over, mixing, Automix off, no plan state to leave: kept
+  for (const o of [{ analysed: ['a'] }, { analysed: ['b'] }, { unanalysed: false }, { pos: 194 }, { live: { phase: 'mixing' } }, { on: false }, { state: 'idle' }, { state: 'fallback' }]) {
+    const r = run(o);
+    assert.equal(r.reqId, 'a', JSON.stringify(o));
+    assert.equal(r.logs.length, 0, JSON.stringify(o));
+  }
+  // no next song: the playing one is enough
+  assert.equal(run({ next: '', analysed: ['a'] }).state, 'idle');
+});
