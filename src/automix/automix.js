@@ -563,18 +563,21 @@
         warnings.push(`${ov.bars} bars not used: ${p.reason || 'a plain fade here'} (no tempo for this song)`);
       }
       if (ov && ov.preset !== 'loop') {
+        // (said, not dropped in silence: a plain fade plays until both songs are analysed)
+        const skipped = p.fallback && !(from && to);
+        if (skipped && ov.preset && ov.preset !== 'auto') warnings.push('a song not analysed in time: a plain fade instead of the saved mix');
         if (warnings.length) p.warnings = warnings;
         if (ov.window?.in && p.style === 'blend') p.windowIn = true;   // placed by the user: the kick lock leaves it (editor.md §6)
         // a drawing's beats (editor.md §10 rule 4): the mix's beat of A, its glide steps; with no beat match, A's own beat
-        const draw = p.style !== 'crossfade' && p.barSec > 0 ? { beatSec: p.barSec / 4, glide: p.glide } : { beatSec: editorGrid(from, 'out')?.beatSec || 0.5, glide: null };
-        const pc = !(p.fallback && !(from && to)) && presetCurves(ov, p.durationSec, p.style === 'crossfade' ? null : p.beatSec, draw);
+        const draw = p.style !== 'crossfade' && p.barSec > 0 ? { beatSec: p.barSec / 4, glide: p.glide } : { beatSec: editorGrid(from, 'out')?.beatSec || (ov.gridBpm > 0 ? 60 / ov.gridBpm : 0.5), glide: null };
+        const pc = !skipped && presetCurves(ov, p.durationSec, p.style === 'crossfade' ? null : p.beatSec, draw);
         if (pc) {
           // the preset's gain, shelves and filters; the planner's tempo stays (editor.md §9)
           for (const side of ['out', 'in']) { if (p.curves[side].rate) pc[side].rate = p.curves[side].rate; }
           p.curves = pc;
           p.preset = ov.preset;
           // the Looping lane (editor.md §13): N of A's beats, in A's song seconds
-          if (pc.loopBeats) p.loopSec = pc.loopBeats * (p.beatSec > 0 ? p.beatSec : editorGrid(from, 'out')?.beatSec || 0.5);
+          if (pc.loopBeats) p.loopSec = pc.loopBeats * (p.beatSec > 0 ? p.beatSec : draw.beatSec);
         }
       }
       if (lateNotes.length) p.warnings = [...(p.warnings || []), ...lateNotes];
@@ -1062,13 +1065,14 @@
     let mixOut = hi;
     if (outW && outW.sec < earliest - 0.01) warnings?.push(playedNote(outW.sec));
     else if (outW) mixOut = clampWindow(outW.sec, earliest, hi, 'the mix-out', warnings, fromGrid);
-    const mixIn = inW ? clampWindow(inW.sec, 0, Math.max(0, next.durationSec - 0.3 - D), 'the mix-in', warnings, gridOf(next)) : base.mixInTrackTime;
+    // (a next song not analysed yet has no length here: its mix-in as saved)
+    const mixIn = inW ? clampWindow(inW.sec, 0, next.stub ? Infinity : Math.max(0, next.durationSec - 0.3 - D), 'the mix-in', warnings, gridOf(next)) : base.mixInTrackTime;
     return { ...base, fallback: false, mixOutTrackTime: mixOut, durationSec: D, mixInTrackTime: mixIn, trim: loudnessTrim(cur, mixOut, D, next, mixIn, D) };
   }
   function clampWindow(t, lo, hi, what, warnings, grid) {
     let c = clamp(t, lo, hi);
     if (Math.abs(c - t) <= 0.01) return c;
-    if (grid?.barSec > 0) {
+    if (grid?.barSec > 0 && Number.isFinite(grid.downbeatSec)) {
       const d = t < lo ? downbeatAtOrAfter(grid, lo) : downbeatAtOrBefore(grid, hi);
       if (d >= lo - 1e-6 && d <= hi + 1e-6) c = d;
     }
@@ -1086,6 +1090,14 @@
     const forced = forcedBy(pick);
     const bm = pick?.beatMatch || 'auto';
 
+    // A saved mix and a song not analysed yet (editor.md §6): the mix as saved, on its window in seconds and
+    // its file's tempo, without beat match; marked, so the engine plans it again once the analyses land
+    if (!both && forced && pick.preset !== 'loop' && (pick.window?.out || pick.window?.in || pick.bars || PRESET_BARS[pick.preset])) {
+      const bpm = pick.gridBpm > 0 ? pick.gridBpm : null;
+      warnings.push('a song not analysed in time: the saved mix plays without beat match');
+      const p = overlap(cur, next, bpm ? { bpm, beatSec: 60 / bpm, barSec: 240 / bpm } : null, pick, earliest, 'songs not analysed in time', warnings);
+      return p.fallback ? p : { ...p, unanalysed: true };
+    }
     if (bm === 'off' && both) return overlap(cur, next, fromGrid, pick, earliest, pick.family || pick.preset === 'auto' ? 'picked in the overview' : 'beat match off', warnings);
     const v3 = version === 3;
     if (!fromGrid || cur.gridConfidence < MIN_GRID_CONFIDENCE) {
