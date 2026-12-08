@@ -427,6 +427,8 @@
   // BitChord's Advanced Automix (CrossfadeController.rampOutgoing): a song is
   // brought to a faster tempo one 0.75% step per beat.
   const TEMPO_STEP_PER_BEAT = 0.0075;
+  // Sync's glide back after the window, a rate per second (Spotify's, measured 2026-12-08: about 0.5%)
+  const SYNC_BACK_PER_SEC = 0.005;
   const FILTER_MAX_BARS = 8;
   const FALLBACK_SEC = 12;
   // the plain crossfade's length: the user's crossfade slider (1-12 s) when the
@@ -569,7 +571,8 @@
         if (warnings.length) p.warnings = warnings;
         if (ov.window?.in && p.style === 'blend') p.windowIn = true;   // placed by the user: the kick lock leaves it (editor.md §6)
         // a drawing's beats (editor.md §10 rule 4): the mix's beat of A, its glide steps; with no beat match, A's own beat
-        const draw = p.style !== 'crossfade' && p.barSec > 0 ? { beatSec: p.barSec / 4, glide: p.glide } : { beatSec: editorGrid(from, 'out')?.beatSec || (ov.gridBpm > 0 ? 60 / ov.gridBpm : 0.5), glide: null };
+        // (a saved mix's beats on its file's tempo: the same seconds as its length, overlap)
+        const draw = p.style !== 'crossfade' && p.barSec > 0 ? { beatSec: p.barSec / 4, glide: p.glide } : { beatSec: (ov.gridBpm > 0 ? 60 / ov.gridBpm : null) || editorGrid(from, 'out')?.beatSec || 0.5, glide: null };
         const pc = !skipped && presetCurves(ov, p.durationSec, p.style === 'crossfade' ? null : p.beatSec, draw);
         if (pc) {
           // the preset's gain, shelves and filters; the planner's tempo stays (editor.md §9)
@@ -1004,15 +1007,19 @@
   }
   // The window's limits as the planner clamps them (editor.md §6), in song seconds: A's mix-out from
   // the earliest it can still start (with the tempo ramp before a blend) to where the window ends with
-  // A's real end (length − 0.3: a placed window may run through A's fading outro, as Spotify's do); B's mix-in from 0 to where the window ends 0.3 s before B's end. from: A's analysis with
-  // the playing length; earliest: the playhead plus the hand-over lead.
+  // A's last bar (length − 0.3 − a bar: a placed window may run through A's fading outro and past A's
+  // end, as Spotify's do; A plays out inside the mix); B's mix-in from 0 to where the window ends 0.3 s
+  // before B's end. from: A's analysis with the playing length; earliest: the playhead plus the hand-over lead.
+  // A placed mix-out may run past A's end (Spotify's do: Sorry -> One Dance, 6 s past Sorry's end, DJ club
+  // Mixes 2026-12-08): A plays out inside the mix. A still plays a bar of it (2 s with no tempo).
+  const lastBar = (span, barSec) => Math.min(span, barSec > 0 ? barSec : 2);
   function windowLimits(m, from, to, earliest) {
     const blend = m?.style === 'blend' && m.beatSec > 0 && m.bars > 0;
     const outSpan = blend ? m.bars * 4 * m.beatSec : m?.durationSec || 0;
     const inSpan = blend ? outSpan * (m.glide?.q ? 1 / m.glide.q : (m.rate || 1) / (m.outRate || 1)) : outSpan;
     const dur = from?.durationSec || 0;
     const lo = Math.max(0, earliest || 0) + (blend ? m.rampSongSec || 0 : 0);
-    const hi = dur - 0.3 - outSpan;
+    const hi = dur - 0.3 - lastBar(outSpan, blend ? 4 * m.beatSec : m?.barSec);
     return { out: [lo, Math.max(lo, hi)], in: [0, Math.max(0, (to?.durationSec || 0) - 0.3 - inSpan)] };
   }
   // A 10 ms nudge of one side's window position (editor.md §6): { pos } or { refused: 'max' | 'lo' | 'hi' }.
@@ -1059,9 +1066,14 @@
     // a placed mix-out may run to A's real end; a length alone stays within A's music
     const end = outW ? cur.durationSec : musicEnd(cur).durationSec, room = end - 0.3 - earliest;
     if (room < 1) { warnings?.push('no room left in this song for the window asked for'); return base; }
-    const want = bars && fromGrid ? bars * fromGrid.barSec : base.durationSec || fallbackSec;
-    if (bars && fromGrid && want > room + 0.01) warnings?.push(`${bars} bars don't fit before the end: ${room.toFixed(1)} s`);
-    const D = Math.min(want, room), hi = Math.max(earliest, end - 0.3 - D);
+    // a saved mix's length in the file's seconds (its bars on gridBpm: Spotify's own seconds, whatever
+    // tempo this app reads, folded or not); else on A's grid
+    const fileBar = ov?.gridBpm > 0 ? 240 / ov.gridBpm : null;
+    const barSec = fileBar || fromGrid?.barSec;
+    const want = bars && barSec ? bars * barSec : base.durationSec || fallbackSec;
+    if (bars && barSec && !outW && want > room + 0.01) warnings?.push(`${bars} bars don't fit before the end: ${room.toFixed(1)} s`);
+    // a placed mix-out keeps the whole length and may run past A's end (lastBar); a length alone fits
+    const D = outW ? want : Math.min(want, room), hi = Math.max(earliest, end - 0.3 - (outW ? lastBar(D, barSec) : D));
     let mixOut = hi;
     if (outW && outW.sec < earliest - 0.01) warnings?.push(playedNote(outW.sec));
     else if (outW) mixOut = clampWindow(outW.sec, earliest, hi, 'the mix-out', warnings, fromGrid);
@@ -1157,10 +1169,14 @@
     // (each song's speed from its playlist, spotify-mixes.md rule 10: A at its speed with no ramp or glide,
     // B at its speed times what is left between the played tempos, gliding back to its speed after the
     // mix; this one may slow a song)
+    // Sync picked (an imported mix plays as Sync): Spotify's way (DJ club Mixes, 2026-12-08): A at its own
+    // tempo through the window, B at A's tempo, slowed or sped up, then B back to its own after the window
+    // at SYNC_BACK_PER_SEC (Spotify's ramp after the mix, 7.5-16.5 s for 5-8%). Auto keeps "only up".
+    const sync = bm === 'sync' && !planSpeed;
     const sp = planSpeed;
     const glideQ = sp ? null : bm === 'sync' ? null : bm === 'glide' ? (Math.abs(ratio - 1) > 1e-4 ? 1 / ratio : null) : v3 && stretchOf(ratio) > V2_MAX_CONSTANT ? 1 / ratio : null;
-    const rate = sp ? sp.in * ratio : glideQ ? 1 : ratio < 1 ? 1 : ratio;               // the next song's
-    const outRate = sp ? sp.out : glideQ ? 1 : ratio < 1 ? 1 / ratio : 1;        // the playing song's, from the blend on
+    const rate = sp ? sp.in * ratio : glideQ ? 1 : sync || ratio >= 1 ? ratio : 1;               // the next song's
+    const outRate = sp ? sp.out : glideQ ? 1 : sync || ratio >= 1 ? 1 : 1 / ratio;        // the playing song's, from the blend on
     const rampBeats = !sp && outRate > 1.0001 ? Math.ceil((outRate - 1) / TEMPO_STEP_PER_BEAT) : 0;
     const rampSongSec = rampBeats * fromGrid.beatSec;  // song time the ramp covers, ending at the mix-out
     // AutoDJ's key-aware length (its own toggle): keys that clash get a short blend
@@ -1204,9 +1220,10 @@
     // (up to A's real end, not its music end: a saved or imported window may run through the outro)
     const wOut = resolveWindow(pick?.window?.out, fromGrid);
     if (wOut && wOut.sec < first - 0.01) warnings.push(playedNote(wOut.sec));
-    else if (wOut) mixOut = clampWindow(wOut.sec, first, Math.max(first, cur.durationSec - 0.3 - outSpan), 'the mix-out', warnings, fromGrid);
+    else if (wOut) mixOut = clampWindow(wOut.sec, first, Math.max(first, cur.durationSec - 0.3 - lastBar(outSpan, fromGrid.barSec)), 'the mix-out', warnings, fromGrid);
     if (wOut?.moved) warnings.push('the mix-out moved with a new beat grid');
-    if (mixOut + outSpan > cur.durationSec - 0.3) {
+    const placed = wOut && wOut.sec >= first - 0.01;   // may run past A's end: A plays out inside the mix
+    if (!placed && mixOut + outSpan > cur.durationSec - 0.3) {
       if (forced) { warnings.push('too close to the end for the window asked for'); return overlap(cur, next, fromGrid, pick, earliest, 'too close to the end for a blend', warnings); }
       if (v3) return echoOrHandoff(cur, next, fromGrid, toGrid, pos, earliest, 'too close to the end for a blend');
       return filterMix(cur, next, fromGrid, toGrid, bars, pos, earliest, 'too close to the end for a blend');
@@ -1322,6 +1339,7 @@
         harmonic, trim: loudnessTrim(cur, mixOut, outSpan, next, mixIn, outSpan * inPerOut) } : {}),
       mixOutTrackTime: mixOut, durationSec: dur, mixInTrackTime: mixIn, rate: glide ? glide.inRate[0] : rate,
       outRate, rampBeats, rampSongSec, beatSec: fromGrid.beatSec,
+      ...(sync && !glide && Math.abs(rate - 1) >= 0.002 ? { glideBackPerSec: SYNC_BACK_PER_SEC } : {}),
       bars: effBars, swapDb: effBars >= FULL_SWAP_MIN_BARS ? KILL_DB : SHORT_BLEND_KILL_DB,
       barSec: glide ? dur / effBars : fromGrid.barSec / outRate, bpm: glide ? fromGrid.bpm * Math.sqrt(glideQ) : fromGrid.bpm * outRate, outBpm: fromGrid.bpm, inBpm: toGrid.bpm,
     };
@@ -2590,7 +2608,11 @@
     // seconds only (no bar): the song's nearest beat, the nudges on top
     if (!Number.isInteger(pos.bar)) {
       const j = Math.round((pos.sec - nudge - grid.downbeatSec) / grid.beatSec);
-      return { sec: Math.round((grid.downbeatSec + j * grid.beatSec + nudge) * 1e6) / 1e6, moved: false, snapped: true };
+      const sec = Math.round((grid.downbeatSec + j * grid.beatSec + nudge) * 1e6) / 1e6;
+      // (a song's opening, its nearest beat before 0:00: the second as saved, not the first downbeat
+      // the clamp would move it to; Spotify's SexyBack -> Gimme More starts B at 0.003 s, 2026-12-08)
+      if (sec < 0 && pos.sec >= 0) return { sec: pos.sec, moved: false, snapped: false };
+      return { sec, moved: false, snapped: true };
     }
     const bar = 4 * grid.beatSec;
     const t = grid.downbeatSec + pos.bar * bar + (pos.beat || 0) * grid.beatSec + nudge;

@@ -256,21 +256,30 @@ test('Editor: the window lands where saved, clamped when out of reach', () => {
   const q = planPick(A, cur, next, { preset: 'blend', bars: 8, window: { out: { bar: 2, sec: 0.4 + 2 * bar } } }, 60);
   assert.equal(q.mixOutTrackTime, planPick(A, cur, next, { preset: 'blend', bars: 8 }, 60).mixOutTrackTime);
   assert.match(q.warnings.join(' '), /mix-out at 4\.4 s has already played: Auto's mix-out instead/);
-  // too close to the end: moved back onto a downbeat that fits
+  // running past A's end: played as placed, A plays out inside the mix (Spotify's Sorry -> One Dance, 2026-12-08)
   const r = planPick(A, cur, next, { preset: 'blend', bars: 8, window: { out: { bar: 95, sec: 0.4 + 95 * bar } } });
-  assert.ok(r.mixOutTrackTime < 0.4 + 95 * bar && isDownbeat(r.mixOutTrackTime, cur), `${r.mixOutTrackTime} on a downbeat`);
-  assert.ok(r.mixOutTrackTime + r.durationSec <= cur.durationSec - 0.3);
-  assert.match(r.warnings.join(' '), /mix-out moved to .*too close to the end/);
+  assert.ok(Math.abs(r.mixOutTrackTime - (0.4 + 95 * bar)) < 1e-6, `${r.mixOutTrackTime}`);
+  assert.equal(r.style, 'blend');
+  assert.ok(Math.abs(r.durationSec - 8 * bar) < 1e-6);
+  assert.ok(!(r.warnings || []).some((w) => /moved|too close/.test(w)), JSON.stringify(r.warnings));
+  // in A's last bar: moved back onto the downbeat a bar before A's end
+  const s = planPick(A, cur, next, { preset: 'blend', bars: 8, window: { out: { sec: 199.9 } } });
+  assert.ok(s.mixOutTrackTime <= cur.durationSec - 0.3 - bar + 1e-6 && isDownbeat(s.mixOutTrackTime, cur), `${s.mixOutTrackTime} on a downbeat`);
+  assert.match(s.warnings.join(' '), /mix-out moved to .*too close to the end/);
 });
 
 test('Editor: beat match Off with a window: clamped onto a downbeat, songs at their own speed', () => {
   const A = loadAutomix('auto', { automixVersion: 3 });
   const cur = song(120, 200), bar = barSec(120);
-  const p = planPick(A, cur, song(126, 200), { beatMatch: 'off', bars: 8, window: { out: { bar: 95, sec: 0.4 + 95 * bar } } });
+  const p = planPick(A, cur, song(126, 200), { beatMatch: 'off', bars: 8, window: { out: { sec: 199.9 } } });
   assert.equal(p.style, 'crossfade');
   assert.equal(p.rate, 1);
-  assert.ok(isDownbeat(p.mixOutTrackTime, cur) && p.mixOutTrackTime + p.durationSec <= cur.durationSec - 0.3);
+  assert.ok(isDownbeat(p.mixOutTrackTime, cur) && p.mixOutTrackTime <= cur.durationSec - 0.3 - bar + 1e-6);
+  assert.ok(Math.abs(p.durationSec - 8 * bar) < 1e-6, 'the whole length, A playing out inside it');
   assert.match(p.warnings.join(' '), /too close to the end/);
+  // placed with room for a bar of A: as placed, the whole length
+  const o = planPick(A, cur, song(126, 200), { beatMatch: 'off', bars: 8, window: { out: { bar: 95, sec: 0.4 + 95 * bar } } });
+  assert.ok(Math.abs(o.mixOutTrackTime - (0.4 + 95 * bar)) < 1e-6 && Math.abs(o.durationSec - 8 * bar) < 1e-6);
   // more bars than the song has left: the room there is, said
   const q = planPick(A, cur, song(126, 200), { beatMatch: 'off', bars: 32 }, 160);
   assert.ok(q.durationSec < 32 * bar);
@@ -360,20 +369,65 @@ test('Editor: windowLimits are where the planner clamps the window', () => {
   const m = planOf(A, cur, next);
   const lim = A.windowLimits(m, cur, next, 24.5);
   const span = m.bars * barSec(120);
-  assert.deepEqual([...lim.out], [24.5 + (m.rampSongSec || 0), 200 - 0.3 - span]);
+  assert.deepEqual([...lim.out], [24.5 + (m.rampSongSec || 0), 200 - 0.3 - barSec(120)]);
   assert.deepEqual([...lim.in], [0, 180 - 0.3 - span]);
   // a saved mix-out past the end lands inside them
   const p = planPick(A, cur, next, { preset: 'blend', bars: m.bars, window: { out: { bar: 99, sec: 0.4 + 99 * barSec(120) } } });
   assert.ok(p.mixOutTrackTime <= lim.out[1] + 1e-6 && p.mixOutTrackTime >= lim.out[0]);
 });
 
-test("Editor: a placed window runs through A's fading outro, up to its real end (ruled 2026-11-26)", () => {
+test("Sync plays as Spotify's mixes do: A at its own tempo, B at A's (slowed or sped up), B back to its own after at 0.5%/s (DJ club Mixes 2026-12-08)", () => {
+  const A = loadAutomix('auto', { automixVersion: 3 });
+  // Sorry (100) -> One Dance (104): Spotify holds 100 through the 8 bars (19.2 s) and ramps after; Auto brings A up first
+  const sync = planPick(A, song(100, 240), song(104, 220), { preset: 'blend', bars: 8, beatMatch: 'sync' });
+  assert.equal(sync.style, 'blend');
+  assert.equal(sync.outRate, 1);
+  assert.equal(sync.rampBeats, 0);
+  assert.ok(Math.abs(sync.rate - 100 / 104) < 1e-9, `${sync.rate}`);
+  assert.ok(Math.abs(sync.durationSec - 19.2) < 1e-6, `${sync.durationSec}`);
+  assert.equal(sync.glideBackPerSec, 0.005);
+  // B slower: sped up to A, as before, with the slower glide back
+  const down = planPick(A, song(104, 240), song(100, 220), { preset: 'blend', bars: 8, beatMatch: 'sync' });
+  assert.ok(Math.abs(down.rate - 1.04) < 1e-9 && down.outRate === 1 && down.glideBackPerSec === 0.005);
+  // Auto keeps "tempo only moves up" (3% apart: under its own glide): A brought up to B before the blend
+  const auto = planPick(A, song(100, 240), song(103, 220), { preset: 'blend', bars: 8 });
+  assert.ok(auto.outRate > 1 && auto.rampBeats > 0 && auto.rate === 1, JSON.stringify({ o: auto.outRate, r: auto.rate }));
+  assert.equal(auto.glideBackPerSec, undefined);
+});
+
+test("A mix-in in seconds at B's very start stays there when B's nearest beat is before 0:00 (SexyBack -> Gimme More, 2026-12-08)", () => {
+  const A = loadAutomix('auto', { automixVersion: 3 });
+  // B's first downbeat at 1.5 s, beats of 0.5 s: 0.003 s is nearest the beat at -0.5 s
+  const p = planPick(A, song(117, 240), song(117, 220, { down: 1.5 }), { preset: 'blend', bars: 16, beatMatch: 'sync', window: { in: { sec: 0.003 } } });
+  assert.ok(Math.abs(p.mixInTrackTime - 0.003) < 1e-9, `${p.mixInTrackTime}`);
+  assert.ok(!(p.warnings || []).some((w) => /mix-in moved/.test(w)), JSON.stringify(p.warnings));
+});
+
+test("A saved mix played without beat match lasts its file's seconds: bars on gridBpm, folded or not (DJ club Mixes 2026-12-08)", () => {
+  const A = loadAutomix('auto', { automixVersion: 3 });
+  // Just Can't Get Enough -> One Kiss: drawn at 128 BPM, read here at 90 (no fold), 16 bars: Spotify's 30.0 s
+  const drawn = { v: 1, preset: 'custom', lanes: { volume: { unit: 'beat', out: [[0, 1], [64, 0]], in: [[0, 0], [64, 1]] }, eq: 'none', effect: 'none' }, bars: 16, beatMatch: 'off', gridBpm: 128 };
+  const p = planPick(A, song(90, 240), song(124, 220), drawn);
+  assert.ok(Math.abs(p.durationSec - 30) < 1e-6, `${p.durationSec}`);
+  assert.match(p.warnings.join(';'), /drawn at 128 BPM, this song reads 90 BPM/);
+  // its drawing's beats on the same tempo: A gone at beat 64, the window's end
+  assert.ok(Math.abs(p.curves.out.gain[p.curves.out.gain.length - 1][0] - 30) < 0.05, JSON.stringify(p.curves.out.gain.slice(-2)));
+  // half time folds to the same seconds (16 bars at 130 = 8 at 65)
+  const q = planPick(A, song(65, 240), song(124, 220), { ...drawn, gridBpm: 130 });
+  assert.ok(Math.abs(q.durationSec - 16 * 240 / 130) < 1e-6, `${q.durationSec}`);
+  // A's tempo within 4% of the file's: still the file's seconds (Sorry read at 104, drawn at 100: 19.2 s)
+  const r = planPick(A, song(104, 240), song(104, 220), { ...drawn, bars: 8, gridBpm: 100 });
+  assert.ok(Math.abs(r.durationSec - 19.2) < 1e-6, `${r.durationSec}`);
+});
+
+test("Editor: a placed window runs through A's fading outro and past its end (ruled 2026-11-26, 2026-12-08)", () => {
   const A = loadAutomix('auto');
   // music ends at 183 s, the song at 200.6 s (Lush Life's shape): Spotify's mix-out at bar 88 plays as placed
   const cur = { ...song(120, 200.6), contentEndSec: 183 }, next = song(120, 180), bar = barSec(120);
   const m = planOf(A, cur, next);
   const span = m.bars * bar;
-  assert.ok(Math.abs(A.windowLimits(m, cur, next, 24.5).out[1] - (200.6 - 0.3 - span)) < 1e-9);
+  assert.ok(Math.abs(A.windowLimits(m, cur, next, 24.5).out[1] - (200.6 - 0.3 - bar)) < 1e-9);
+  assert.ok(span > bar);
   const out = { bar: 88, sec: 0.4 + 88 * bar };   // 176.4 s, its 8 bars end at 192.4 s: past the music end
   const p = planPick(A, cur, next, { preset: 'blend', bars: 8, window: { out } });
   assert.ok(Math.abs(p.mixOutTrackTime - out.sec) < 1e-6, `${p.mixOutTrackTime}`);
@@ -381,10 +435,14 @@ test("Editor: a placed window runs through A's fading outro, up to its real end 
   // with beat match Off too
   const q = planPick(A, cur, next, { beatMatch: 'off', bars: 8, window: { out } });
   assert.ok(Math.abs(q.mixOutTrackTime - out.sec) < 1e-6, `${q.mixOutTrackTime}`);
-  // past the real end it still moves back inside
+  // past the real end: as placed too, A plays out inside the mix (Spotify's Sorry -> One Dance, 2026-12-08)
   const r = planPick(A, cur, next, { preset: 'blend', bars: 8, window: { out: { bar: 97, sec: 0.4 + 97 * bar } } });
-  assert.ok(r.mixOutTrackTime + r.durationSec <= 200.6 - 0.3 && r.mixOutTrackTime > 183 - 16);
-  assert.match(r.warnings.join(' '), /too close to the end/);
+  assert.ok(Math.abs(r.mixOutTrackTime - (0.4 + 97 * bar)) < 1e-6 && r.mixOutTrackTime + r.durationSec > 200.6);
+  assert.equal(r.warnings, undefined);
+  // A's last bar is past the limit: moved back
+  const t = planPick(A, cur, next, { preset: 'blend', bars: 8, window: { out: { sec: 200 } } });
+  assert.ok(t.mixOutTrackTime <= 200.6 - 0.3 - bar + 1e-6);
+  assert.match(t.warnings.join(' '), /too close to the end/);
 });
 
 // ───────── group 3 (2026-11-24): versions.md "Adlib outro", "No effect three times in a row",

@@ -131,6 +131,7 @@
         "speedOut": { "type": "number", "minimum": 0.5, "maximum": 2, "description": "spotify-mixes.md rule 10: the playing song's playlist speed, the whole time it plays; absent: 1 for both." },
         "speedIn": { "type": "number", "minimum": 0.5, "maximum": 2, "description": "spotify-mixes.md rule 10: the next song's playlist speed, in the mix and after it." },
         "loopSec": { "type": "number", "exclusiveMinimum": 0, "description": "editor.md §13: the Looping lane, curves.loopBeats of the playing song's beats in its own seconds, looped from mixOutTrackTime." },
+        "glideBackPerSec": { "type": "number", "exclusiveMinimum": 0, "description": "editor.md §4: Sync's glide back after the blend, B's rate change per second (0.005, Spotify's); absent: 0.01." },
         "rampBeats": { "type": "number" },
         "rampSongSec": { "type": "number" },
         "beatSec": { "type": "number" },

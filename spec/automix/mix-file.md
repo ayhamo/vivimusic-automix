@@ -100,6 +100,8 @@ Test: `node --test scripts/test_automix_plan.mjs` (the "mix file" tests).
      are. The import summary says so for that mix (rule 7): "no gridBpm: its beats are taken as they
      are", or "drawn at X BPM, this song reads Y BPM: its beats are taken as they are" (the plan
      shows the second as a warning too).
+   - A mix that plays without beat match counts its length and drawn beats on `gridBpm` itself,
+     folded or not: the file's seconds (editor.md §6, ruled 2026-12-08 [all]).
    - The override is saved as the file has it. The fold is made where the beats are used: the
      planner (`plan`) and the editor (`foldOverride`), since A may not be analysed yet at import.
      An edit in the editor saves the folded override, on this app's grid.

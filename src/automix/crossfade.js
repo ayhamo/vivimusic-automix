@@ -1272,7 +1272,10 @@
     } else if (mix && !mix.fallback) {
       // a blend with the next song on the incoming deck: the player moves on at its midpoint
       // (BitChord web's handoff), in time to be held before it takes over at the blend's end
-      const D = Math.min(mix.durationSec, me.tailEnd - 0.05 - me.t0);
+      // (a window placed past A's end, editor.md §6: the copy holds A to its real end, and the mix goes
+      // on its whole length on the deck, A silent after its end; else no further than the copy)
+      const toEnd = p.start + p.buf.duration >= st.off + st.dur - 0.5;
+      const D = toEnd ? mix.durationSec : Math.min(mix.durationSec, me.tailEnd - 0.05 - me.t0);
       // (a start already due, from a late hand-over, stays with the player: the deck's curves can't start in the past)
       if (D >= 0.5 && me.t0 > T + 0.3 && inDeckFits(g, mix, D)) {
         me.inDeck = true;
@@ -2514,7 +2517,9 @@
   function deckGlideBack(m, t0, D, rate) {
     const to = m.speedIn || 1;   // B's own speed after the mix (spotify-mixes.md rule 10), else x1
     if (Math.abs(rate - to) < 0.002) return null;
-    const n = Math.ceil(Math.abs(rate - to) / GLIDE_STEP), points = [];
+    // (1% a second; Sync's plan says its own, Spotify's 0.5%: editor.md §4)
+    const step = m.glideBackPerSec > 0 ? m.glideBackPerSec * GLIDE_STEP_SEC : GLIDE_STEP;
+    const n = Math.ceil(Math.abs(rate - to) / step), points = [];
     let output = t0 + D, input = inStartOf(m) + D * rate, r = rate;
     for (let i = 1; i <= n; i++) {
       input += GLIDE_STEP_SEC * r; output += GLIDE_STEP_SEC;

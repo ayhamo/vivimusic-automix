@@ -203,8 +203,9 @@ ending at bar 4).
 ### Rate (`rate`), from the beat-match mode (§4)
 
 - The planner's rate curves stay as they are for Auto.
-- Sync: the incoming deck at `r = A's BPM / B's BPM` for the whole window, then its glide back to
-  ×1.0, as the planner's blend does today: [0, r] [D, r] [D + glide, 1].
+- Sync: A at ×1.0 and the incoming deck at `r = A's BPM / B's BPM` for the whole window, slower or
+  faster, then its glide back to ×1.0 at 0.5% a second (`glideBackPerSec` 0.005; Auto's blend: 1%):
+  [0, r] [D, r] [D + |r − 1| / 0.005, 1].
 - Glide: the planner's glide (`glideSteps`), one tempo step per beat on both songs: A goes from ×1.0
   towards B's tempo and B from A's tempo to ×1.0, geometrically, so the two meet on every beat and B
   ends at ×1.0. Both engines play the plan's rate points; editor-cases.json checks that the plan
@@ -216,7 +217,7 @@ ending at bar 4).
 | Mode | What plays |
 |---|---|
 | Auto | the planner's choice, as today: a stretched blend when the tempos fit, else a hand-over |
-| Sync | one tempo over the whole window (key lock), then B glides back to its own. Tempo only ever moves up, as in Auto: B faster, A is brought up to it before the window; B slower, B is sped up to A |
+| Sync | A's tempo over the whole window (key lock): B slowed or sped up to A, then B glides back to its own after the window, 0.5% a second. As Spotify's mixes play (ruled 2026-12-08 [all], on its DJ club Mixes: A held through the mix and B's ramp after it, 7.5-16.5 s for 5-8%). Until then Sync moved tempo only up, as Auto still does: B faster, A was brought up to it before the window, the mix shorter than Spotify's (Sorry → One Dance 18.5 s, Spotify 19.2 s) and B ahead of Spotify's by up to 1.5 s |
 | Glide | B's tempo goes from A's to its own across the window |
 | Off | both at their own tempo; a plain overlap with no snapping to beats |
 
@@ -284,7 +285,9 @@ from `bars`.
   grid's nearest downbeat, and the result says `moved: true` so the editor can mark it.
 - **[all] Seconds only** (`{sec}` with no `bar`, as a mix file from another app gives it, mix-file.md
   rule 2): the position plays at that song's nearest beat to `sec − nudgeMs/1000`, plus the nudge,
-  never `moved`. With no grid it plays at `sec`. The readout leaves out the bar. A drag saves a
+  never `moved`. With no grid it plays at `sec`, and so does a `sec` of 0 or more whose nearest beat
+  is before the song's 0:00 (ruled 2026-12-08 [all]: Spotify's SexyBack → Gimme More starts B at
+  0.003 s; snapped and clamped it started at B's first downbeat, 2.0 s). The readout leaves out the bar. A drag saves a
   normal position (with its bar); a nudge keeps it seconds only.
 
 **Limits (a drag past one is held there, and the readout says why).** These are the planner's
@@ -308,7 +311,10 @@ from `bars`.
   - For anything else, both spans are the plan's `durationSec`.
 - **A's mix-out:**
   - from `earliest`, plus `rampSongSec` for a blend;
-  - up to length − 0.3 − A's span (never below the lower limit).
+  - up to length − 0.3 − a bar of A's span (the span itself when shorter; 2 s with no tempo), never
+    below the lower limit. The window may run past A's end: A plays out inside the mix and B goes on
+    (ruled 2026-12-08 [all], on Spotify's DJ club Mixes: Sorry → One Dance plays its saved mix-out
+    187.5 s, 6 s of its 19.2 s past Sorry's end; we moved it to 180.2 s).
 - **B's mix-in:** from 0 up to B's length − 0.3 − B's span (never below 0). (It was − 10 until
   2026-11-26; ruled [all]: a placed or imported window is played as placed, only the songs' ends
   bound it.)
@@ -321,14 +327,20 @@ from `bars`.
   inside.
 
 What the limits are, in words:
-- A's mix-out: no earlier than the planner's `earliest`, and early enough that the window ends 0.3 s
-  before A's end (its length, even past where its music fades).
+- A's mix-out: no earlier than the planner's `earliest`, and early enough that A still plays a bar of
+  the window (its length − 0.3, even past where its music fades). The window itself may end after A.
 - B's mix-in: 0 or later, the window ending 0.3 s before B's end.
 - A saved position past a limit moves to the nearest downbeat inside it (the clamped second itself
   when the song has no grid there), with the reason shown.
 - A saved mix-out the playhead has already passed isn't moved to "now": the planner's own mix-out
   plays instead, with "the mix-out at X s has already played" shown.
-- A length that doesn't fit before A's end plays as long as there is room, with the reason shown.
+- A length that doesn't fit before A's end: with a placed mix-out, the whole length plays, A ending
+  inside it; a length alone (no window) plays as long as there is room, with the reason shown.
+- **A saved mix played without beat match** (beat match Off, no grid on either song, a grid too weak,
+  a song not analysed yet): its length and its drawn beats count on the file's `gridBpm`, Spotify's
+  own seconds, whatever tempo this app reads for A (ruled 2026-12-08 [all]: Just Can't Get Enough →
+  One Kiss, 16 bars drawn at 128 BPM, read here at 90, played 42.5 s for Spotify's 30.0 s). With no
+  `gridBpm`, on A's grid as before.
 - **A song not analysed yet** (live 2026-12-03, The Hills → After Hours): a saved mix with a
   window or a length still plays as saved, on its window in seconds, its length and drawn beats on
   the file's `gridBpm` (else 0.5 s a beat), without beat match, with "a song not analysed in time:
