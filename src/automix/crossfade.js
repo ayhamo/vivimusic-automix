@@ -750,6 +750,7 @@
   // once it is in.
   // (durationSec, when known: a song over 15 minutes is marked too long without being analysed)
   function wantSong(id, durationSec = null) {
+    window.__viviAutomix?.savedFirst?.(id);   // its saved analysis now, not after the download (once per song)
     const now = performance.now();
     let f = songs.get(id);
     if (!f) {
