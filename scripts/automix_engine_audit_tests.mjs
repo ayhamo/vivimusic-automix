@@ -535,3 +535,49 @@ test('A saved mix planned before its songs were analysed is planned again once b
   // no next song: the playing one is enough
   assert.equal(run({ next: '', analysed: ['a'] }).state, 'idle');
 });
+
+test('Preview (2026-12-08): the outro copy is asked for once the overview shows the mix, so the press jumps at once', async () => {
+  const src = between(xf, '  const PREVIEW_LEAD', '\n  function overviewSnapshot');
+  const make = ({ song = 'ready', state = 'idle', style = 'blend', reqId = '', live = null } = {}) => {
+    const posts = [];
+    const ctx = vm.createContext({
+      HAND_LEAD: 4, TAIL_LEAD: 14, live, reqId, plan: null, setTimeout, Math, Promise, songs: new Map([['a', { state: song }]]),
+      st: { id: 'a', off: 0, dur: 200 }, log: () => {}, graph: () => ({ ctx: { sampleRate: 48000 } }),
+      amx: { id: 'a', state, plan: { style, mixOutTrackTime: 150, rampSongSec: 2, durationSec: 12, outRate: 1 } },
+    });
+    ctx.post = (m) => { posts.push(m); if (m.type === 'prepare') ctx.plan = { id: 'a', start: m.needFrom - 1, buf: { duration: 60 } }; };
+    vm.runInContext(src + '\nthis.previewMix = previewMix; this.warmPreview = warmPreview; this.warm = () => warmId;', ctx);
+    return { ctx, posts };
+  };
+  const types = (posts) => posts.map((p) => p.type + (p.t != null ? ' ' + p.t : ''));
+  const w = make();
+  assert.equal(w.ctx.warmPreview(), true);
+  assert.equal(w.ctx.amx.state, 'idle', 'the plan keeps being made afresh: the early ask is not the tick\'s waiting');
+  assert.equal(w.ctx.reqId, '', 'nor its request: the tick still asks if the plan moves');
+  assert.equal(w.ctx.warmPreview(), false, 'once per song (asked every frame while the overview is open)');
+  const t0 = Date.now();
+  await w.ctx.previewMix();
+  assert.deepEqual(types(w.posts), ['prepare', 'seek 138'], 'the press: the jump at once, nothing asked again');
+  assert.ok(Date.now() - t0 < 50, 'no wait');
+  // not asked: the song not downloaded yet, the tick already asking or past idle, a loop mix, in a mix
+  for (const o of [{ song: 'loading' }, { reqId: 'a' }, { state: 'waiting' }, { state: 'ready' }, { style: 'loop' }, { live: { phase: 'mixing' } }]) {
+    const x = make(o);
+    assert.equal(x.ctx.warmPreview(), false, JSON.stringify(o));
+    assert.equal(x.posts.length, 0, JSON.stringify(o));
+  }
+  // pressed while the early ask is on its way: waited for, not asked twice
+  const inFlight = make();
+  inFlight.ctx.post = (m) => inFlight.posts.push(m);
+  inFlight.ctx.warmPreview();
+  setTimeout(() => { inFlight.ctx.plan = { id: 'a', start: 0, buf: { duration: 300 } }; }, 50);
+  await inFlight.ctx.previewMix();
+  assert.deepEqual(types(inFlight.posts), ['prepare', 'seek 138']);
+  // it failed: never asked again early (the overview asks every frame), but the press asks itself
+  const failed = make();
+  vm.runInContext("warmId = 'a failed'", failed.ctx);
+  assert.equal(failed.ctx.warmPreview(), false);
+  await failed.ctx.previewMix();
+  assert.deepEqual(types(failed.posts), ['prepare', 'seek 138']);
+  // a failed early ask is the tick's business, not a give-up (the tail handler)
+  assert.match(between(xf, 'if (!d.ok) {', 'if (d.automix) {'), /warmId === d\.id && reqId !== d\.id\) \{ warmId = d\.id \+ ' failed'; return; \}/);
+});

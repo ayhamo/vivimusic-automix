@@ -225,6 +225,7 @@
       if (d.id !== seenId) {
         seenId = d.id;
         if (!live) { dropPlan(); reqId = ''; failedId = ''; tries = 0; }
+        warmId = '';
         if (jumpTo && d.id !== jumpTo.id) jumpTo = null;
       }
     } else if (d.type === 'tail') {
@@ -692,6 +693,7 @@
     }
     if (!st || d.id !== st.id) return;
     if (!d.ok) {
+      if (d.automix && warmId === d.id && reqId !== d.id) { warmId = d.id + ' failed'; return; }   // the preview's early ask (warmPreview): the tick asks in its own time
       if (d.automix) {
         // Without the downloaded copy, YouTube Music's buffer is the source,
         // and it is only ~50 s ahead: keep asking (the plan moves later if it must).
@@ -3615,6 +3617,21 @@
       needFrom: Math.max(0, m.mixOutTrackTime - HAND_LEAD - ramp - 3), lead: HAND_LEAD + ramp,
     };
   }
+  const outroInHand = (id, t) => !!(plan && st?.id === id && plan.id === id && plan.start <= st.off + t.needFrom && plan.start + plan.buf.duration >= st.off + st.dur - 1);
+  // The same copy asked for once the overview shows a mix to preview, not at the press (the decode took
+  // 2-3 s on the user's Firefox, 2026-12-08): the press then jumps at once. Only from the downloaded song,
+  // once per song; its reply is the tick's copy too, and a failed one is left to the tick (tail handler).
+  let warmId = '';
+  function warmPreview() {
+    const g = graph(), m = !live && st?.id && amx.id === st.id && amx.state === 'idle' ? amx.plan : null;
+    if (!g || !m || m.style === 'loop' || reqId === st.id || warmId === st.id || warmId === st.id + ' failed' || songs.get(st.id)?.state !== 'ready') return false;
+    const id = st.id, t = previewTimes(m);
+    if (outroInHand(id, t)) return false;
+    warmId = id;
+    log('automix: preview: the outro asked for now, for a jump at once');
+    post({ type: 'prepare', id, sampleRate: g.ctx.sampleRate, needFrom: st.off + t.needFrom, cover: m.durationSec * (m.outRate || 1) + t.lead + 3, automix: true });
+    return true;
+  }
   async function previewMix() {
     const g = graph(), m = !live && st?.id && amx.id === st.id ? amx.plan : null;
     if (!g || !m) return false;
@@ -3622,8 +3639,9 @@
     const seek = (x) => { if (!live && st?.id === id) post({ type: 'seek', t: Math.max(0, x) }); };
     // (a loop mix's copy is cut from its loop deck, ready before its plan is: the tick takes it at once)
     if (m.style === 'loop') { seek(t.at); return true; }
-    const inHand = () => !!(plan && st?.id === id && plan.id === id && plan.start <= st.off + t.needFrom && plan.start + plan.buf.duration >= st.off + st.dur - 1);
-    if (!inHand() && reqId !== id) {
+    const inHand = () => outroInHand(id, t);
+    // (the early ask still on its way: waited for, not asked twice; a failed one: asked again here)
+    if (!inHand() && reqId !== id && warmId !== id) {
       reqId = id;
       amx.state = 'waiting';
       log(`automix: preview: asking for the outro first (the jump to ${t.at.toFixed(1)} s waits for it)`);
@@ -3717,6 +3735,7 @@
     // the preview: the playing song jumps to just before its mix
     seekTo: (t) => { if (!live && st) post({ type: 'seek', t: Math.max(0, t) }); },
     previewMix,
+    warmPreview,
     // While a blend is running the <video> already plays the next song, but
     // the old one is what you mostly hear until the middle of the blend.
     // Returns that song and its current position so the lyrics can stay on it.

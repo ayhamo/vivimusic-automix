@@ -350,7 +350,10 @@ What the limits are, in words:
   - **[PC]** The overview's ▶ Preview: it seeks to 10 s before the mix is heard (the mix-out, or
     the start of a blend's tempo ramp), the user's wish of 2026-12-02 (it was about 21 s). The PC
     plays A's last part from a decoded copy from the hand-over, 4 s before the blend, so Preview asks
-    for that copy first and seeks once it is in hand (from the downloaded song: milliseconds). If it
+    for that copy first and seeks once it is in hand. Its decode took 2-3 s on the user's Firefox
+    (2026-12-08), so the copy is asked for as soon as the overview shows an editable mix, once per
+    song and only from the downloaded song (`warmPreview`): the press then seeks at once. That early
+    ask is the tick's copy too; a failed one changes nothing (the tick asks in its own time). If it
     isn't in hand within 5 s, the old jump: the 4 s hand lead + the 14 s tail copy lead + 3 s + the
     ramp (8 s instead of the tail lead for a loop), which leaves time to ask for it. A loop mix's copy
     is cut from its loop deck, ready before its plan: it seeks at once. Greyed out while the plan

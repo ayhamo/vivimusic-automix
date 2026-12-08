@@ -1061,6 +1061,8 @@
     else if (pendingDraw && s.mix.style !== 'loop' && s.mix.preset === 'custom') { const l = pendingDraw.lane; pendingDraw = null; startDraw(l); return; }   // (the next frame shows the saved drawing)
     setControls(s);
     draw(s);
+    // the outro copy Preview waits for, asked for now (once per song), so the press jumps at once
+    if (s.editable && s.previewAt > 0) xf().warmPreview?.();
   }
 
   const setIf = (node, key, v) => { if (node[key] !== v) node[key] = v; };
