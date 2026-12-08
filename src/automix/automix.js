@@ -198,6 +198,36 @@
     void run();
   }
 
+  // an analysis kept in memory for the planner (the KEEP_RESULTS most recent)
+  function keep(id, a) {
+    results.set(id, withBarPhase(a));
+    while (results.size > KEEP_RESULTS) {
+      const old = results.keys().next().value;
+      results.delete(old);
+      status.delete(old);
+      peeked.delete(old);
+    }
+    status.set(id, 'done');
+  }
+
+  // A saved analysis is read as soon as its song is wanted, not after the song's download: after the app
+  // is opened again the download (needed only to play the mix) took seconds to minutes, and until then the
+  // song showed as not analysed and a saved mix planned without its analysis (2026-12-08). Once per song;
+  // a song not saved, or saved before the evidence that needs its audio (analyzeOne), waits for its
+  // download as before.
+  const peeked = new Set();
+  async function savedFirst(id) {
+    if (!id || !enabled || peeked.has(id) || status.has(id)) return;
+    peeked.add(id);
+    const a = await askHostWhenReady({ type: 'cached', id }).catch(() => null);
+    if (!a || status.get(id) === 'done' || status.get(id) === 'tooLong') return;
+    if (adv() && (a.contentEndSec === undefined || (version === 3 && a.loudnessCurve === undefined))) return;
+    if (status.get(id) === 'pending') { const at = queue.indexOf(id); if (at >= 0) queue.splice(at, 1); }
+    else if (status.get(id) === 'analyzing') return;   // (its own read is under way)
+    keep(id, a);
+    log(`analysis of ${id} (saved, read before its download): ${a.bpm?.toFixed(1) ?? '?'} BPM, grid ${a.gridConfidence?.toFixed(2) ?? '?'}`);
+  }
+
   async function run() {
     if (running) return;
     running = true;
@@ -214,13 +244,7 @@
           log(`analysis of ${id}: too long (${Math.round(a.durationSec)} s, over ${ANALYSIS_MAX_SEC} s), not analysed`);
           continue;
         }
-        results.set(id, withBarPhase(a));
-        while (results.size > KEEP_RESULTS) {
-          const old = results.keys().next().value;
-          results.delete(old);
-          status.delete(old);
-        }
-        status.set(id, 'done');
+        keep(id, a);
         stage.delete(id);
         // (outroStartSec: the analyser's 16-beat energy windows, the song's end when it finds none; logged only,
         // the planner finds its own outro over the music's end: so past the music end it reads as none)
@@ -3053,6 +3077,7 @@
     getVersion: () => version,
     kickLockAllowed,
     request,
+    savedFirst,
     get: (id) => results.get(id) ?? null,
     // Best Mix (best-mix.md rule 3): a song's saved analysis without analysing it (null: none), and Apple's for it
     saved: async (id) => results.get(id) ?? withBarPhase(await askHostWhenReady({ type: 'cached', id }).catch(() => null)) ?? null,
