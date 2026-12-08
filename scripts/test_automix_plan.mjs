@@ -2156,3 +2156,16 @@ test("Spotify import: a segment with start == end is an instant jump, kept as tw
     assert.ok(pts.every((p, i) => i < 2 || !(pts[i - 1][0] === p[0] && pts[i - 2][0] === p[0])));
   }
 });
+
+test('A blend whose deck glides (Glide in, or back to B\'s speed after Sync) is taken over by ear after the glide too (2026-12-08)', () => {
+  const xf = srcOf('src/automix/crossfade.js').replace(/\r\n/g, '\n');
+  const take = between(xf, 'function blendTakeOver(', 'log(`automix: the new song waits on the player');
+  // the deck plays on GLIDE_EAR_SEC past the glide where its copy reaches, and the player is matched to it there
+  assert.match(xf, /const GLIDE_EAR_SEC = 3;/);
+  assert.match(take, /const earAfterGlide = !!G && trackAt\(tk \+ GLIDE_EAR_SEC \+ 0\.5\) <= inPrep\.end;\n\s+if \(earAfterGlide\) tk \+= GLIDE_EAR_SEC;/);
+  // (checked against the copy before the take-over is moved: a copy too short keeps the glide's end, unchecked as before)
+  assert.ok(take.indexOf('earAfterGlide') > take.indexOf("abortLive('the player came too late"));
+  assert.match(take, /if \(!G\) alignByEar\(L, deck, inDeck, trackAt, rate, from \+ 0\.6, tk - 0\.1\);\n\s+else if \(earAfterGlide\) alignByEar\(L, deck, inDeck, trackAt, to, G\.end \+ 0\.3, tk - 0\.1\);/);
+  // the player is lined up with the deck at tk, at B's own speed, so the readings after G.end compare one moment
+  assert.match(take, /deck\.playAt\(from, trackAt\(tk\) - \(tk - from\) \* to, to\);/);
+});

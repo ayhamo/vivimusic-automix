@@ -26,6 +26,11 @@ must still have 0 cuts, and the platform logs it.
   - loop mixes on pairs 1 and 2: the in-app measurement leaves −5.7 to +8 ms; the outside check
     scatters ±11 ms on these songs, because they match poorly there (scores 0.7–0.88);
   - 0 cuts in every recording.
+  - A blend whose incoming deck glides (a Glide-in, or B back to its own speed after Sync) was taken
+    over at the glide's end unmeasured, until 2026-12-08. Now the deck plays on 3 s past the glide
+    when its copy reaches that far, and the take-over is measured and caught up there too. Live
+    2026-12-08 (Edge, One Dance → Unforgettable, 104 → 98 BPM): the player was 18 ms ahead after the
+    glide and was caught up before the take-over.
 - **Phone:** its own logcat measurements on the real device (the emulator's audio timing doesn't
   count).
 
