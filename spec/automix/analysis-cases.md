@@ -31,7 +31,10 @@ These cases check the analysers and the mixes they lead to. Cases and thresholds
    One exception: when the deciding number sits within 5% of a planner threshold, the pair is reported
    as a **threshold case**, not a failure, and the report shows the number and the threshold. The
    thresholds are listed in `analysis-cases.json` (LOOP_MARGIN 0.02, the key score 0.55,
-   V2_SUB_BASS_VETO 0.9).
+   V2_SUB_BASS_VETO 0.9, SWAP_CLEAR 0.3). A threshold the plan carries no number for (`constant` in
+   the list, such as SWAP_CLEAR) counts as the deciding one when both sides agree once it moves by 5%
+   either way. Found 2026-12-08: UNETHICAL's echo out (Automix v2, since 9df4da6) takes a catch bar
+   whose beat the PC reads as 0.2993 sung and the phone, its grid 15 ms earlier, as sung: 2 bars apart.
 3. **Real songs are allowed.** They make the best test. Their audio stays out of git:
    - Each song is decoded once into a local cache (the extension's is `.cache/analysis/`, git-ignored)
      as `<videoId>.wav`: 44100 Hz, stereo, 32-bit float, from `ffmpeg -i <audio> -ar 44100 -ac 2 -c:a pcm_f32le`.
@@ -447,7 +450,8 @@ still does. The set found on 2026-11-19, against the PC:
   these too).
 - `6Edmp3yHv1s`: BitChord only, 65% of bars.
 
-All of them pass layer 2.
+All of them pass layer 2. Since 9df4da6 (2026-11-24, the echo out) UNETHICAL → Escapism on Automix v2
+is a threshold case of SWAP_CLEAR (the layer 2 rule above).
 
 ## Running
 

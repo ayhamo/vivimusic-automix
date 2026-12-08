@@ -171,11 +171,18 @@ function layer1(a, b) {
   return out;
 }
 
-function loadAutomix(version) {
+// override: { NAME: value } swaps a planner constant (its first `NAME = number` in automix.js) for a threshold test
+function loadAutomix(version, override = {}) {
   const window = { addEventListener() {}, postMessage() {}, location: { origin: 'https://music.youtube.com' } };
   const chrome = { runtime: { getURL: (p) => 'moz-extension://test/' + p }, storage: { local: { get: (d, cb) => cb({ ...d, automixBars: 'auto', automixVersion: version, automixKeyAware: false }) }, onChanged: { addListener() {} } } };
   const ctx = vm.createContext({ window, chrome, document: {}, console: { log() {}, warn() {} }, performance, setTimeout, clearTimeout, URL });
-  vm.runInContext(readFileSync(ROOT + 'src/automix/automix.js', 'utf8'), ctx);
+  let src = readFileSync(ROOT + 'src/automix/automix.js', 'utf8');
+  for (const [k, v] of Object.entries(override)) {
+    const re = new RegExp(`\\b${k} = [\\d.]+`);
+    if (!re.test(src)) throw new Error(`threshold ${k} not found in automix.js`);
+    src = src.replace(re, `${k} = ${v}`);
+  }
+  vm.runInContext(src, ctx);
   return window.__viviAutomix;
 }
 function bufferOf(song) {
@@ -185,8 +192,8 @@ function bufferOf(song) {
 }
 // the pair planned the way automix_fixtures.mjs does, with the worker's fields from one side's analysis
 const WORKER_FIELDS = ['bpm', 'beatIntervalSec', 'firstDownbeatSec', 'gridConfidence', 'camelot', 'keyName', 'keyConfidence', 'energy', 'energyCurve', 'introEndSec', 'outroStartSec', 'tailGrid', 'headBeats', 'tailBeats', 'vocals'];
-function planWith(pair, side, version) {
-  const A = loadAutomix(version);
+function planWith(pair, side, version, override) {
+  const A = loadAutomix(version, override);
   const [a, b] = pair.songs.map((s) => ({ ...s, analysis: { ...s.analysis, ...Object.fromEntries(WORKER_FIELDS.filter((k) => k in side[s.id]).map((k) => [k, side[s.id][k]])) } }));
   const pos = Math.max(30, a.analysis.durationSec - 95), earliest = pos + 4.5;
   const blend = A.plan({ fromId: a.id, toId: b.id, from: a.analysis, to: b.analysis, durationSec: a.analysis.durationSec, pos, earliest });
@@ -198,11 +205,24 @@ function planWith(pair, side, version) {
   const beat = pick.loop ? Math.max(loop.out.beatSec, loop.in.beatSec) : blend.beatSec || 60 / (blend.bpm || 120);
   return { plays, points, beat, why: pick.why || null };
 }
+function agree(x, y) {
+  const off = x.points.map((p, i) => Math.abs(p - y.points[i]));
+  return { off, same: x.plays === y.plays && off.every((d) => d <= RULE.mixPointBeats * Math.max(x.beat, y.beat)) };
+}
 function layer2(pair, A, B, version) {
   const x = planWith(pair, A, version), y = planWith(pair, B, version);
-  const off = x.points.map((p, i) => Math.abs(p - y.points[i]));
-  const same = x.plays === y.plays && off.every((d) => d <= RULE.mixPointBeats * Math.max(x.beat, y.beat));
+  const { off, same } = agree(x, y);
   if (same) return ['ok', `${x.plays}, mix points ${off.map((d) => (d * 1000).toFixed(0)).join(' / ')} ms apart`];
+  // a choice inside the planner that sits on a threshold (a constant with no number in the plan): the two
+  // sides agree once that constant moves by the threshold band either way
+  for (const h of SPEC.thresholds.filter((t) => t.constant)) {
+    for (const f of [1 - RULE.thresholdBand, 1 + RULE.thresholdBand]) {
+      const o = { [h.constant]: +(h.value * f).toFixed(6) };
+      if (agree(planWith(pair, A, version, o), planWith(pair, B, version, o)).same) {
+        return ['threshold case', `${x.plays} / ${y.plays}, mix points ${off.map((d) => d.toFixed(3)).join(' / ')} s apart; both sides agree with ${h.constant} at ${o[h.constant]} (${h.value} ± ${RULE.thresholdBand * 100}%)`];
+      }
+    }
+  }
   // a choice that sits on a threshold: the loop-or-blend margin (LOOP_MARGIN) is the one readable from the plan here
   const margin = (why) => { const m = /loop ([\d.]+) vs blend ([\d.]+)/.exec(why || ''); return m ? +m[2] - +m[1] : null; };
   const t = SPEC.thresholds.find((h) => h.name === 'LOOP_MARGIN').value;
