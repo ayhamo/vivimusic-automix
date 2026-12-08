@@ -839,10 +839,32 @@
   // is moved, never fetched again; the playing entry keeps its place.
   const queueStore = () => document.querySelector('ytmusic-player-queue')?.queue?.store?.store;
   const itemVideoId = (it) => (it?.playlistPanelVideoRenderer || it?.playlistPanelVideoWrapperRenderer?.primaryRenderer?.playlistPanelVideoRenderer)?.videoId || '';
+  // The playing entry's index (best-mix.md rule 2). Opened by a watch?v=X&list=… link, YouTube Music can
+  // keep selectedItemIndex at 0 while X plays further down (seen 2026-12-08: index 0, X at 40, only X's
+  // entry marked selected; its own Next went on from X). So: the selected index when its entry is the
+  // playing song (or that entry's song/video counterpart), else the entry that is, the one marked selected
+  // first, else the nearest to the index. The index as it is when nothing in the queue is playing.
+  function playingAt(q) {
+    const sel = Number(q?.selectedItemIndex);
+    let p = '';
+    try { p = (typeof moviePlayer === 'function' ? moviePlayer() : null)?.getVideoData?.()?.video_id || ''; } catch { /* no player */ }
+    if (!p || !q?.items?.length) return sel;
+    const panel = (it) => it?.playlistPanelVideoRenderer || it?.playlistPanelVideoWrapperRenderer?.primaryRenderer?.playlistPanelVideoRenderer;
+    const other = (it) => it?.playlistPanelVideoWrapperRenderer?.counterpart?.[0]?.counterpartRenderer?.playlistPanelVideoRenderer?.videoId || '';
+    const is = (it) => itemVideoId(it) === p || other(it) === p;
+    if (sel >= 0 && is(q.items[sel])) return sel;
+    const hits = [];
+    q.items.forEach((it, k) => { if (is(it)) hits.push(k); });
+    if (!hits.length) return sel;
+    const marked = hits.find((k) => panel(q.items[k])?.selected);
+    if (marked != null) return marked;
+    return hits.reduce((a, k) => (Math.abs(k - sel) < Math.abs(a - sel) ? k : a));
+  }
   function upcomingSongs() {
     const q = queueStore()?.getState?.()?.queue;
-    if (!q?.items?.length || !(q.selectedItemIndex >= 0)) throw new Error("YouTube Music's queue isn't ready");
-    return { current: itemVideoId(q.items[q.selectedItemIndex]), ids: q.items.slice(q.selectedItemIndex + 1).map(itemVideoId) };
+    const at = playingAt(q);
+    if (!q?.items?.length || !(at >= 0)) throw new Error("YouTube Music's queue isn't ready");
+    return { current: itemVideoId(q.items[at]), ids: q.items.slice(at + 1).map(itemVideoId) };
   }
   // "Analyse the queue" (spec/automix/analyse-queue.md rule 1): the playing song, the queue after it, then
   // the rest of the playlist it plays from. YouTube Music loads a long playlist into the queue 50 songs at
@@ -866,10 +888,11 @@
   }
   async function allQueueSongs() {
     const q = queueStore()?.getState?.()?.queue;
-    if (!q?.items?.length || !(q.selectedItemIndex >= 0)) throw new Error("YouTube Music's queue isn't ready");
+    const at = playingAt(q);
+    if (!q?.items?.length || !(at >= 0)) throw new Error("YouTube Music's queue isn't ready");
     // (songs YouTube Music can't play here, "Video blocked in country", are left out: it skips them anyway)
     const blocked = (it) => !!(it?.playlistPanelVideoRenderer?.unplayableText);
-    let ids = [...new Set(q.items.slice(q.selectedItemIndex).filter((it, k) => k === 0 || !blocked(it)).map(itemVideoId).filter(Boolean))];
+    let ids = [...new Set(q.items.slice(at).filter((it, k) => k === 0 || !blocked(it)).map(itemVideoId).filter(Boolean))];
     let list = '', fromPlaylist = 0;
     try { list = new URL(location.href).searchParams.get('list') || ''; } catch { /* no list */ }
     // (radios and mixes, RD…, have no end: only their loaded part)
@@ -902,8 +925,8 @@
   }
   function orderUpcoming(ids, current, restore = false) {
     const store = queueStore(), q = store?.getState?.()?.queue;
-    if (!q?.items?.length || !(q.selectedItemIndex >= 0)) throw new Error("YouTube Music's queue isn't ready");
-    const sel = q.selectedItemIndex;
+    const sel = playingAt(q);
+    if (!q?.items?.length || !(sel >= 0)) throw new Error("YouTube Music's queue isn't ready");
     if (current && itemVideoId(q.items[sel]) !== current) throw new Error('another song is playing now');
     const pool = q.items.slice(sel + 1), moved = [];
     for (const id of ids) { const k = pool.findIndex((it) => itemVideoId(it) === id); if (k >= 0) moved.push(pool.splice(k, 1)[0]); }
@@ -911,9 +934,9 @@
     if (items.every((it, k) => it === q.items[k])) return { moved: 0 };
     store.dispatch({ type: 'RESET_ITEMS', payload: items });
     const after = store.getState().queue;
-    if (after.selectedItemIndex !== sel) log('Best Mix: the queue index moved from', sel, 'to', after.selectedItemIndex);
+    if (playingAt(after) !== sel) log('Best Mix: the queue index moved from', sel, 'to', playingAt(after));
     log(restore ? `Best Mix: the queue's old order restored (${moved.length} songs after the playing one)` : `Best Mix: the ${moved.length} songs after the playing one put in a new order`);
-    return { moved: moved.length, index: after.selectedItemIndex };
+    return { moved: moved.length, index: playingAt(after) };
   }
 
   // "Play these mixes" (spec/automix/mix-file.md rule 7): a fresh queue of the file's songs, in order,
@@ -993,8 +1016,8 @@
   async function ownQueue(ids) {
     const store = queueStore(), app = document.querySelector('ytmusic-app');
     const q = store?.getState?.()?.queue;
-    if (!q?.items?.length || !(q.selectedItemIndex >= 0) || typeof app?.networkManager?.fetch !== 'function') throw new Error("YouTube Music's queue isn't ready");
-    const cur = itemVideoId(q.items[q.selectedItemIndex]);
+    if (!q?.items?.length || !(playingAt(q) >= 0) || typeof app?.networkManager?.fetch !== 'function') throw new Error("YouTube Music's queue isn't ready");
+    const cur = itemVideoId(q.items[playingAt(q)]);
     if (ids[0] !== cur) throw new Error('another song is playing now');
     const first = ids.slice(1, 101);
     let items = [];
@@ -1004,7 +1027,7 @@
       items = (res?.queueDatas || []).map((x) => x?.content).filter(Boolean);
     }
     stopTopUps();
-    const now = store.getState().queue, sel = now.selectedItemIndex;
+    const now = store.getState().queue, sel = playingAt(now);
     if (itemVideoId(now.items[sel]) !== cur) throw new Error('another song is playing now');
     if (res?.queueContextParams) store.dispatch({ type: 'SET_QUEUE_CONTEXT_PARAMS', payload: res.queueContextParams });
     const old = new Set(now.items);
@@ -1016,7 +1039,7 @@
     const keepUpTo = after.items.indexOf(now.items[sel]);
     store.dispatch({ type: 'RESET_ITEMS', payload: [...after.items.slice(0, keepUpTo + 1), ...added] });
     const done = store.getState().queue;
-    if (done.selectedItemIndex !== keepUpTo) log('Best Mix: the queue index moved from', keepUpTo, 'to', done.selectedItemIndex);
+    if (playingAt(done) !== keepUpTo) log('Best Mix: the queue index moved from', keepUpTo, 'to', playingAt(done));
     log('Best Mix: everything after the playing song replaced by', added.length, 'songs');
     return added.length + (ids.length > 101 ? await appendSongs(ids.slice(101)) : 0);
   }
@@ -1024,13 +1047,14 @@
   // best-mix.md rule 9.4, 9.6: what the queue holds now
   function queueNow() {
     const q = queueStore()?.getState?.()?.queue;
-    if (!q?.items?.length || !(q.selectedItemIndex >= 0)) throw new Error("YouTube Music's queue isn't ready");
+    const sel = playingAt(q);
+    if (!q?.items?.length || !(sel >= 0)) throw new Error("YouTube Music's queue isn't ready");
     const ids = q.items.map(itemVideoId);
     // a song/video pair plays either one (music-only plays a video's song version): the entry's own id
     // (2026-12-02: the song version of the playing video ended Best Mix as "the queue was replaced")
     const raw = moviePlayer()?.getVideoData?.()?.video_id || '';
     const other = (it) => it?.playlistPanelVideoWrapperRenderer?.counterpart?.[0]?.counterpartRenderer?.playlistPanelVideoRenderer?.videoId || '';
     const at = raw && !ids.includes(raw) ? q.items.findIndex((it) => other(it) === raw) : -1;
-    return { current: ids[q.selectedItemIndex] || '', index: q.selectedItemIndex, ids, shuffle: !!q.shuffleEnabled, playing: at >= 0 ? ids[at] : raw };
+    return { current: ids[sel] || '', index: sel, ids, shuffle: !!q.shuffleEnabled, playing: at >= 0 ? ids[at] : raw };
   }
 })();
