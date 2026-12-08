@@ -75,7 +75,8 @@
   const LOG1K = Math.log(1000);
   const CURVES = {
     gain: { chip: 'Volume', lane: 'volume', name: null, norm: (v) => v, value: (n) => n },
-    bassDb: { chip: 'Bass', lane: 'eq', name: 'bass', norm: (v) => 1 + v / 18, value: (n) => 18 * n - 18 },
+    // (Spotify's EQ low knob, editor.md §3 "The bass band": the band out at the bottom, flat in the middle, +6 dB at the top)
+    bassDb: { chip: 'Bass', lane: 'eq', name: 'bass', norm: (v) => A().yOfBassDb(v), value: (n) => A().bassDbOfY(n) },
     highDb: { chip: 'High', lane: 'eq', name: 'high', norm: (v) => 1 + v / 18, value: (n) => 18 * n - 18 },
     lowpassHz: { chip: 'Lowpass', lane: 'effect', name: 'lp', norm: (v) => Math.log(v / 20) / LOG1K, value: (n) => 20 * Math.pow(1000, n) },
     highpassHz: { chip: 'Highpass', lane: 'effect', name: 'hp', norm: (v) => 1 - Math.log(v / 20) / LOG1K, value: (n) => 20 * Math.pow(1000, 1 - n) },
@@ -1325,7 +1326,8 @@
       g.stroke();
     }
     g.lineWidth = 1;
-    // the plan's EQ (bass, then highs; 0 dB at the top of the lane, BASS_CUT_DB at its bottom) and its
+    // the plan's EQ (bass, then highs; 0 dB at the top of the lane, -18 dB at its bottom, the bass on its
+    // knob's scale: out at the bottom, a boost drawn at the top) and its
     // filters (log Hz: 20 Hz at the bottom, 20 kHz at the top, as the opening of each song's filter)
     const c = s.mix.curves;
     if (c && s.mix.style !== 'loop') {
@@ -1346,7 +1348,7 @@
       const hzLp = (v) => Math.log(Math.max(20, v) / 20) / Math.log(1000);
       const hzHp = (v) => 1 - Math.log(Math.max(20, v) / 20) / Math.log(1000);
       for (const [k, side] of [[0, c.out], [1, c.in]]) {
-        lane(side.bassDb, k, LANE_COLORS.eq, false, db);
+        lane(side.bassDb, k, LANE_COLORS.eq, false, (v) => Math.min(1, 2 * A().yOfBassDb(v)));
         lane(side.highDb, k, LANE_COLORS.eq + 'aa', false, db);
         lane(side.lowpassHz, k, LANE_COLORS.effect, true, hzLp);
         lane(side.highpassHz, k, LANE_COLORS.effect + 'aa', true, hzHp);

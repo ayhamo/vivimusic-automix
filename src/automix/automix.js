@@ -873,6 +873,13 @@
             const t = k / 8, u = 1 - t, w = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t];
             pts.push([at(w.reduce((a, c, i) => a + c * P[i][0], 0)), f(w.reduce((a, c, i) => a + c * P[i][1], 0))]);
           }
+        } else if (f.dense) {
+          // (a line in y that is not a line in the value: each sloped part taken in 8 steps)
+          pts.push([at(P[0][0]), f(P[0][1])]);
+          for (let i = 1; i < P.length; i++) {
+            const n = P[i][1] === P[i - 1][1] ? 1 : 8;
+            for (let k = 1; k <= n; k++) { const t = k / n; pts.push([at(P[i - 1][0] + t * (P[i][0] - P[i - 1][0])), f(P[i - 1][1] + t * (P[i][1] - P[i - 1][1]))]); }
+          }
         } else if (f.linear) {
           for (const p of P) pts.push([at(p[0]), f(p[1])]);
         } else {
@@ -885,6 +892,8 @@
     const gain = Object.assign((y) => clamp(y, 0, 1), { linear: true });
     const amount = gain, amountAbove = Object.assign((y) => clamp((y - 0.5) / 0.5, 0, 1), { linear: true });
     const db = Object.assign((y) => (y >= 0.5 ? 0 : (EDITOR_CUT_DB * (0.5 - y)) / 0.5), { linear: true });
+    // the low band as Spotify plays it (editor.md §3 "The bass band"): to BASS_KILL_DB at 0, a boost above 0.5
+    const bassDb = Object.assign((y) => bassDbOfY(clamp(y, 0, 1)), { dense: true });
     const cutoff = (y) => (y >= 0.5 ? { hp: 20 * Math.pow(HP_CLOSED / 20, (y - 0.5) / 0.5) } : { lp: 20000 * Math.pow(LP_CLOSED / 20000, (0.5 - y) / 0.5) });
     // a lane's shape as a drawing (the deck a curve leaves out, and the shapes drawn here)
     const shape = (lane, v) => {
@@ -902,8 +911,8 @@
         if (!e?.low && !e?.mid && !e?.high) return b;
         const out = {};
         for (const [k, ours] of [['low', 'bass'], ['mid', 'mid'], ['high', 'high']]) {
-          const pts = e[k] ? points(e[k], db) : null;
-          if (pts?.some(([, v]) => v < 0)) out[ours] = pts;
+          const pts = e[k] ? points(e[k], k === 'low' ? bassDb : db) : null;
+          if (pts?.some(([, v]) => (k === 'low' ? v !== 0 : v < 0))) out[ours] = pts;
         }
         return out;
       };
@@ -2366,6 +2375,30 @@
   // A preset's (or custom lanes') curves over a window of D seconds, editor.md §3: points at a
   // fraction x of the window, given here in seconds. beatSec: the beat (null with beat match Off).
   const EDITOR_CUT_DB = -18 /* BASS_CUT_DB, declared further down */, LP_CLOSED = 400, HP_CLOSED = 1000, CUT_RAMP_SEC = 0.008;
+  // editor.md §3 "The bass band" (measured on Spotify's own playback of DJ club Mixes, 2026-12-08): Spotify's
+  // EQ low is a 300 Hz isolator band, y = 0 taking it out entirely. Here the band's level in dB (bassDb):
+  // BASS_KILL_DB at y = 0, gain (y / 0.5)^1.5 below 0.5, y / 0.5 above (a boost, +6.02 dB at 1).
+  const BASS_KILL_DB = -54, BASS_BOOST_DB = 20 * Math.log10(2);   // (+6.02 dB)
+  const bassDbOfY = (y) => (!(y > 0) ? BASS_KILL_DB : y >= 0.5 ? Math.min(BASS_BOOST_DB, 20 * Math.log10(y / 0.5)) : Math.max(BASS_KILL_DB, 30 * Math.log10(y / 0.5)));
+  const yOfBassDb = (v) => (v <= BASS_KILL_DB ? 0 : v >= 0 ? Math.min(1, 0.5 * 10 ** (v / 20)) : 0.5 * 10 ** (v / 30));
+  // The band's level as the three filters each deck has: the 250 Hz low shelf, a peaking filter at 309 Hz
+  // (Q 0.585) and one at 1475 Hz (Q 0.85) after it. Their gains for a bassDb, fitted to a 4th-order
+  // Linkwitz-Riley split at 300 Hz over 30 Hz-16 kHz (0.33 dB rms; the kill within 2 dB of Spotify's
+  // measured cut, the rest within 0.6 dB). All 0 at 0 dB, so at rest the samples pass unchanged.
+  const BASS_PEAK = { hz: 309, Q: 0.585 }, BASS_DIP = { hz: 1475, Q: 0.85 };
+  const BASS_STAGES = [[-54, -56.06, 20.94, -2.13], [-48, -49.87, 16.77, -1.94], [-42, -43.56, 12.79, -1.65], [-36, -37.2, 9.13, -1.3],
+    [-30, -30.85, 5.92, -0.91], [-24, -24.53, 3.26, -0.53], [-18, -18.28, 1.26, -0.2], [-15, -15.17, 0.54, -0.08],
+    [-12, -12.09, 0.01, 0.02], [-9, -9.03, -0.31, 0.08], [-6, -5.99, -0.42, 0.09], [-3, -2.98, -0.31, 0.07],
+    [-1.5, -1.49, -0.18, 0.04], [0, 0, 0, 0], [1.5, 1.48, 0.24, -0.05], [3, 2.96, 0.52, -0.11],
+    [4.5, 4.43, 0.86, -0.17], [6.02, 5.91, 1.25, -0.25]];
+  function bassStages(v) {
+    const T = BASS_STAGES, x = clamp(Number(v) || 0, T[0][0], T[T.length - 1][0]);
+    if (x === 0) return [0, 0, 0];
+    let i = 1;
+    while (i < T.length - 1 && T[i][0] < x) i++;
+    const [a, b] = [T[i - 1], T[i]], u = (x - a[0]) / (b[0] - a[0]);
+    return [1, 2, 3].map((k) => a[k] + u * (b[k] - a[k]));
+  }
   // Spotify's presets, as its mix editor shows them (editor.md §2); `smooth` is Spotify's Fade
   const PRESET_LANES = {
     smooth: { volume: 'smooth', eq: 'centerBassSwap', effect: 'none' },
@@ -2446,16 +2479,20 @@
       case 'overlap1BarCutOut': out.gain = at([[0, 1], [bar1, 1], [bar1 + e, 0]]); inn.gain = at([[0, 0], [e, 1]]); break;
       default: return null;
     }
-    const swap = (c) => { out.bassDb = at([[c - hb, 0], [c + hb, C]]); inn.bassDb = at([[0, C], [c - hb, C], [c + hb, 0]]); };
+    // the bass goes to BASS_KILL_DB (the band out, as Spotify plays it); the highs to C
+    const K = BASS_KILL_DB, h2 = Math.min(0.5, 2 * hb);
+    const swap = (c) => { out.bassDb = at([[c - hb, 0], [c + hb, K]]); inn.bassDb = at([[0, K], [c - hb, K], [c + hb, 0]]); };
     switch (lanes.eq) {
       case 'centerBassSwap': swap(0.5); break;
-      case 'endBassSwap': swap(0.875); break;
+      // (Spotify's: over the window's last beat, B's bass in at its end; measured 2026-12-08)
+      case 'endBassSwap': out.bassDb = at([[1 - h2, 0], [1, K]]); inn.bassDb = at([[0, K], [1 - h2, K], [1, 0]]); break;
       case 'threeBandFade': swap(0.5); out.highDb = at([[0.5, 0], [1, C]]); inn.highDb = at([[0, C], [0.5, 0]]); break;
-      case 'quickBassCut': out.bassDb = at([[0, 0], [2 * hb, C]]); break;
-      case 'startBassSwap': swap(0.125); break;
-      case 'longBassCut': out.bassDb = at([[0, 0], [0.5, C]]); break;
-      // A's bass eases out over the first half (an S-curve), B's stays full
-      case 'bassFadeOut': out.bassDb = at(Array.from({ length: 17 }, (_, i) => [i / 32, (C * (1 - Math.cos((i / 16) * Math.PI))) / 2])); break;
+      case 'quickBassCut': out.bassDb = at([[0, 0], [2 * hb, K]]); break;
+      // (Spotify's: over the window's first beat; measured 2026-12-08)
+      case 'startBassSwap': out.bassDb = at([[0, 0], [h2, K]]); inn.bassDb = at([[0, K], [h2, 0]]); break;
+      case 'longBassCut': out.bassDb = at([[0, 0], [0.5, K]]); break;
+      // A's bass eases out over the first half (an S-curve on the EQ knob, y 0.5 to 0), B's stays full
+      case 'bassFadeOut': out.bassDb = at(Array.from({ length: 17 }, (_, i) => [i / 32, bassDbOfY(0.25 * (1 + Math.cos((i / 16) * Math.PI)))])); break;
       case 'none': break;
       default: return null;
     }
@@ -2491,7 +2528,7 @@
   const DRAW_KEYS = { volume: ['gain'], eq: ['bassDb', 'midDb', 'highDb'], effect: ['lowpassHz', 'highpassHz', 'noise'], fx: ['echoSend', 'reverbSend', 'delaySend'] };
   const DRAW_CURVES = {
     gain: { lane: 'volume', name: null, lo: 0, hi: 1, hz: false },
-    bassDb: { lane: 'eq', name: 'bass', lo: EDITOR_CUT_DB, hi: 0, hz: false },
+    bassDb: { lane: 'eq', name: 'bass', lo: BASS_KILL_DB, hi: BASS_BOOST_DB, hz: false },
     highDb: { lane: 'eq', name: 'high', lo: EDITOR_CUT_DB, hi: 0, hz: false },
     lowpassHz: { lane: 'effect', name: 'lp', lo: 20, hi: 20000, hz: true },
     highpassHz: { lane: 'effect', name: 'hp', lo: 20, hi: 20000, hz: true },
@@ -3115,6 +3152,7 @@
     loopOrBlend,
     presetCurves, migratePick, normalizeOverride, readMixFile, writeMixFile, exportOverride, mixChanges, importPlan, mixQueue, foldOverride, foldNote, MIX_FORMAT, MIX_VERSION, SPOTIFY_FORMAT, SPOTIFY_VERSION, editorGrid, windowLimits, nudgeWindow, beatMatchOf,
     pointCurves, drawSec, drawX, shapeDrawing, normalizeDrawing, DRAW_MAX_POINTS, songSpeed, normalizeSpeed,
+    BASS_KILL_DB, BASS_BOOST_DB, BASS_PEAK, BASS_DIP, bassDbOfY, yOfBassDb, bassStages, BASS_STAGE_DB: BASS_STAGES.map((r) => r[0]),
     resolveWindow,
     PRESET_LANES,
     PRESET_BARS,
