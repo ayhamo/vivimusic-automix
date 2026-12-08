@@ -27,6 +27,11 @@ Test: `node scripts/best_mix_tests.mjs` (the cases in `best-mix-cases.json`).
    songs come from the whole playlist it plays from (analyse-queue.md rule 1: the queue, then the
    rest of the playlist), in blocks of up to 50 (rule 9). YouTube Music's own Autoplay suggestions
    (the "automix" items after the queue) are not part of it.
+   - The song playing is the queue entry that plays it (or its song/video counterpart), not the
+     queue's selected index as it stands: opened by a `watch?v=X&list=…` link, YouTube Music can keep
+     the index at 0 while X plays further down (seen 2026-12-08, X 40 songs down). Its own Next goes on
+     from X. When the same song is in the queue twice: the entry marked selected, else the one nearest
+     the index. When nothing in the queue plays: the index.
    - A song with no summary (rule 3) keeps its place. It splits the songs into runs; each run is
      sorted on its own, starting from the song before it.
    - Fewer than 3 songs with a summary: nothing is sorted ("not enough songs with an analysis").

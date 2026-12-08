@@ -581,3 +581,43 @@ test('Preview (2026-12-08): the outro copy is asked for once the overview shows 
   // a failed early ask is the tick's business, not a give-up (the tail handler)
   assert.match(between(xf, 'if (!d.ok) {', 'if (d.automix) {'), /warmId === d\.id && reqId !== d\.id\) \{ warmId = d\.id \+ ' failed'; return; \}/);
 });
+
+test('Best Mix: opened by a watch?v=X&list= link, the playing entry is X, not the stale queue index 0 (live 2026-12-08)', async () => {
+  const page = readFileSync(new URL('../src/automix/crossfade-page.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const item = (id, selected) => ({ playlistPanelVideoRenderer: { videoId: id, ...(selected ? { selected: true } : {}) } });
+  // seen live on a 600-song playlist: selectedItemIndex 0, X 40 songs down and the only entry marked selected
+  let state = { queue: { items: [item('first'), item('b'), item('X', true), item('c'), item('d')], selectedItemIndex: 0, queueContextParams: 'PL', nextQueueItemId: 9 } };
+  const store = { getState: () => state, dispatch: (a) => {
+    const q = state.queue;
+    if (a.type === 'RESET_ITEMS') state = { queue: { ...q, items: [...a.payload] } };
+    if (a.type === 'ADD_ITEMS') { const items = [...q.items]; items.splice(a.payload.index, 0, ...a.payload.items); state = { queue: { ...q, items } }; }
+    if (a.type === 'SET_QUEUE_CONTEXT_PARAMS') state = { queue: { ...q, queueContextParams: a.payload } };
+  } };
+  const qc = { store: { store } };
+  const nm = { fetch: async (url, body) => ({ queueContextParams: 'OURS', queueDatas: (body.videoIds || []).map((id) => ({ content: item(id) })) }) };
+  const document = { querySelector: (s) => (s === 'ytmusic-player-queue' ? { queue: qc } : s === 'ytmusic-app' ? { networkManager: nm } : null) };
+  let playing = 'X';
+  const ctx = vm.createContext({ document, location: { href: 'https://music.youtube.com/watch?v=X&list=RDX' }, URL, moviePlayer: () => ({ getVideoData: () => ({ video_id: playing }) }), log: () => {} });
+  vm.runInContext(between(page, '  const queueStore = ', '\n  // "Play these mixes"') + between(page, '  function stopTopUps', '\n  // best-mix.md rule 9.4: songs added') + between(page, '  async function ownQueue', '\n  // best-mix.md rule 9.4, 9.6')
+    + between(page, '  function queueNow', '\n})();') + '\nObject.assign(this, { upcomingSongs, allQueueSongs, orderUpcoming, ownQueue, queueNow, playingAt });', ctx);
+  const ids = () => state.queue.items.map((it) => it.playlistPanelVideoRenderer.videoId);
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.upcomingSongs())), { current: 'X', ids: ['c', 'd'] });
+  assert.deepEqual([...(await ctx.allQueueSongs()).ids], ['X', 'c', 'd']);
+  const n = ctx.queueNow();
+  assert.equal(n.current, 'X'); assert.equal(n.index, 2);
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.orderUpcoming(['d', 'c'], 'X'))), { moved: 2, index: 2 });
+  assert.deepEqual(ids(), ['first', 'b', 'X', 'd', 'c'], 'the songs after X reordered, the ones before it left');
+  assert.equal(await ctx.ownQueue(['X', 'e', 'f']), 2);
+  assert.deepEqual(ids(), ['first', 'b', 'X', 'e', 'f']);
+  // the same song twice in the queue: the one marked selected; with neither marked, the nearest to the index
+  state = { queue: { items: [item('X'), item('a'), item('X', true)], selectedItemIndex: 1 } };
+  assert.equal(ctx.playingAt(state.queue), 2);
+  state = { queue: { items: [item('a'), item('X'), item('b'), item('X')], selectedItemIndex: 0 } };
+  assert.equal(ctx.playingAt(state.queue), 1);
+  // the index as it is when it is the playing entry, or when nothing in the queue plays
+  state = { queue: { items: [item('X'), item('a')], selectedItemIndex: 0 } };
+  assert.equal(ctx.playingAt(state.queue), 0);
+  playing = 'elsewhere';
+  state = { queue: { items: [item('a'), item('b')], selectedItemIndex: 1 } };
+  assert.equal(ctx.playingAt(state.queue), 1);
+});
