@@ -33,6 +33,11 @@ must still have 0 cuts, and the platform logs it.
     glide and was caught up before the take-over.
 - **Phone:** its own logcat measurements on the real device (the emulator's audio timing doesn't
   count).
+  - [phone] A gliding deck was never handed back at the glide's end unmeasured, so the 3 s rule above
+    isn't needed. YT's player takes over 1 s past the glide at the earliest (`Mix.elementAt`), and only
+    once its position is within 15 ms of where the deck is (`Engine.align`: the median of 200 ms of
+    readings, against B's own speed). That reading needs no shared audio, so it runs during the glide
+    too. Without it, the hand-over is forced after 8 s or where the copy ends. Checked 2026-12-08.
 
 Each platform reports its numbers against this table; a miss is a bug on that platform.
 
