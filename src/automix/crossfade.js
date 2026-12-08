@@ -2564,15 +2564,21 @@
   }
   // The new song is on YouTube's player: silent, held to the clock, it takes over
   // at the blend's end, or where the deck's glide back to x1.0 ends.
+  const GLIDE_EAR_SEC = 3;
   function blendTakeOver(g, v) {
     const now = g.ctx.currentTime, m = live.mix, rate = m.rate || 1, H = 0.025, L = live, G = L.deckGlide, to = m.speedIn || 1;
     if (st.id !== m.nextId) { abortLive('the queue played another song than the blend was for'); return; }
     // just after the curves end (an event inside one is refused), or later if the player came late
     // (a next song cued near its opening: the player only plays from where the plan reaches 0:00, so
     // the deck plays on until the player has played long enough to be matched by ear, alignByEar)
-    const tk = Math.max((G ? G.end : L.t0 + L.D) + 0.02, now + 1.6, G ? 0 : L.t0 - inStartOf(m) / rate + 4);
+    let tk = Math.max((G ? G.end : L.t0 + L.D) + 0.02, now + 1.6, G ? 0 : L.t0 - inStartOf(m) / rate + 4);
     const trackAt = (t) => (G && t >= G.end ? G.trackAtEnd + (t - G.end) * to : inStartOf(m) + (t - L.t0) * rate);
     if (trackAt(tk + 0.5) > inPrep.end) { abortLive('the player came too late for the incoming deck'); return; }
+    // after a glide the deck and the player play the same moments at one speed: the deck plays on
+    // GLIDE_EAR_SEC more, where its copy reaches, so the take-over is matched by ear there too
+    // (before 2026-12-08 it was taken at the glide's end unchecked: up to the 30 ms of alignByEar's skip)
+    const earAfterGlide = !!G && trackAt(tk + GLIDE_EAR_SEC + 0.5) <= inPrep.end;
+    if (earAfterGlide) tk += GLIDE_EAR_SEC;
     deck?.cancel();
     deck = new PlayerDeck(g, v, st.id);
     // held to the clock from now on (silent behind the gate), so its level can be read early
@@ -2594,10 +2600,11 @@
     // (while the deck still glides, the two play different moments: only the late check then)
     const early = now + 2;
     if (!G && early < tk - 1.2) setTimeout(() => matchInLevel(L, early + 0.8), (early - now) * 1000);
-    // (in step by ear first: while the deck glides, the two play different moments)
+    // (in step by ear first: while the deck glides, the two play different moments, so then from its end)
     if (!G) alignByEar(L, deck, inDeck, trackAt, rate, from + 0.6, tk - 0.1);
+    else if (earAfterGlide) alignByEar(L, deck, inDeck, trackAt, to, G.end + 0.3, tk - 0.1);
     setTimeout(() => matchInLevel(L, tk - 0.05), Math.max(0, (tk - 0.45 - now) * 1000));
-    log(`automix: the new song waits on the player, taking over from the incoming deck in ${(tk - now).toFixed(2)} s${G ? ` (the deck glides from x${rate.toFixed(3)} to x1.000 first, ${(G.end - L.t0 - L.D).toFixed(1)} s; the player stays at x1.000)` : ''}`);
+    log(`automix: the new song waits on the player, taking over from the incoming deck in ${(tk - now).toFixed(2)} s${G ? ` (the deck glides from x${rate.toFixed(3)} to x1.000 first, ${(G.end - L.t0 - L.D).toFixed(1)} s${earAfterGlide ? `, then ${GLIDE_EAR_SEC} s matched by ear` : ''}; the player stays at x1.000)` : ''}`);
     addonEvent('takeover', { id: st.id, tk, H, startPos: trackAt(tk), inAddon: !!inPrep.addon });
     startStreamDeck(g, v, st.id, tk, H, L, trackAt(tk));
     L.mixEnd = tk;
