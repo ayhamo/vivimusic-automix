@@ -1179,6 +1179,9 @@
     // Automix's outgoing deck (BitChord): bass swap, high-shelf cross and the
     // filter mix's high-pass. Flat / open for a plain crossfade.
     const bass = new BiquadFilterNode(ctx, { type: 'lowshelf', frequency: 250, gain: 0 });
+    // (the bass band's other two filters, editor.md §3 "The bass band": a preset or drawn bassDb plays on all three)
+    const bassPeak = new BiquadFilterNode(ctx, { type: 'peaking', frequency: 309, Q: 0.585, gain: 0 });
+    const bassDip = new BiquadFilterNode(ctx, { type: 'peaking', frequency: 1475, Q: 0.85, gain: 0 });
     // (a drawn mid band, editor.md §12: 0 dB passes through unchanged)
     const midB = new BiquadFilterNode(ctx, { type: 'peaking', frequency: 1000, Q: 0.7, gain: 0 });
     const high = new BiquadFilterNode(ctx, { type: 'highshelf', frequency: 4000, gain: 0 });
@@ -1189,7 +1192,7 @@
     const vol = ctx.createGain();
     const srcGain = ctx.createGain();
     src.buffer = p.buf;
-    src.connect(srcGain); srcGain.connect(fade); fade.connect(bass); bass.connect(midB); midB.connect(high); high.connect(hp);
+    src.connect(srcGain); srcGain.connect(fade); fade.connect(bass); bass.connect(bassPeak); bassPeak.connect(bassDip); bassDip.connect(midB); midB.connect(high); high.connect(hp);
     if (lp) { hp.connect(lp); lp.connect(vol); } else hp.connect(vol);
     vol.connect(g.entry);
     // a preset's Effects sends (editor.md §12): the deck after its fader, EQ and filters, into the returns
@@ -1232,7 +1235,7 @@
     }
 
     const me = {
-      phase: 'asked', oldId: st.id, N, mix, src, srcGain, fade, bass, mid: midB, high, hp, lp, vol, base, muted: false, echo, sends,
+      phase: 'asked', oldId: st.id, N, mix, src, srcGain, fade, bass, bassPeak, bassDip, mid: midB, high, hp, lp, vol, base, muted: false, echo, sends,
       // the player's volume `base` was measured at, and the level since (the slider moved: k = volume / volRef)
       volRef: v.volume || 1, k: 1, deckBase: base, inBase: base, uvolRef: st.uvol > 0 ? st.uvol : 0,
       aPos: p.start + idxT / sr - st.off,   // old song's position (s) at T, for the lyrics
@@ -1333,7 +1336,7 @@
     const now = g.ctx.currentTime;
     // (at rest exactly transparent: a high-pass at 0 Hz and a low-pass at Nyquist pass the samples through)
     const ins = fxBuses.get(g.ctx)?.inSend;
-    for (const [param, v] of [[g.bassFilter?.gain, 0], [g.midFilter?.gain, 0], [g.highFilter?.gain, 0], [g.highpass?.frequency, 0], [g.lowpass?.frequency, g.ctx.sampleRate / 2],
+    for (const [param, v] of [[g.bassFilter?.gain, 0], [g.bassPeak?.gain, 0], [g.bassDip?.gain, 0], [g.midFilter?.gain, 0], [g.highFilter?.gain, 0], [g.highpass?.frequency, 0], [g.lowpass?.frequency, g.ctx.sampleRate / 2],
       [ins?.echoSend.gain, 0], [ins?.reverbSend.gain, 0], [ins?.delaySend.gain, 0]]) {
       if (!param) continue;
       param.cancelScheduledValues(now);
@@ -2118,6 +2121,21 @@
       else param.linearRampToValueAtTime(v, t0 + t);
     }
   }
+  // a bassDb ramp cut at each depth of BASS_STAGES it crosses, so both filters' straight ramps follow the fit
+  function bassEvents(ev) {
+    const T = window.__viviAutomix?.BASS_STAGE_DB || [];
+    const out = [ev[0]];
+    for (let i = 1; i < ev.length; i++) {
+      const [ta, va] = ev[i - 1], [tb, vb, step] = ev[i];
+      if (!step && va !== vb) {
+        const lo = Math.min(va, vb), hi = Math.max(va, vb);
+        const mids = T.filter((d) => d > lo && d < hi).sort((x, y) => (va < vb ? x - y : y - x));
+        for (const d of mids) out.push([ta + ((d - va) / (vb - va)) * (tb - ta), d, false]);
+      }
+      out.push(ev[i]);
+    }
+    return out;
+  }
   // the faders of a preset (the plan's loudness trim on top, as automix.js trimmed)
   function presetGains(m, D, skip = 0) {
     const t = m.trim, ss = (x) => x * x * (3 - 2 * x);
@@ -2149,9 +2167,23 @@
       [g.lowpass?.frequency, c.in.lowpassHz, true, nyq, pre], [g.highpass?.frequency, c.in.highpassHz, true, 0, pre],
       ...sendKeys.map((k) => [bus?.inSend[k].gain, c.in[k], false, 0, pre]),
     ];
+    // the bass band (editor.md §3 "The bass band"): its dB played on the low shelf and the two peaking
+    // filters after it, each event's dB as the three gains (bassStages), a ramp cut where it crosses a fitted depth
+    const bassMore = { out: [live.bassPeak, live.bassDip], in: [g.bassPeak, g.bassDip] };
     for (const [param, pts, geo, rest, from] of lanes) {
       if (!param || !pts?.length) continue;
-      playEvents(param, curveEvents(pts, curvesSec(m, D), geo, null, D, skip), t0, from, geo);
+      const ev = curveEvents(pts, curvesSec(m, D), geo, null, D, skip);
+      const side = pts === c.out.bassDb ? 'out' : pts === c.in.bassDb ? 'in' : null;
+      const S = window.__viviAutomix?.bassStages;
+      if (side && S) {
+        const st = bassEvents(ev).map(([t, v, s]) => [t, S(v), s]);
+        playEvents(param, st.map(([t, v, s]) => [t, v[0], s]), t0, from, false);
+        bassMore[side].forEach((node, k) => {
+          if (!node) return;
+          playEvents(node.gain, st.map(([t, v, s]) => [t, v[k + 1], s]), t0, from, false);
+          if (rest != null) node.gain.setValueAtTime(rest, end);
+        });
+      } else playEvents(param, ev, t0, from, geo);
       if (rest != null) param.setValueAtTime(rest, end);   // (Hz curves end open: then exactly transparent)
     }
     // the noise (§12 rule 3): from the window's start to its end, not under the deck's fader

@@ -134,15 +134,43 @@ a fraction `x` of the window's length `D` (t = x·D).
 
 | Name | Value | Note |
 |---|---|---|
-| `CUT_DB` | −18 dB | the planner's `BASS_CUT_DB` |
+| `CUT_DB` | −18 dB | the highs' cut (the planner's `BASS_CUT_DB`) |
+| `KILL` | −54 dB | the bass band out (`BASS_KILL_DB`, below) |
 | shelves | low shelf 250 Hz, high shelf 4 kHz | slope 1, the Web Audio default; both apps already use these |
+| bass peaks | peaking 309 Hz, Q 0.585; peaking 1475 Hz, Q 0.85 | after the low shelf (`BASS_PEAK`, `BASS_DIP`, below) |
 | `LP_CLOSED` | 400 Hz | |
 | `HP_CLOSED` | 1000 Hz | |
 | open filters | LP 20 kHz, HP 20 Hz | |
 | `CUT_RAMP_SEC` | 0.008 s | the cut ramp, `e = 0.008 / D` as a fraction |
 
 `hb` is half a beat as a fraction of the window: `0.5 · beatSec / D`. With beat match Off it is
-`0.02`.
+`0.02`. `h2` is one beat, `min(0.5, 2 · hb)`.
+
+**The bass band** (measured 2026-12-08 on Spotify's own playback of DJ club Mixes,
+`research/spotify-mixes/club-recordings`, 88 pairs; the presets' EQ and every imported `eq.low`).
+Spotify's EQ low is an isolator: the band under 300 Hz, a 4th-order Linkwitz-Riley split, taken out
+entirely at y = 0 (measured −45 dB at 85 Hz, −33 at 120, −20 at 170, −10 at 240, −3.4 at 340, −1 at
+480). `bassDb` is that band's level:
+
+- `bassDbOfY(y)`: `KILL` at 0; `30·log10(y / 0.5)` below 0.5 (gain `(y / 0.5)^1.5`); 0 at 0.5;
+  `20·log10(y / 0.5)` above (gain `y / 0.5`, +6.02 dB at 1, `BASS_BOOST_DB`). `yOfBassDb` is its
+  inverse. Measured: flat steps 0.0 ± 0.3 dB, the cut side within 2 dB of the curve.
+- Played on three filters per deck: the 250 Hz low shelf, then peaking filters at 309 Hz (Q 0.585)
+  and 1475 Hz (Q 0.85). `bassStages(bassDb)` gives their gains, interpolated in this table (fitted
+  to the split over 30 Hz-16 kHz, 0.33 dB rms; the kill reads −50 at 50 Hz, −40.7 at 85, −32 at 120,
+  −22 at 170, −10.5 at 240, −2.4 at 340, within 0.6 dB of flat above 800 Hz; a shelf and one peak
+  alone left the mids +1.6 dB at 2 kHz):
+
+  | bassDb | −54 | −48 | −42 | −36 | −30 | −24 | −18 | −15 | −12 | −9 | −6 | −3 | −1.5 | 0 | 1.5 | 3 | 4.5 | 6.02 |
+  |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+  | shelf | −56.06 | −49.87 | −43.56 | −37.2 | −30.85 | −24.53 | −18.28 | −15.17 | −12.09 | −9.03 | −5.99 | −2.98 | −1.49 | 0 | 1.48 | 2.96 | 4.43 | 5.91 |
+  | peak 309 | 20.94 | 16.77 | 12.79 | 9.13 | 5.92 | 3.26 | 1.26 | 0.54 | 0.01 | −0.31 | −0.42 | −0.31 | −0.18 | 0 | 0.24 | 0.52 | 0.86 | 1.25 |
+  | peak 1475 | −2.13 | −1.94 | −1.65 | −1.3 | −0.91 | −0.53 | −0.2 | −0.08 | 0.02 | 0.08 | 0.09 | 0.07 | 0.04 | 0 | −0.05 | −0.11 | −0.17 | −0.25 |
+
+  All are 0 at 0 dB, so at rest the samples pass unchanged. A ramp is cut at each depth of the
+  table it crosses, so the filters' straight ramps follow the fit.
+- Auto's own bass swap (the planner's `KILL_DB`, the loop mix's `BASS_CUT_DB`) stays on the low shelf
+  alone, as before.
 
 ### Volume (`gain` per deck)
 
@@ -165,14 +193,19 @@ a fraction `x` of the window's length `D` (t = x·D).
 
 | Shape | Outgoing | Incoming |
 |---|---|---|
-| centerBassSwap | bass [0.5−hb, 0] [0.5+hb, CUT] | bass [0, CUT] [0.5−hb, CUT] [0.5+hb, 0] |
-| endBassSwap | bass [0.875−hb, 0] [0.875+hb, CUT] | bass [0, CUT] [0.875−hb, CUT] [0.875+hb, 0] |
+| centerBassSwap | bass [0.5−hb, 0] [0.5+hb, KILL] | bass [0, KILL] [0.5−hb, KILL] [0.5+hb, 0] |
+| endBassSwap | bass [1−h2, 0] [1, KILL] | bass [0, KILL] [1−h2, KILL] [1, 0] |
 | threeBandFade | as centerBassSwap, plus high [0.5, 0] [1, CUT] | as centerBassSwap, plus high [0, CUT] [0.5, 0] |
-| quickBassCut | bass [0, 0] [2·hb, CUT] | none |
-| startBassSwap | bass [0.125−hb, 0] [0.125+hb, CUT] | bass [0, CUT] [0.125−hb, CUT] [0.125+hb, 0] |
-| longBassCut | bass [0, 0] [0.5, CUT] | none |
-| bassFadeOut | bass CUT · (1 − cos(t·π)) / 2 at x = t / 2, t = 0, 1/16 … 1 (17 points; an S-curve to CUT at 0.5) | none |
+| quickBassCut | bass [0, 0] [2·hb, KILL] | none |
+| startBassSwap | bass [0, 0] [h2, KILL] | bass [0, KILL] [h2, 0] |
+| longBassCut | bass [0, 0] [0.5, KILL] | none |
+| bassFadeOut | bass `bassDbOfY(0.25 · (1 + cos(t·π)))` at x = t / 2, t = 0, 1/16 … 1 (17 points; an S-curve on the knob, y 0.5 to 0 at 0.5) | none |
 | none | none | none |
+
+Swap timing as Spotify's (measured 2026-12-08): Center swaps at 0.49-0.51 (12 of 14 pairs); Start
+over the window's first beat (7 of 8 pairs at 0.00-0.05); End over its last beat, B's bass in at
+0.98-1.01 (3 of 3). Quick bass cut was heard on one pair only (A faded out from 0.65 to 0.9), so it
+stays this app's. The highs' cut stays at `CUT`: no recorded mix draws a mid or high curve below flat.
 
 **Question 3: the mid band.** "3-band fade" uses the two shelves plus the volume lane; no shape
 moves the mids. A drawing can (`mid`, plan `midDb`: §12), since Spotify's mixes draw it.
@@ -370,6 +403,15 @@ What the limits are, in words:
     ramp (8 s instead of the tail lead for a loop), which leaves time to ask for it. A loop mix's copy
     is cut from its loop deck, ready before its plan: it seeks at once. Greyed out while the plan
     isn't editable or under 25 s are left.
+  - **[phone]** The same seek point, 10 s before the mix is heard (2026-12-08; it was the old jump).
+    The phone plays the mix on its own decks, which must be built and armed before the takeover, 6 s
+    after that point; the tick builds them only 14 s before the takeover. The decoded copies they are
+    built from are kept by the analysis, so they are already there when the overview shows a mix.
+    The press asks the tick to build and arm the mix at once, and seeks once it is armed. It is not
+    built ahead of the press: an armed mix fixes the next song (Best Mix and Restore wait) and an
+    edit throws it away. Not armed within 5 s, or not built (decoded audio missing): the old jump.
+    The old jump at once for Morphe's crossfade (nothing of ours to build); while a loop mix is still
+    being looked for, the build waits for it, so that press ends in the old jump too.
 - The first window edit of one side (a drag or a nudge) saves the other side too, where the plan has
   it at that moment. With one side saved, the planner would still move the other (B's skip cap, the
   vocal re-route), and B's mix-in could jump bars under a 10 ms nudge of A.
@@ -453,8 +495,8 @@ the window.
    - It keeps the planner's tempo ramp before the mix and the rate curve for the beat-match mode.
 4. `family` (migrated picks only) forces the planner's own blend or filter mix, as today.
 
-Both engines play `plan.curves`. The extension's engine plays gain, the low and high shelves, HP, LP
-and rate on both decks. The phone's blend engine plays the same six.
+Both engines play `plan.curves`. The extension's engine plays gain, the low and high shelves (the
+bass on the shelf and its two peaks, §3 "The bass band"), HP, LP and rate on both decks. The phone's blend engine plays the same six.
 
 ## 10. Drawn curves
 
@@ -482,7 +524,8 @@ drawing:
   | Lane | Per deck | Plan curve | Range |
   |---|---|---|---|
   | volume | the list itself | `gain` | 0..1 |
-  | eq | `bass`, `mid`, `high` | `bassDb`, `midDb`, `highDb` | −18..0 dB |
+  | eq | `bass` | `bassDb` | −54..+6.02 dB (`KILL`..`BASS_BOOST_DB`, §3 "The bass band") |
+  | eq | `mid`, `high` | `midDb`, `highDb` | −18..0 dB |
   | effect | `lp`, `hp` | `lowpassHz`, `highpassHz` | 20..20000 Hz |
   | effect | `noise` | `noise` | 0..1 |
   | fx (§12) | `echo`, `reverb`, `delay` | `echoSend`, `reverbSend`, `delaySend` | 0..1 |
@@ -735,6 +778,10 @@ the overview reads from the planner.
    | Filter (`effect`: low-pass, high-pass, noise) | pink `#EF97FF`, its sweep a straight diagonal where the curve is one |
    | Effects (echo, reverb, delay sends) | grey-white `#DADADA` |
    | Looping | orange `#FFA500` |
+
+   The EQ's heights: mid and high 0 dB at the top, −18 dB at the bottom. The bass on Spotify's knob:
+   drawing it, `yOfBassDb` (the band out at the bottom, flat in the middle, +6 dB at the top, §3 "The
+   bass band"); the plan's curve in the overview, `2 · yOfBassDb` (flat at the top, a boost held there).
 
    Every lane is a solid line, as Spotify draws them (the filter's dashes go). A lane with more
    than one curve (EQ's bass, mid and high; the filter's low-pass and high-pass; the three sends)

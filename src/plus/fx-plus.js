@@ -7,7 +7,7 @@
   // ── equalizer.js: Automix filters between the crossfade gate and the EQ ──
   let xf = null;
   window.__viviEqPlus = {
-    // Builds gate → bass → mid → high → high-pass → low-pass and returns the last node,
+    // Builds gate → bass (shelf, two peaks) → mid → high → high-pass → low-pass and returns the last node,
     // which equalizer.js connects to the EQ's entry in place of the gate.
     chain(audioCtx, xfGate) {
       const xfBassFilter = audioCtx.createBiquadFilter();
@@ -23,12 +23,18 @@
       // samples through unchanged (20 Hz / 20 kHz were still filters, on every song)
       const xfHighpass = new BiquadFilterNode(audioCtx, { type: 'highpass', frequency: 0, Q: 0.7 });
       const xfLowpass = new BiquadFilterNode(audioCtx, { type: 'lowpass', frequency: audioCtx.sampleRate / 2, Q: 0.7 });
+      // the bass band's other two filters (editor.md §3 "The bass band", automix.js BASS_PEAK, BASS_DIP): with
+      // the low shelf they take out the band below 300 Hz as Spotify's EQ low does; 0 dB at rest passes the samples unchanged
+      const xfBassPeak = new BiquadFilterNode(audioCtx, { type: 'peaking', frequency: 309, Q: 0.585, gain: 0 });
+      const xfBassDip = new BiquadFilterNode(audioCtx, { type: 'peaking', frequency: 1475, Q: 0.85, gain: 0 });
       xfGate.connect(xfBassFilter);
-      xfBassFilter.connect(xfMidFilter);
+      xfBassFilter.connect(xfBassPeak);
+      xfBassPeak.connect(xfBassDip);
+      xfBassDip.connect(xfMidFilter);
       xfMidFilter.connect(xfHighFilter);
       xfHighFilter.connect(xfHighpass);
       xfHighpass.connect(xfLowpass);
-      xf = { bassFilter: xfBassFilter, midFilter: xfMidFilter, highFilter: xfHighFilter, highpass: xfHighpass, lowpass: xfLowpass };
+      xf = { bassFilter: xfBassFilter, bassPeak: xfBassPeak, bassDip: xfBassDip, midFilter: xfMidFilter, highFilter: xfHighFilter, highpass: xfHighpass, lowpass: xfLowpass };
       return xfLowpass;
     },
     // Adds those nodes to window.__viviAudioGraph, plus mix (before the safety
