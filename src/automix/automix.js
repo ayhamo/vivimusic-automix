@@ -887,7 +887,11 @@
           for (let k = 0; k <= 4; k++) { const t = k / 4; pts.push([at(a[0] + t * (b[0] - a[0])), f(a[1] + t * (b[1] - a[1]))]); }
         }
       }
-      return pts.map(([x, v]) => [r3(clamp(x, 0, N)), r3(v)]).filter((p, i, a) => !i || p[0] !== a[i - 1][0] || p[1] !== a[i - 1][1]);
+      const out = pts.map(([x, v]) => [r3(clamp(x, 0, N)), r3(v)]).filter((p, i, a) => !i || p[0] !== a[i - 1][0] || p[1] !== a[i - 1][1]);
+      // points at one x (a segment with start == end, Spotify's instant jump, or steps closer than the
+      // rounding): the first and the last, a jump from the value before to the value after (a drawing
+      // keeps two points at one x, editor.md §10 rule 2; its third was dropped and the jump lost)
+      return out.filter((p, i, a) => !(i > 0 && i < a.length - 1 && a[i - 1][0] === p[0] && a[i + 1][0] === p[0]));
     };
     const gain = Object.assign((y) => clamp(y, 0, 1), { linear: true });
     const amount = gain, amountAbove = Object.assign((y) => clamp((y - 0.5) / 0.5, 0, 1), { linear: true });

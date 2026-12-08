@@ -2132,3 +2132,27 @@ test("Spotify's bass band (editor.md §3 \"The bass band\"): knob to dB, the thr
   const up = r.mixes[0].override.lanes.eq.out.bass;
   assert.equal(JSON.stringify(up[up.length - 1]), JSON.stringify([16, 6.021]));
 });
+
+test("Spotify import: a segment with start == end is an instant jump, kept as two points at one x (Feel This Moment -> Domino, 2026-12-08)", () => {
+  const A = loadAutomix(0);
+  const t = (id, yt) => ({ uri: 'spotify:track:' + id, youtubeVideoId: yt, title: id, artists: ['X'], durationMs: 300000 });
+  // the DJ club Mixes export's own curves for this pair (16 bars, End bass swap)
+  const eq = { from: { low: [{ start: 0, end: 0.5, points: [[0, 0.5], [1, 0.5]] }, { start: 0.5, end: 0.5, points: [[0, 0.5], [1, 0]] }, { start: 0.5, end: 1, points: [[0, 0], [0.333333, 0], [0.666667, 0], [1, 0]] }] },
+    to: { low: [{ start: 0, end: 0.40625, points: [[0, 0], [1, 0]] }, { start: 0.40625, end: 0.5, points: [[0, 0], [1, 1]] }, { start: 0.5, end: 1, points: [[0, 1], [0.333333, 1], [0.666667, 0.5], [1, 0.5]] }] } };
+  const r = A.readMixFile(JSON.stringify({ format: 'spotify-mix-export', version: 3, playlist: { name: 'T', tracks: [] }, mixes: [
+    { index: 1, from: t('a', '0YYWgKTgAQw'), to: t('b', 'FMtgC9lYt2w'), fromStartMs: 197250, toStartMs: 52778, durationMs: 28560, bars: 16, fromBpm: 134.453781,
+      style: { basePresetId: 10, eq: 10, eqName: 'End bass swap', filter: 10, looping: 0 }, curves: { eq } }] }));
+  const ov = r.mixes[0].override, out = ov.lanes.eq.out.bass, inn = ov.lanes.eq.in.bass;
+  // A: flat to beat 32, then out at once and held (before the fix: [32, -1.74] then a 4-beat ramp to -54)
+  assert.deepEqual(JSON.parse(JSON.stringify(out.slice(0, 3))), [[0, 0], [32, 0], [32, -54]]);
+  assert.ok(out.slice(2).every(([x, v]) => v === -54), JSON.stringify(out));
+  // B: out to beat 26, the knob up to 1 (+6.02 dB) by beat 32, then the Bezier back to flat
+  assert.deepEqual(JSON.parse(JSON.stringify(inn.slice(0, 2))), [[0, -54], [26, -54]]);
+  assert.equal(JSON.stringify(inn.find(([x]) => x === 32)), JSON.stringify([32, 6.021]));
+  assert.equal(JSON.stringify(inn.at(-1)), JSON.stringify([64, 0]));
+  // every drawing as saved keeps all its points: never three at one x
+  for (const pts of [out, inn]) {
+    assert.equal(JSON.stringify(A.normalizeDrawing('eq', { unit: 'beat', out: { bass: pts }, in: {} }).out.bass), JSON.stringify(pts));
+    assert.ok(pts.every((p, i) => i < 2 || !(pts[i - 1][0] === p[0] && pts[i - 2][0] === p[0])));
+  }
+});
