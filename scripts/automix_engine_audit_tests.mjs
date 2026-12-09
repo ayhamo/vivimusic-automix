@@ -341,14 +341,14 @@ test('Best Mix keeps going (2026-12-02), rules 9.1-9.6: blocks drawn from the wh
     const asks = [], wanted = [];
     const ctx = vm.createContext({
       window: { __viviBestMix: BM, __viviAutomix: { saved: async () => null, appleFor: async () => null, plan: () => null, isEnabled: () => true } },
-      live: null, log: () => {}, Math, Map, Set, Promise, setInterval: () => 1, clearInterval: () => {},
+      live: null, log: () => {}, Math, Map, Set, Promise, setInterval: () => 1, clearInterval: () => {}, setTimeout: (f) => f(),
       wantSong: (id) => wanted.push(id), songs: new Map(), analyseWhenIn: new Set(),
       askPage: async (m) => {
         asks.push(m.type);
         if (m.type === 'queue-all') return { ok: true, current: 's0', ids: all.slice(), fromPlaylist: 70 };
         if (m.type === 'queue-own') { fake.ids = m.ids.slice(); fake.index = 0; return { ok: true, n: m.ids.length }; }
         if (m.type === 'queue-append') { if (fake.drop) return { ok: true, n: 0 }; fake.ids.push(...m.ids); return { ok: true, n: m.ids.length }; }
-        if (m.type === 'queue-now') return { ok: true, current: fake.ids[fake.index], index: fake.index, ids: fake.ids.slice(), shuffle: fake.shuffle, playing: fake.playing || fake.ids[fake.index] };
+        if (m.type === 'queue-now') { if (fake.readFails > 0) { fake.readFails--; return { ok: false, why: 'not ready' }; } return { ok: true, current: fake.ids[fake.index], index: fake.index, ids: fake.ids.slice(), shuffle: fake.shuffle, playing: fake.playing || fake.ids[fake.index] }; }
         return { ok: false, why: 'unexpected ' + m.type };
       },
     });
@@ -429,6 +429,41 @@ test('Best Mix keeps going (2026-12-02), rules 9.1-9.6: blocks drawn from the wh
   for (let i = 0; i < 3; i++) await six.ctx.bmCheck();
   assert.equal(six.ctx.state().active, false, 'three misses in a row end it');
   assert.match(six.ctx.state().note, /could not be added/);
+
+  // phone audit (2026-12-09) A: a song the listener added, reaching the top, doesn't end the run (rule 9.4)
+  const seven = make();
+  await seven.ctx.bestMix();
+  seven.fake.ids.splice(1, 0, 'mine');   // Play next
+  await seven.ctx.bmCheck();             // a check sees it after the playing song
+  seven.fake.index = 1;                  // and then it plays
+  await seven.ctx.bmCheck();
+  assert.equal(seven.ctx.state().active, true, "the listener's song is the run's own");
+  seven.fake.index = 2;
+  await seven.ctx.bmCheck();
+  assert.equal(seven.ctx.state().active, true, 'and the run goes on after it');
+  seven.fake.ids = ['elsewhere', 'x']; seven.fake.index = 0;
+  await seven.ctx.bmCheck();
+  assert.match(seven.ctx.state().note, /replaced/, 'a song from elsewhere still ends it');
+  // B: a re-read that fails after an append retries; failing twice, the block counts as written (rule 9.1)
+  const eight = make();
+  await eight.ctx.bestMix();
+  eight.fake.index = 45;
+  eight.fake.readFails = 0;
+  const pending = eight.ctx.bmCheck();   // (the first queue-now of the check is read normally)
+  eight.fake.readFails = 2;               // ... then both reads after the append fail
+  await pending;
+  assert.equal(eight.fake.ids.length, 101, 'the block was appended');
+  assert.equal(eight.ctx.state().queued, 100, 'and counts as written: none back in the pool');
+  eight.fake.index = 95;
+  await eight.ctx.bmCheck();
+  assert.equal(new Set(eight.fake.ids).size, eight.fake.ids.length, 'none queued twice');
+  const nine = make();
+  await nine.ctx.bestMix();
+  nine.fake.index = 45;
+  const p9 = nine.ctx.bmCheck();
+  nine.fake.readFails = 1;               // one failed read: the retry reads the queue
+  await p9;
+  assert.equal(nine.ctx.state().queued, 100);
 });
 
 test("Volume (2026-12-02): the wheel moves YouTube Music's own volume, a lower one never unmutes, a mix follows the slider to its end", async () => {
