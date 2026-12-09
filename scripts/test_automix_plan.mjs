@@ -1077,6 +1077,7 @@ test('Mix files: an import sorts new, replacing (with its changes) and the same 
   assert.equal(js(p.same.map((m) => m.key)), js([ci.key]));
   assert.equal(js(p.replace.map((m) => [m.key, m.changes])), js([[yq.key, [
     'preset: auto → custom', 'volume: auto → drawn', 'eq: auto → none', 'effect: auto → none', 'effects: auto → drawn', 'length: 8 bars → 16 bars', 'beat match: off → sync',
+    'mix-out: auto → 132.2 s', 'mix-in: auto → 0.5 s',
   ]]]));
   // two drawings that differ
   const moved = JSON.parse(js(yq.override)); moved.lanes.volume.in = [[0, 0.5]];

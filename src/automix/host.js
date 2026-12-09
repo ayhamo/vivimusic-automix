@@ -23,7 +23,10 @@
   const ANALYSIS_VERSION = 'bc8.v2';
   const keptV1 = (a) => a.analysisVersion === 'bc8.v1' && !!a.headBeats && (a.durationSec <= BEAT_WINDOW_SEC || !!a.tailBeats);
   // An analysis whose grids, beats, key and vocals came from Apple (apple-analysis.md rule 6)
-  const APPLE_VERSION = 'bc8.v1+apple2';   // (+apple2: a field Apple doesn't give keeps ours, §5.8)
+  // (+apple2: a field Apple doesn't give keeps ours, §5.8; +apple3, 2026-12-09: a weak grid is the first
+  // 59 s' or none, §5.1; an +apple2 analysis is kept unless a grid of it is under 0.6)
+  const APPLE_VERSION = 'bc8.v1+apple3';
+  const keptApple2 = (a) => a.analysisVersion === 'bc8.v1+apple2' && (a.gridConfidence ?? 0) >= 0.6 && (!a.tailGrid || (a.tailGrid.gridConfidence ?? 0) >= 0.6);
   const AppleA = globalThis.__viviAppleAnalysis;
   let worker = null, fitWorker = null;
   const jobs = new Map();   // fileKey -> resolve, for songs analysed here
@@ -71,7 +74,7 @@
     return new Promise((resolve) => {
       try {
         const r = d.transaction('analysis').objectStore('analysis').get(id);
-        r.onsuccess = () => resolve(r.result && (r.result.analysisVersion === ANALYSIS_VERSION || r.result.analysisVersion === APPLE_VERSION || keptV1(r.result)) ? r.result : null);
+        r.onsuccess = () => resolve(r.result && (r.result.analysisVersion === ANALYSIS_VERSION || r.result.analysisVersion === APPLE_VERSION || keptV1(r.result) || keptApple2(r.result)) ? r.result : null);
         r.onerror = () => resolve(null);
       } catch { resolve(null); }
     });

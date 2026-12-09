@@ -9,7 +9,12 @@ const require = createRequire(import.meta.url);
 const A = require(ROOT + 'src/automix/apple-analysis.js');
 const cases = JSON.parse(readFileSync(ROOT + 'spec/automix/apple-cases.json', 'utf8'));
 
-const beatList = ({ startMs, stepMs, count }) => Array.from({ length: count }, (_, i) => startMs + i * stepMs);
+// (then: the tempo moves after count beats, to then.stepMs for then.count more)
+const beatList = ({ startMs, stepMs, count, then }) => {
+  const b = Array.from({ length: count }, (_, i) => startMs + i * stepMs);
+  if (then) for (let i = 1; i <= then.count; i++) b.push(b[count - 1] + i * then.stepMs);
+  return b;
+};
 const barList = (beats, { every, fromBeat, plusMs }) => beats.filter((_, i) => i >= fromBeat && (i - fromBeat) % every === 0).map((t) => t + plusMs);
 function envelope(beatsMs, pulses, durationSec) {
   const values = new Float32Array(Math.round(durationSec / 0.01));
