@@ -438,6 +438,9 @@ test('Best Mix keeps going (2026-12-02), rules 9.1-9.6: blocks drawn from the wh
   seven.fake.index = 1;                  // and then it plays
   await seven.ctx.bmCheck();
   assert.equal(seven.ctx.state().active, true, "the listener's song is the run's own");
+  await seven.ctx.bmCheck();             // live 2026-12-09: the next check, while it still plays, had ended it
+  await seven.ctx.bmCheck();
+  assert.equal(seven.ctx.state().active, true, 'and stays so while it plays');
   seven.fake.index = 2;
   await seven.ctx.bmCheck();
   assert.equal(seven.ctx.state().active, true, 'and the run goes on after it');
