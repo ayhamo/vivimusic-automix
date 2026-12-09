@@ -2153,6 +2153,15 @@
     }
     return out;
   }
+  // The playing song ends with the window (editor.md §6 "Where A ends"): a fader still up there (a drawn
+  // volume held to the end, as Spotify's own mixes do) closes within 10 ms. Without this the old song
+  // played on, its bass swapped out, until the player took over (Love Me Like You Do -> Closer,
+  // 2026-12-09: her voice ~5 s past the window while the next song glided back to x1.0).
+  const CLOSE_SEC = 0.01;
+  function closeOut(param, end) {
+    // (from whatever the curve left there: a held value or a curve that already ended at 0)
+    param.setTargetAtTime(0, end + 1e-4, CLOSE_SEC / 5);   // (−43 dB by 10 ms)
+  }
   // the faders of a preset (the plan's loudness trim on top, as automix.js trimmed)
   function presetGains(m, D, skip = 0) {
     const t = m.trim, ss = (x) => x * x * (3 - 2 * x);
@@ -2349,6 +2358,7 @@
     const late = matched ? (m.inDelaySec || 0) - skip : 0;   // (its seconds still to come)
     if (preset) { const [eIn, eOut] = presetGains(m, D, skip); playEvents(inn, lateEvents(eIn, late), t0, t0, false); playEvents(out, eOut, t0, t0, false); }
     else { const [cIn, cOut] = gainCurves(m, style, D); lateFade(inn, cIn, t0, D, late); fadeCurve(out, cOut, t0, D); }
+    closeOut(out, t0 + D);
 
     blendShape(g, style, t0, D, rate, preset, skip);
     log(`automix: ${style}${style !== 'crossfade' ? ' of ' + m.bars + ' bars' : ''}, ${D.toFixed(1)} s, starting in ${(t0 - now).toFixed(2)} s; next song from ${m.mixInTrackTime.toFixed(2)} s at x${rate.toFixed(3)}${m.reason ? ' (' + m.reason + ')' : ''}${djNote(m, preset ? m.style : style)}`);
@@ -2528,6 +2538,7 @@
     // (a late entry: the deck's gain 0 until B's start, so its warm-up pre-roll isn't heard)
     if (presetOn(m, m.style)) { const [eIn, eOut] = presetGains(m, D); playEvents(ig, lateEvents(eIn, late), t0, t0, false); playEvents(out, eOut, t0, t0, false); }
     else { const [cIn, cOut] = gainCurves(m, m.style, D); lateFade(ig, cIn, t0, D, late); fadeCurve(out, cOut, t0, D); }
+    closeOut(out, t0 + D);
     blendShape(g, m.style, t0, D, rate);
     live.handoffAt = t0 + D / 2;
     addonEvent('blend', { id: m.nextId, t0, D, rate, mixIn: m.mixInTrackTime, mixOut: m.mixOutTrackTime, glide: !!G, inAddon: !!inPrep.addon, ...(late ? { inDelay: late } : {}) });
