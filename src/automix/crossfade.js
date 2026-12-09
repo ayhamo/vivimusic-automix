@@ -430,7 +430,7 @@
   // and chained for the best mixes, the next one added when 5 or fewer are left, no song twice.
   const BM_LEFT = 5;          // rule 9.4: the next block once this many songs or fewer are left
   const BM_CHECK_MS = 4000;
-  const bmk = { active: false, busy: false, pool: [], playlist: [], written: new Set(), block: 0, total: 0, timer: 0, misses: 0, note: '' };
+  const bmk = { active: false, busy: false, pool: [], playlist: [], written: new Set(), after: new Set(), block: 0, total: 0, timer: 0, misses: 0, note: '' };
   const bmListeners = new Set();
   const bmTell = () => { for (const f of bmListeners) { try { f(bestMixState()); } catch { /* ignore */ } } };
   function bestMixState() {
@@ -498,7 +498,12 @@
       const n = await askPage({ type: 'queue-now' });
       if (!bmk.active || !n.ok) return;
       if (n.shuffle) { bmEnd('Shuffle is on'); return; }
-      if (!bmk.written.has(n.current) || (n.playing && !n.ids.includes(n.playing))) { bmEnd('the queue was replaced'); return; }
+      // rule 9.6: a song the listener added (Play next, Add to queue) is the run's own too: any song that
+      // was after the playing one at the last check (2026-12-09, phone audit: a listener's song reaching
+      // the top ended the run as "replaced", against rule 9.4)
+      const own = bmk.written.has(n.current) || bmk.after.has(n.current);
+      if (!own || (n.playing && !n.ids.includes(n.playing))) { bmEnd('the queue was replaced'); return; }
+      bmk.after = new Set(n.ids.slice(n.index + 1));
       if (n.ids.length - 1 - n.index > BM_LEFT) return;
       if (!bmk.pool.length) { bmEnd('every song of the playlist has been queued'); return; }
       bmTell();
@@ -506,11 +511,14 @@
       if (!bmk.active) return;
       const w = await askPage({ type: 'queue-append', ids }, 60000);
       if (!w.ok) { bmEnd('the next block could not be added (' + w.why + ')'); return; }
-      // rule 9.4: only the songs now in the queue count as written; the rest go back to the pool
-      const m = await askPage({ type: 'queue-now' });
-      const inQueue = new Set(m.ok ? m.ids : []);
+      // rule 9.4: only the songs now in the queue count as written; the rest go back to the pool. A read
+      // that fails twice counts the whole block as written: none goes back, so none can be queued twice
+      // (rule 9.1; 2026-12-09, phone audit: a failed read had put every appended song back in the pool)
+      let m = await askPage({ type: 'queue-now' });
+      if (!m.ok) { await new Promise((r) => setTimeout(r, 500)); m = await askPage({ type: 'queue-now' }); }
+      const inQueue = new Set(m.ok ? m.ids : ids);
       const landed = ids.filter((id) => inQueue.has(id));
-      log(`Best Mix: block appended, ${w.n} of ${ids.length} added by YouTube Music, ${landed.length} in the queue (${inQueue.size} songs)`);
+      log(`Best Mix: block appended, ${w.n} of ${ids.length} added by YouTube Music, ${landed.length} in the queue (${m.ok ? inQueue.size + ' songs' : 'the queue could not be read: counted as written'})`);
       const back = ids.filter((id) => !inQueue.has(id));
       ids = null;
       if (back.length) bmk.pool.push(...back);
@@ -548,6 +556,7 @@
       const w = await askPage({ type: 'queue-own', ids: [current, ...ids] }, 60000);
       if (!w.ok) return { ok: false, why: w.why };
       bmk.written = new Set([current, ...ids]);
+      bmk.after = new Set();
       bmFirst(ids[0]);
       Object.assign(bmk, { active: true, block: 1, misses: 0 });
       bmk.timer = setInterval(() => { void bmCheck(); }, BM_CHECK_MS);
