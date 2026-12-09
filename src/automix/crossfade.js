@@ -503,7 +503,11 @@
       // the top ended the run as "replaced", against rule 9.4)
       // (once it plays it stays the run's own: the next snapshot no longer has it after the playing song;
       // live 2026-12-09, Firefox: ended 11 s after the listener's song began)
-      const own = bmk.written.has(n.current) || bmk.after.has(n.current) || bmk.theirs.has(n.current);
+      // (and a song it didn't write, playing while songs it wrote still wait after it: Play next and then
+      // Next at once, before any check saw it after the playing one; phone 89ef0de, 2026-12-09. A new
+      // playlist, a radio or a song picked elsewhere leaves none of ours after it)
+      const ours = (id) => bmk.written.has(id) || bmk.after.has(id) || bmk.theirs.has(id);
+      const own = ours(n.current) || n.ids.slice(n.index + 1).some((id) => bmk.written.has(id));
       if (!own || (n.playing && !n.ids.includes(n.playing))) { bmEnd('the queue was replaced'); return; }
       if (!bmk.written.has(n.current)) bmk.theirs.add(n.current);
       bmk.after = new Set(n.ids.slice(n.index + 1));
