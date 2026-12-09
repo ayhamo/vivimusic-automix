@@ -665,3 +665,49 @@ test('Best Mix: opened by a watch?v=X&list= link, the playing entry is X, not th
   state = { queue: { items: [item('a'), item('b')], selectedItemIndex: 1 } };
   assert.equal(ctx.playingAt(state.queue), 1);
 });
+
+test('Where A ends (editor.md §6, live 2026-12-09): a fader held up to the window\'s end closes there, not at the take-over', () => {
+  // a fake AudioParam that plays its events back (set, linear ramp, curve, target), as Web Audio does
+  const param = () => {
+    const ev = [];
+    const p = {
+      setValueAtTime: (v, t) => ev.push({ k: 'set', v, t }),
+      linearRampToValueAtTime: (v, t) => ev.push({ k: 'lin', v, t }),
+      setValueCurveAtTime: (c, t, d) => ev.push({ k: 'curve', c: [...c], t, d }),
+      setTargetAtTime: (v, t, tc) => ev.push({ k: 'target', v, t, tc }),
+      at(time) {
+        let v = 1, prevT = 0;
+        for (const e of ev) {
+          if (e.k === 'lin') { if (time < e.t) return v + (e.v - v) * Math.max(0, (time - prevT) / (e.t - prevT)); v = e.v; prevT = e.t; continue; }
+          if (time < e.t) return v;
+          if (e.k === 'set') v = e.v;
+          else if (e.k === 'curve') { const x = Math.min(1, (time - e.t) / e.d) * (e.c.length - 1), i = Math.floor(x); v = i >= e.c.length - 1 ? e.c.at(-1) : e.c[i] + (e.c[i + 1] - e.c[i]) * (x - i); if (time < e.t + e.d) return v; }
+          else if (e.k === 'target') return e.v + (v - e.v) * Math.exp(-(time - e.t) / e.tc);
+          prevT = e.t;
+        }
+        return v;
+      },
+    };
+    return p;
+  };
+  const ctx = vm.createContext({});
+  vm.runInContext(between(xf, 'function playEvents(', '  // a bassDb ramp cut') + between(xf, '  const CLOSE_SEC', '  // the faders of a preset') + '\nthis.playEvents = playEvents; this.closeOut = closeOut;', ctx);
+  const t0 = 100, D = 20.1;
+  // Love Me Like You Do -> Closer: A's drawn volume full to the window's end (Spotify's own drawing)
+  const out = param();
+  ctx.playEvents(out, [[0, 1, false], [D, 1, false]], t0, t0, false);
+  ctx.closeOut(out, t0 + D);
+  assert.equal(out.at(t0 + D - 0.5), 1, 'heard in full up to the end');
+  assert.ok(out.at(t0 + D + 0.0101) < 0.01, `closed within 10 ms (${out.at(t0 + D + 0.01)})`);
+  assert.ok(out.at(t0 + D + 5) < 1e-6, 'silent while B glides back to x1.0');
+  // a fade that already ends at 0 (a preset's curve) stays at 0
+  const fadeOut = param();
+  fadeOut.setValueCurveAtTime([1, 0.5, 0], t0, D);
+  ctx.closeOut(fadeOut, t0 + D);
+  assert.ok(Math.abs(fadeOut.at(t0 + D / 2) - 0.5) < 1e-9, "the curve itself untouched");
+  assert.ok(fadeOut.at(t0 + D + 1) < 1e-6);
+  // both blends (on the player, and on the incoming deck) close A's fader at the window's end
+  assert.equal((xf.match(/closeOut\(out, t0 \+ D\);/g) || []).length, 2);
+  assert.match(between(xf, 'function beginAutomix(', 'blendShape(g, style'), /closeOut\(out, t0 \+ D\)/);
+  assert.match(between(xf, 'inDeck.schedule(', 'live.handoffAt'), /closeOut\(out, t0 \+ D\)/);
+});

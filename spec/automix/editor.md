@@ -287,6 +287,13 @@ far apart"). Prism `MixMoves` `ECHO_OUT`.
 **What can move:** A's mix-out and B's mix-in, the window's start in each song. The length comes
 from `bars`.
 
+**[all] Where A ends:** A is heard up to the window's end and not after it, whatever its volume
+curve holds there: a fader still up at the end closes within 10 ms, as Spotify cuts it (its
+Love Me Like You Do -> Closer keeps A's volume full to the end). B can still glide back to its own
+speed after the window (§4 Sync); A is not heard meanwhile. Effect returns ring on (§12 rule 3).
+**[PC]** `closeOut` in `crossfade.js`. (Until 2026-12-09 A played on behind B until the player took
+over, about 5 s after an 8-bar Sync mix.)
+
 **Snapping:** each position snaps to its own song's grid.
 - A's mix-out snaps to A's end grid (`tailGrid`); B's mix-in snaps to B's opening grid.
 - Downbeats by default, beats on a long-press (phone) or with Shift (extension).

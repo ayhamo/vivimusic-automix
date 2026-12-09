@@ -1290,7 +1290,7 @@ test("B's late entry plays (mix-file.md rule 2): B silent and unstarted until th
       PREROLL_SEC: 0.5, glideOf: () => null, deckGlideBack: () => null, presetOn: () => preset,
       presetGains: () => [[[0, 0, false], [8, 0.5, false], [16, 1, false]], [[0, 1, false], [16, 0, false]]],
       playEvents: (p, ev, t0) => events.push([t0, ev]),
-      gainCurves: () => [ramp, ramp.map((v) => 1 - v)], fadeCurve: (p, c, t0, D) => fades.push([t0, D, c]), blendShape() {}, addonEvent() {}, djNote: () => '', log() {},
+      gainCurves: () => [ramp, ramp.map((v) => 1 - v)], fadeCurve: (p, c, t0, D) => fades.push([t0, D, c]), closeOut() {}, blendShape() {}, addonEvent() {}, djNote: () => '', log() {},
     });
     vm.runInContext(helpers + between(xf, 'function scheduleDeckBlend(', "// Automix v2's kick lock") + '\nscheduleDeckBlend({ ctx: { currentTime: 99 } });', ctx);
     return { sched, fades, events, at: (t) => vm.runInContext(`inTrackAt(live.mix, 100, ${t})`, ctx) };
