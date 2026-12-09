@@ -430,7 +430,7 @@
   // and chained for the best mixes, the next one added when 5 or fewer are left, no song twice.
   const BM_LEFT = 5;          // rule 9.4: the next block once this many songs or fewer are left
   const BM_CHECK_MS = 4000;
-  const bmk = { active: false, busy: false, pool: [], playlist: [], written: new Set(), after: new Set(), block: 0, total: 0, timer: 0, misses: 0, note: '' };
+  const bmk = { active: false, busy: false, pool: [], playlist: [], written: new Set(), after: new Set(), theirs: new Set(), block: 0, total: 0, timer: 0, misses: 0, note: '' };
   const bmListeners = new Set();
   const bmTell = () => { for (const f of bmListeners) { try { f(bestMixState()); } catch { /* ignore */ } } };
   function bestMixState() {
@@ -501,8 +501,11 @@
       // rule 9.6: a song the listener added (Play next, Add to queue) is the run's own too: any song that
       // was after the playing one at the last check (2026-12-09, phone audit: a listener's song reaching
       // the top ended the run as "replaced", against rule 9.4)
-      const own = bmk.written.has(n.current) || bmk.after.has(n.current);
+      // (once it plays it stays the run's own: the next snapshot no longer has it after the playing song;
+      // live 2026-12-09, Firefox: ended 11 s after the listener's song began)
+      const own = bmk.written.has(n.current) || bmk.after.has(n.current) || bmk.theirs.has(n.current);
       if (!own || (n.playing && !n.ids.includes(n.playing))) { bmEnd('the queue was replaced'); return; }
+      if (!bmk.written.has(n.current)) bmk.theirs.add(n.current);
       bmk.after = new Set(n.ids.slice(n.index + 1));
       if (n.ids.length - 1 - n.index > BM_LEFT) return;
       if (!bmk.pool.length) { bmEnd('every song of the playlist has been queued'); return; }
@@ -557,6 +560,7 @@
       if (!w.ok) return { ok: false, why: w.why };
       bmk.written = new Set([current, ...ids]);
       bmk.after = new Set();
+      bmk.theirs = new Set();
       bmFirst(ids[0]);
       Object.assign(bmk, { active: true, block: 1, misses: 0 });
       bmk.timer = setInterval(() => { void bmCheck(); }, BM_CHECK_MS);
