@@ -353,8 +353,66 @@
     for (let p = 1; p < 4; p++) if (votes[p] > votes[best]) best = p;
     return fd + best * beatSec;
   }
-  function withBarPhase(a) {
-    if (!a || a.tooLong) return a;
+  // A weak grid at the strong one's tempo (analysis-cases.md "A weak grid at the other end's tempo"):
+  // a window whose own beats gave a grid under REFIT_WEAK, while the song's other window gave one at
+  // REFIT_WEAK or more, is fitted again on its own model beats at the other grid's beat length
+  // (within 1%, 201 steps, the steadiest by phase coherence). It is kept when the share of its grid
+  // beats that have a model beat within REFIT_TOL is REFIT_WEAK or more and higher than its own
+  // grid's share; that share is its new grid confidence. Its bars start where the coherent phase
+  // falls nearest the window's first downbeat (the bar vote then moves them as usual). The model's
+  // own analyses only (Apple's grids are Apple's); a second pass changes nothing.
+  const REFIT_WEAK = 0.6, REFIT_TOL = 0.07, REFIT_SPAN = 0.01, REFIT_STEPS = 200;
+  // the share of grid beats (over the window's beats) with a model beat within REFIT_TOL, and the
+  // median offset of those nearest model beats
+  function gridHits(beats, fd, beatSec) {
+    const lo = beats[0] - REFIT_TOL, hi = beats[beats.length - 1] + REFIT_TOL, offs = [];
+    let j = 0, n = 0;
+    for (let k = Math.ceil((lo - fd) / beatSec), t; (t = fd + k * beatSec) <= hi; k++) {
+      n++;
+      while (j < beats.length && beats[j] < t - REFIT_TOL) j++;
+      let best = null;
+      for (let i = j; i < beats.length && beats[i] <= t + REFIT_TOL; i++) if (best == null || Math.abs(beats[i] - t) < Math.abs(best)) best = beats[i] - t;
+      if (best != null) offs.push(best);
+    }
+    offs.sort((x, y) => x - y);
+    return { share: n ? offs.length / n : 0, offset: offs.length ? offs[offs.length >> 1] : 0 };
+  }
+  function refitGrid(track, own, otherBeatSec) {
+    const beats = track?.beats;
+    if (!beats || beats.length < 8 || !(own?.beatIntervalSec > 0) || own.firstDownbeatSec == null || !(otherBeatSec > 0)) return null;
+    let best = null;
+    for (let k = 0; k <= REFIT_STEPS; k++) {
+      const iv = otherBeatSec * (1 - REFIT_SPAN + (2 * REFIT_SPAN * k) / REFIT_STEPS);
+      let c = 0, s = 0;
+      for (const t of beats) { const ph = (2 * Math.PI * t) / iv; c += Math.cos(ph); s += Math.sin(ph); }
+      const R = Math.hypot(c, s) / beats.length;
+      if (!best || R > best.R) best = { R, iv, phase: Math.atan2(s, c) };
+    }
+    const d0 = track.downbeats?.[0] ?? beats[0];
+    const off = ((((best.phase / (2 * Math.PI)) % 1) + 1) % 1) * best.iv;
+    const fd0 = off + Math.round((d0 - off) / best.iv) * best.iv;
+    // (stray beats pull the coherent phase: moved by the median offset of the beats it hits)
+    const fd = fd0 + gridHits(beats, fd0, best.iv).offset;
+    const share = gridHits(beats, fd, best.iv).share;
+    if (share < REFIT_WEAK || share <= gridHits(beats, own.firstDownbeatSec, own.beatIntervalSec).share) return null;
+    return { bpm: 60 / best.iv, beatIntervalSec: best.iv, firstDownbeatSec: fd, gridConfidence: share };
+  }
+  function refitWeakGrid(a) {
+    if (a.appleAnalysis || !a.headBeats || !a.tailBeats || !a.tailGrid) return a;
+    const head = a.gridConfidence ?? 0, tail = a.tailGrid.gridConfidence ?? 0;
+    if (head < REFIT_WEAK && tail >= REFIT_WEAK) {
+      const g = refitGrid(a.headBeats, a, a.tailGrid.beatIntervalSec);
+      return g ? { ...a, ...g } : a;
+    }
+    if (tail < REFIT_WEAK && head >= REFIT_WEAK) {
+      const g = refitGrid(a.tailBeats, a.tailGrid, a.beatIntervalSec);
+      return g ? { ...a, tailGrid: { ...a.tailGrid, ...g } } : a;
+    }
+    return a;
+  }
+  function withBarPhase(a0) {
+    if (!a0 || a0.tooLong) return a0;
+    const a = refitWeakGrid(a0);
     const fd = votedDownbeat(a.beatIntervalSec, a.firstDownbeatSec, a.headBeats?.downbeats);
     const t = a.tailGrid, tfd = t ? votedDownbeat(t.beatIntervalSec, t.firstDownbeatSec, a.tailBeats?.downbeats) : null;
     if (fd === a.firstDownbeatSec && (!t || tfd === t.firstDownbeatSec)) return a;

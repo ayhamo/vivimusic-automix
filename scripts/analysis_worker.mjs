@@ -41,7 +41,8 @@ async function startWorker() {
   return worker;
 }
 
-// one song, the way host.js analyzeSong cuts it: the beat model on the opening and the end 59 s, the
+// one song, the way host.js analyzeSong cuts it: the beat model on the opening and the end 59 s (and the
+// 59 s before the end when the end has no beats), the
 // vocal model on two opening windows and up to three at the end
 export async function analyse(key, left, right, mono22) {
   const w = await startWorker();
@@ -50,6 +51,9 @@ export async function analyse(key, left, right, mono22) {
   for (let i = 0; i < mono.length; i++) mono[i] = (left[i] + right[i]) / 2;
   const beatWindows = [{ offsetSec: 0, pcm: mono22.slice(0, Math.round(Math.min(sec, BEAT_WINDOW_SEC) * BEAT_SR)) }];
   if (sec > BEAT_WINDOW_SEC) beatWindows.push({ offsetSec: sec - BEAT_WINDOW_SEC, pcm: mono22.slice(Math.round((sec - BEAT_WINDOW_SEC) * BEAT_SR)) });
+  // the 59 s before the end window, which the worker runs only when the end window has no beats
+  const from = sec - BEAT_WINDOW_SEC;
+  if (from >= BEAT_WINDOW_SEC) beatWindows.push({ offsetSec: from - BEAT_WINDOW_SEC, pcm: mono22.slice(Math.round((from - BEAT_WINDOW_SEC) * BEAT_SR), Math.round(from * BEAT_SR)) });
   const starts = [0, VOCAL_WINDOW_SEC].filter((s) => s + VOCAL_WINDOW_SEC <= sec);
   for (let k = 1; k <= 3; k++) { const s = sec - k * VOCAL_WINDOW_SEC; if (s >= 2 * VOCAL_WINDOW_SEC) starts.push(s); }
   const vocalWindows = starts.map((s) => {
