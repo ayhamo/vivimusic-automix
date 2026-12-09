@@ -125,6 +125,9 @@ Test: `node scripts/best_mix_tests.mjs` (the cases in `best-mix-cases.json`).
    songs as usual. Once the queue is written (Best Mix order or Restore), the song now next is asked for at once,
    its download and then its analysis first in line, also while the song is paused (2026-12-02: pressed
    while paused, the new next song was downloaded but never analysed).
+   **[phone]** Restore and the first block are written song by song with Add to queue, in order: Morphe's
+   Jam bridge has no call that writes many songs at once. A Restore of 615 songs takes about 5 min, and
+   Best Mix can't be pressed while it runs.
 
 8. **[all] What it says.** One line: "Best Mix: N songs sorted, M pairs checked by the planner (K
    mix on the beat)", N the songs with a summary. Nothing moved: "Best Mix: the queue is already in its best order". Refused:
