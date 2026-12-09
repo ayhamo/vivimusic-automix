@@ -15,6 +15,7 @@
   const AGREE_SEC = 0.05;           // and the opening's and the end's peaks must agree this well
   const EDGE_SEC = 60;              // the opening and the end looked at for that
   const MIN_BEATS = 16;
+  const HEAD_GRID_WEAK = 0.6;       // §5.1: a whole-song grid under this gives way to the first 59 s' grid
   const MAX_DURATION_GAP_SEC = 2.5; // §2: YouTube's copy and Apple's may differ this much in length
   // ── §5 the mapping ──
   const BEAT_WINDOW_SEC = 59;       // host.js's model windows: headBeats over the first 59 s, tailBeats the last
@@ -222,15 +223,23 @@
   function toAnalysis(attrs, { offsetSec, durationSec, vocalWindows = [] }) {
     const beats = beatsOf(attrs).map((t) => t + offsetSec).filter((t) => t >= 0 && t <= durationSec);
     const bars = barsOf(attrs).map((t) => t + offsetSec);
-    const grid = fitGrid(beats, bars);
-    if (!grid) return null;
+    // §5.1: a song whose tempo moves (I Like To Move It: 127.4 BPM at the start, 130 at the end) fits no
+    // one grid; the grid the next song comes in on is then the first 59 s' (the beat model's head window)
+    const whole = fitGrid(beats, bars);
+    if (!whole) return null;
+    const headTo = Math.min(durationSec, BEAT_WINDOW_SEC);
+    const head = whole.gridConfidence < HEAD_GRID_WEAK ? fitGrid(beats.filter((t) => t <= headTo), bars.filter((t) => t <= headTo)) : null;
+    const grid = head && head.gridConfidence >= HEAD_GRID_WEAK ? head : whole;
     const tailFrom = Math.max(0, durationSec - BEAT_WINDOW_SEC);
-    const tail = fitGrid(beats.filter((t) => t >= tailFrom), bars.filter((t) => t >= tailFrom));
+    const fitTail = fitGrid(beats.filter((t) => t >= tailFrom), bars.filter((t) => t >= tailFrom));
+    // a grid still under HEAD_GRID_WEAK is no grid: its fields and beat track stay none, so the beat
+    // model runs (§5.8) and gives them; the same for the end
+    const weak = grid.gridConfidence < HEAD_GRID_WEAK, tail = fitTail && fitTail.gridConfidence >= HEAD_GRID_WEAK ? fitTail : null;
     return {
-      ...grid,
+      ...(weak ? { bpm: null, beatIntervalSec: null, firstDownbeatSec: null, gridConfidence: null } : grid),
       tailGrid: tail,
-      headBeats: track(beats, bars, 0, Math.min(durationSec, BEAT_WINDOW_SEC)),
-      tailBeats: durationSec > BEAT_WINDOW_SEC ? track(beats, bars, tailFrom, durationSec) : null,
+      headBeats: weak ? null : track(beats, bars, 0, headTo),
+      tailBeats: durationSec > BEAT_WINDOW_SEC && tail ? track(beats, bars, tailFrom, durationSec) : null,
       ...keyOf(attrs),
       vocals: vocalsOf(attrs, offsetSec, vocalWindows),
     };
