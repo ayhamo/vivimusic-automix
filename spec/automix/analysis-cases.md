@@ -25,7 +25,9 @@ These cases check the analysers and the mixes they lead to. Cases and thresholds
    | Vocals | sung frames (the vocal curve at 0.25 or more, the planner's `VOCAL_SUNG`) overlap with an IoU of at least 0.8 |
 
    **Layer 2: the mixes agree.** Each pair of `pairs/` is planned on each side's analysis (the analyser's
-   fields swapped into the captured pair, everything else as captured). For each engine (Classic and
+   fields swapped into the captured pair, everything else as captured), loaded as the extension loads an
+   analysis: the bar vote ("The bar") and the weak-grid refit ("A weak grid at the other end's tempo")
+   applied, so a side that saves its analyses after them compares the same. For each engine (Classic and
    Automix v2) both must make the same loop / blend / hand-over choice, with mix points within one beat.
 
    One exception: when the deciding number sits within 5% of a planner threshold, the pair is reported
@@ -497,7 +499,9 @@ still does. The set found on 2026-11-19, against the PC:
 - `6Edmp3yHv1s`: BitChord only, 65% of bars.
 
 All of them pass layer 2. Since 9df4da6 (2026-11-24, the echo out) UNETHICAL → Escapism on Automix v2
-is a threshold case of SWAP_CLEAR (the layer 2 rule above).
+is a threshold case of SWAP_CLEAR (the layer 2 rule above). 2026-12-09: the phone's analyses, saved
+after the bar vote, put Escapism's first downbeat 2 beats from the PC's raw one (6.646 against 5.543 s),
+so layer 2 failed until it loaded both sides through the bar vote, as the extension plays them.
 
 ## Running
 

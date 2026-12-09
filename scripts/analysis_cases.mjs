@@ -194,7 +194,9 @@ function bufferOf(song) {
 const WORKER_FIELDS = ['bpm', 'beatIntervalSec', 'firstDownbeatSec', 'gridConfidence', 'camelot', 'keyName', 'keyConfidence', 'energy', 'energyCurve', 'introEndSec', 'outroStartSec', 'tailGrid', 'headBeats', 'tailBeats', 'vocals'];
 function planWith(pair, side, version, override) {
   const A = loadAutomix(version, override);
-  const [a, b] = pair.songs.map((s) => ({ ...s, analysis: { ...s.analysis, ...Object.fromEntries(WORKER_FIELDS.filter((k) => k in side[s.id]).map((k) => [k, side[s.id][k]])) } }));
+  // (as the extension loads an analysis: the bar vote and the weak-grid refit, automix.js withBarPhase; a side that
+  // saves its analyses after them gives the same, so the sides are compared on what each plays)
+  const [a, b] = pair.songs.map((s) => ({ ...s, analysis: A.withBarPhase({ ...s.analysis, ...Object.fromEntries(WORKER_FIELDS.filter((k) => k in side[s.id]).map((k) => [k, side[s.id][k]])) }) }));
   const pos = Math.max(30, a.analysis.durationSec - 95), earliest = pos + 4.5;
   const blend = A.plan({ fromId: a.id, toId: b.id, from: a.analysis, to: b.analysis, durationSec: a.analysis.durationSec, pos, earliest });
   const cur = A.asOutgoing(a.analysis);
