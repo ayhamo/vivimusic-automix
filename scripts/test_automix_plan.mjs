@@ -1623,6 +1623,31 @@ test('Bar phase (analysis-cases.md "The bar"): the bars start where most model d
   assert.equal(A.withBarPhase({ ...a, headBeats: null }).firstDownbeatSec, 5.999);
 });
 
+test('A weak grid at the other end\'s tempo (analysis-cases.md): a tail grid under 0.6 is fitted again at the head grid\'s beat length when its own model beats sit on it', () => {
+  const A = loadAutomix('auto');
+  // No Wahala's end as analysed: the beats a 0.5714 s apart with a stray one after every second beat;
+  // the tail grid took 0.5025 s from the median gap (confidence 0.54), the head grid is 0.5714 (0.87)
+  const iv = 0.5714, beats = [];
+  for (let k = 0; 150 + k * iv < 208; k++) { beats.push(150 + k * iv); if (k % 2) beats.push(150 + k * iv + 0.08); }
+  const head = { beats: [1, 2, 3], downbeats: [1] };
+  const a = { bpm: 105, beatIntervalSec: iv, firstDownbeatSec: 1, gridConfidence: 0.87, durationSec: 209, headBeats: head,
+    tailBeats: { beats, downbeats: [150 + 4 * iv] }, tailGrid: { bpm: 119.4, beatIntervalSec: 0.5025, firstDownbeatSec: 150 + 4 * iv, gridConfidence: 0.54 } };
+  const p = A.withBarPhase(a);
+  assert.ok(Math.abs(p.tailGrid.beatIntervalSec - iv) < 0.0005, `tail beat ${p.tailGrid.beatIntervalSec}`);
+  assert.ok(p.tailGrid.gridConfidence >= 0.95, `confidence ${p.tailGrid.gridConfidence}`);
+  assert.ok(Math.abs(p.tailGrid.firstDownbeatSec - (150 + 4 * iv)) < 0.02, `bar ${p.tailGrid.firstDownbeatSec}`);
+  assert.equal(p.beatIntervalSec, iv, 'the strong head grid stays');
+  assert.equal(A.withBarPhase(p), p, 'a second pass changes nothing');
+  // beats that don't sit on the head's tempo either: the weak grid stays weak
+  const loose = beats.map((t, i) => t + (i % 3) * 0.13);
+  const b = { ...a, tailBeats: { beats: loose, downbeats: [loose[0]] } };
+  assert.equal(A.withBarPhase(b).tailGrid.beatIntervalSec, 0.5025);
+  // Apple's grids are Apple's; both weak, or no model beats at one end: unchanged
+  assert.equal(A.withBarPhase({ ...a, appleAnalysis: { id: '1' } }).tailGrid.beatIntervalSec, 0.5025);
+  assert.equal(A.withBarPhase({ ...a, gridConfidence: 0.5 }).tailGrid.beatIntervalSec, 0.5025);
+  assert.equal(A.withBarPhase({ ...a, headBeats: null }).tailGrid.beatIntervalSec, 0.5025);
+});
+
 test('The curator blend: Auto\'s blend on Automix v2 sits 8 bars on the downbeat nearest 31 s before the end; key, length and asked-for fallbacks', () => {
   const A = loadAutomix('auto', { automixVersion: 3 });
   const keyed = (s, keyName, keyConfidence = 0.9) => ({ ...s, keyName, keyConfidence });

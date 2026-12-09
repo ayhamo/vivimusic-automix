@@ -234,6 +234,52 @@ an analysis saved before the change is phased too (`automix.js` `withBarPhase`).
     songs would sing over 40% of the filter mix, and it allows 30%.
 - Goldens updated.
 
+## A beat window kept [all]
+
+From the DJ club Mixes, 2026-12-08: an imported mix plays without beat match when its grid is missing
+or weak at A's end or B's start (editor.md §6), and two causes of that threw away a beat model window
+whose music has a beat.
+
+**Rules.**
+1. **Double time is halved, not thrown away.** The beat model's tempo for a window (60 over the median
+   gap of the gaps within 20% of the median gap, or of all gaps when fewer than 4 are, BitChord
+   analysis.worker.js) is halved while it is over 220 BPM,
+   then kept when it is 40 to 220 BPM as before. Before, a window over 220 was no window: no
+   `headBeats` or `tailBeats`, and the grid came from RhythmExtractor alone. The window's beats stay
+   as the model marked them (every eighth note); its grid folds to 70–180 BPM as every grid does.
+2. **A beatless end reads the music before it.** When the last 59 s give no beats (fewer than 8,
+   or no tempo in range), the beat model runs on the 59 s before them (from the song's length
+   − 118 s, only when that is 0 or later), and `tailBeats` and `tailGrid` come from there. The end
+   grid then carries on through the beatless end. The extension sends that window with the other
+   two and the worker runs it only when the end window gave nothing.
+3. **Saved analyses.** An analysis saved before these rules (extension `bc8.v1`) is kept unless a
+   beat window of it is empty (no `headBeats`, or no `tailBeats` on a song over 59 s): that one is
+   analysed again. New analyses are `bc8.v2`. Apple's (`bc8.v1+apple2`) are kept as they are.
+
+## A weak grid at the other end's tempo [all]
+
+From the DJ club Mixes, 2026-12-08. A window whose model beats hold stray extra beats (a fill, a
+hi-hat) has its median gap pulled off the beat, so its grid takes the wrong tempo and a low
+confidence, while the song's other window found the beat. PC: `automix.js` `refitWeakGrid`, applied
+in `withBarPhase` on load, so saved analyses get it too.
+
+**Rule.** When one grid (the head grid or `tailGrid`) has `gridConfidence` under 0.6, the other 0.6
+or more, and both windows have model beats (`headBeats`, `tailBeats`; not Apple's analysis):
+1. On the weak window's model beats, try beat lengths from 0.99 to 1.01 × the strong grid's
+   `beatIntervalSec` in 200 equal steps (201 lengths). For each, the phase coherence
+   R = |Σ e^(2πi·t/length)| / (number of beats); keep the largest R (the first on a tie).
+2. The phase: offset = (atan2(Σ sin, Σ cos) / 2π mod 1) × length; the grid beat nearest the
+   window's first downbeat (else its first beat). Then move it by the median offset of the model
+   beats it hits (step 3's nearest beat per grid beat).
+3. The hit share: over the grid beats from the window's first beat − 70 ms to its last + 70 ms, the
+   share that have a model beat within 70 ms.
+4. Kept when that share is 0.6 or more and higher than the weak grid's own share (step 3 on its own
+   `firstDownbeatSec` and `beatIntervalSec`): the weak grid takes `beatIntervalSec` = length,
+   `bpm` = 60 / length, `firstDownbeatSec` = step 2's beat and `gridConfidence` = the share.
+   Otherwise it stays as it was.
+5. Then the bar vote ("The bar") as for any grid. A second pass changes nothing (the grid is no
+   longer weak).
+
 ## Half or full tempo [all]
 
 From the Spotify benchmark, 2026-11-25. No rule: an app keeps its beat model's tempo.

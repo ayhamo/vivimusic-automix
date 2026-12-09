@@ -18,9 +18,12 @@
   const BEAT_WINDOW_SEC = 59;         // two model chunks: the opening and the end
   const VOCAL_WINDOW_SEC = (958 * 1024) / 44100;   // open-unmix's fixed input, ~22.2 s
   // BitChord's ANALYSIS_VERSION (8), plus ours: a change to either redoes the cache.
-  const ANALYSIS_VERSION = 'bc8.v1';
+  // (v2, 2026-12-08: a beat window kept, analysis-cases.md "A beat window kept"; a v1 analysis is kept
+  // unless a beat window of it came out empty, which v2 may fill)
+  const ANALYSIS_VERSION = 'bc8.v2';
+  const keptV1 = (a) => a.analysisVersion === 'bc8.v1' && !!a.headBeats && (a.durationSec <= BEAT_WINDOW_SEC || !!a.tailBeats);
   // An analysis whose grids, beats, key and vocals came from Apple (apple-analysis.md rule 6)
-  const APPLE_VERSION = ANALYSIS_VERSION + '+apple2';   // (+apple2: a field Apple doesn't give keeps ours, §5.8)
+  const APPLE_VERSION = 'bc8.v1+apple2';   // (+apple2: a field Apple doesn't give keeps ours, §5.8)
   const AppleA = globalThis.__viviAppleAnalysis;
   let worker = null, fitWorker = null;
   const jobs = new Map();   // fileKey -> resolve, for songs analysed here
@@ -68,7 +71,7 @@
     return new Promise((resolve) => {
       try {
         const r = d.transaction('analysis').objectStore('analysis').get(id);
-        r.onsuccess = () => resolve(r.result && (r.result.analysisVersion === ANALYSIS_VERSION || r.result.analysisVersion === APPLE_VERSION) ? r.result : null);
+        r.onsuccess = () => resolve(r.result && (r.result.analysisVersion === ANALYSIS_VERSION || r.result.analysisVersion === APPLE_VERSION || keptV1(r.result)) ? r.result : null);
         r.onerror = () => resolve(null);
       } catch { resolve(null); }
     });
@@ -318,6 +321,9 @@
     if (durationSec > BEAT_WINDOW_SEC) {
       const from = durationSec - BEAT_WINDOW_SEC;
       beatWindows.push({ offsetSec: from, pcm: mono22.slice(Math.round(from * BEAT_SR)) });
+      // the 59 s before the end window, run only when the end window has no beats (a beatless outro):
+      // the end grid then comes from the last music with a beat (analysis-cases.md "A beat window kept")
+      if (from >= BEAT_WINDOW_SEC) beatWindows.push({ offsetSec: from - BEAT_WINDOW_SEC, pcm: mono22.slice(Math.round((from - BEAT_WINDOW_SEC) * BEAT_SR), Math.round(from * BEAT_SR)) });
     }
     // The vocal mask over the opening the incoming loop is looked for in (two
     // windows) and the end the outgoing one is (up to three).
