@@ -444,6 +444,12 @@ test('Best Mix keeps going (2026-12-02), rules 9.1-9.6: blocks drawn from the wh
   seven.fake.index = 2;
   await seven.ctx.bmCheck();
   assert.equal(seven.ctx.state().active, true, 'and the run goes on after it');
+  // phone 89ef0de (2026-12-09): Play next and then Next at once, before any check saw it
+  const quick = make();
+  await quick.ctx.bestMix();
+  quick.fake.ids.splice(1, 0, 'mine'); quick.fake.index = 1;
+  await quick.ctx.bmCheck(); await quick.ctx.bmCheck();
+  assert.equal(quick.ctx.state().active, true, 'a song played at once, with songs Best Mix wrote still after it, is the listener\'s');
   seven.fake.ids = ['elsewhere', 'x']; seven.fake.index = 0;
   await seven.ctx.bmCheck();
   assert.match(seven.ctx.state().note, /replaced/, 'a song from elsewhere still ends it');

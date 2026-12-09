@@ -169,8 +169,8 @@ Test: `node scripts/best_mix_tests.mjs` (the cases in `best-mix-cases.json`).
       nothing out: the top-ups are off.
    6. **It ends** when the song playing is not one of the queue it wrote (a new playlist, a radio,
       a song picked elsewhere; a song the listener added with Play next or Add to queue is one of
-      it: any song that was after the playing one at the last check counts, 2026-12-09, from the
-      phone's audit; a queue entry's song version playing in place of its video, as
+      it: any song that was after the playing one at the last check, or songs it wrote still wait
+      after it, 2026-12-09, from the phone's audit; a queue entry's song version playing in place of its video, as
       music-only plays it, is that entry: seen 2026-12-02, it ended Best Mix 4 s after the press), when YouTube Music's Shuffle is turned on (it reorders the whole
       queue, songs already played too, so they would play again), and on "Restore order". Restore
       writes the songs of the pool, and the ones queued but not played yet, in the playlist's
