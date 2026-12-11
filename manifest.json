@@ -103,6 +103,7 @@
         "https://music.youtube.com/*"
       ],
       "js": [
+        "src/yt-clients-page.js",
         "src/automix/crossfade-page.js",
         "src/seek-page.js",
         "src/plus/video-canvas-page.js",

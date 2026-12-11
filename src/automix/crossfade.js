@@ -777,9 +777,12 @@
       return;
     }
     const tries = f.tries || 1;
-    if (f.state === 'failed' && tries < 4 && now - f.at > (tries === 1 ? 20000 : 120000)) {
+    // a bot check ("Sign in to confirm you're not a bot") is asked of the network once a new visitor id was
+    // tried (yt-clients-page.js): asking again soon only adds to it, so once more after 10 minutes, no more
+    const bot = /not a bot/i.test(f.why || '');
+    if (f.state === 'failed' && tries < (bot ? 2 : 4) && now - f.at > (bot ? 600000 : tries === 1 ? 20000 : 120000)) {
       songs.set(id, { ...f, state: 'loading', retried: true, tries: tries + 1, at: now });
-      log('automix: download of', id, 'failed (' + f.why + '), trying again (' + (tries + 1) + ' of 4)');
+      log('automix: download of', id, 'failed (' + f.why + '), trying again (' + (tries + 1) + ' of ' + (bot ? 2 : 4) + ')');
       post({ type: 'prefetch', id, retry: true });
       return;
     }

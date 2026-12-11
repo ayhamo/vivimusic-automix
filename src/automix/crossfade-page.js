@@ -12,8 +12,8 @@
  *   3. Reports a little player state (video id, ad flag, repeat mode) and
  *      can press "next".
  *   4. For automix, downloads the whole current and next song through an app
- *      client (VISIONOS, with fallbacks; the web player only gets ~50 s ahead,
- *      often too late for the outro), as BitChord does. The current song's
+ *      client (visionOS, with fallbacks, asked as Morphe does: yt-clients-page.js;
+ *      the web player only gets ~50 s ahead, often too late for the outro). The current song's
  *      outro is decoded from that copy, and both files go to automix for
  *      BitChord's analysis. It also reports which song the queue plays next
  *      and can seek, pause and resume the player for the blend.
@@ -164,39 +164,15 @@
   // ANDROID only answer with SABR now, the music/creator apps want a login.
   //
   // Fallbacks, in order: each client in turn; for each, the Opus file then
-  // the AAC one; every URL is probed at its end first (where a capped URL
-  // refuses), so a dead client costs one small request; a URL refused
+  // the AAC one; every URL is downloaded from its last piece on (where a capped
+  // URL refuses), so a dead client costs one request; a URL refused
   // mid-download is resolved once more; network errors are retried with a
   // backoff; the file must decode before it counts. crossfade.js asks once
   // more later in the song if all of that failed, and the web player's own
   // buffer stays the last resort when automix asks for the outro.
-  const VISION = {
-    clientName: 'VISIONOS',
-    deviceMake: 'Apple',
-    deviceModel: 'RealityDevice14,1',
-    osName: 'visionOS',
-    osVersion: '1.3.21O771',
-    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15',
-  };
-  const CLIENTS = [
-    { name: 'VISIONOS 0.1', range: 2 * 1024 * 1024, client: { ...VISION, clientVersion: '0.1' } },
-    { name: 'VISIONOS 1.02', range: 2 * 1024 * 1024, client: { ...VISION, clientVersion: '1.02' } },
-    {
-      name: 'ANDROID_VR',
-      range: 512 * 1024,
-      client: {
-        clientName: 'ANDROID_VR',
-        clientVersion: '1.65.10',
-        deviceMake: 'Oculus',
-        deviceModel: 'Quest 3',
-        androidSdkVersion: 32,
-        osName: 'Android',
-        osVersion: '12L',
-        userAgent: 'com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
-      },
-    },
-  ];
-  const PROBE_BYTES = 64 * 1024;
+  // the clients, their visitor ids and the bot check: src/yt-clients-page.js (Morphe's way)
+  const YTC = window.__viviYtClients;
+  const CLIENTS = YTC.CLIENTS;
   // id -> { id, state: loading|ready|failed, file, init, segs, why, done }:
   // the playing song and the next one (BitChord keeps a few around too).
   const files = new Map();
@@ -204,39 +180,14 @@
   // "Analyse the queue" (spec/automix/analyse-queue.md rule 3): its downloads, one song at a time, kept
   // apart from the mix's own, so they never push out the next song's file
   const spareFiles = new Map();
-  let visitorFromReply = '';            // when the page has no visitor id of its own
 
   const cfg = (k) => { try { return window.ytcfg?.get?.(k); } catch { return undefined; } };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const refused = (msg) => Object.assign(new Error(msg), { refused: true });
 
-  async function callPlayer(id, client, visitor) {
-    const res = await fetch('/youtubei/v1/player?prettyPrint=false', {
-      method: 'POST',
-      credentials: 'omit',   // the app clients don't take the web session
-      headers: { 'Content-Type': 'application/json', ...(visitor ? { 'X-Goog-Visitor-Id': visitor } : {}) },
-      body: JSON.stringify({
-        context: { client: { ...client, hl: cfg('HL') || 'en', gl: cfg('GL') || 'US', ...(visitor ? { visitorData: visitor } : {}) } },
-        videoId: id,
-        contentCheckOk: true,
-        racyCheckOk: true,
-      }),
-    });
-    if (!res.ok) throw new Error('player HTTP ' + res.status);
-    return res.json();
-  }
-
   // Plain audio formats for `id` as `client` sees it: the best Opus, then the best AAC.
-  async function resolveFormats(id, client) {
-    const visitor = cfg('VISITOR_DATA') || visitorFromReply;
-    let j = await callPlayer(id, client, visitor);
-    const fresh = decodeURIComponent(j.responseContext?.visitorData || '');
-    if (fresh && !visitorFromReply) visitorFromReply = fresh;
-    // Without a visitor id the app clients are asked to "confirm you're not a
-    // bot"; the refusal itself hands out one, so ask again with it.
-    if (j.playabilityStatus?.status !== 'OK' && !visitor && fresh) j = await callPlayer(id, client, fresh);
-    const ps = j.playabilityStatus || {};
-    if (ps.status !== 'OK') throw new Error('player ' + ps.status + (ps.reason ? ' (' + ps.reason + ')' : ''));
+  async function resolveFormats(id, c) {
+    const j = await YTC.player(c, id);
     const all = (j.streamingData?.adaptiveFormats || [])
       .filter((f) => f.url && /^audio\//.test(f.mimeType || '') && Number(f.contentLength) > 0)
       .sort((a, b) => (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0));
@@ -272,9 +223,11 @@
       say({ type: 'range', rid, url });
     });
   }
-  async function getRange(url, a, b) {
+  // A whole file in one range always goes through the extension: a page fetch blocked by CORS
+  // (1 song in 4, measured 2026-12-11) is a request spent for nothing before the relay gets it.
+  async function getRange(url, a, b, whole = false) {
     const ranged = url + '&range=' + a + '-' + b;
-    if (viaExtension.has(url)) return relayRange(ranged);
+    if (whole || viaExtension.has(url)) return relayRange(ranged);
     try {
       return await fetch(ranged, { credentials: 'omit' });
     } catch (e) {
@@ -288,18 +241,20 @@
 
   // Bytes a..b of `url`; null when the song changed meanwhile. A refusal
   // (403/404/410) throws at once with .refused; anything else is retried.
-  async function fetchRange(url, a, b, wanted) {
+  async function fetchRange(url, a, b, wanted, whole = false) {
     let last = '';
     for (let attempt = 0; attempt < 3; attempt++) {
       if (attempt) await sleep(600 * 2 ** attempt);
       if (!wanted()) return null;
       try {
-        const res = await getRange(url, a, b);
+        const res = await getRange(url, a, b, whole);
         if (!wanted()) return null;
         if (res.status === 403 || res.status === 404 || res.status === 410) throw refused('HTTP ' + res.status + ' at ' + Math.round(a / 1024) + ' KB');
         if (!res.ok) { last = 'HTTP ' + res.status; continue; }
         const u = new Uint8Array(await res.arrayBuffer());
         if (u.byteLength === b - a + 1) return u;
+        // (a whole file cut short: the visitor id's cap, refused as such, not retried as it is)
+        if (whole) throw refused('cut short at ' + Math.round(u.byteLength / 1024) + ' KB of ' + Math.round((b - a + 1) / 1024));
         last = 'short read at ' + Math.round(a / 1024) + ' KB';
       } catch (e) {
         if (e.refused) throw e;
@@ -309,11 +264,17 @@
     throw new Error(last || 'network error');
   }
 
+  // The last piece first: a URL cut off partway (googlevideo stops unattested streams early) is
+  // refused there before the rest is fetched, which a separate probe of the end used to check at the
+  // cost of one more request per song.
   async function download(f, step, wanted) {
     const file = new Uint8Array(f.size);
-    for (let at = 0; at < f.size; at += step) {
+    const starts = [];
+    for (let at = 0; at < f.size; at += step) starts.push(at);
+    starts.unshift(starts.pop());
+    for (const at of starts) {
       const end = Math.min(f.size, at + step) - 1;
-      const r = await fetchRange(f.url, at, end, wanted);
+      const r = await fetchRange(f.url, at, end, wanted, at === 0 && end === f.size - 1);
       if (!r) return null;
       file.set(r, at);
     }
@@ -333,26 +294,27 @@
     return p;
   }
 
-  // One client: Opus then AAC. Each URL is probed at its end, then
-  // downloaded; one that passed the probe and is refused partway was likely
-  // stood down mid-download, so it gets one fresh URL for the same file.
+  // One client: Opus then AAC. Each URL is downloaded from its last piece on;
+  // one whose last piece came and is refused later was likely stood down
+  // mid-download, so it gets one fresh URL for the same file.
   async function tryClient(id, c, wanted) {
-    const formats = await resolveFormats(id, c.client);
+    const formats = await resolveFormats(id, c);
     let lastErr = null;
     for (let f of formats) {
       for (let pass = 0; pass < 2; pass++) {
-        let probed = false;
         try {
-          if (!(await fetchRange(f.url, Math.max(0, f.size - PROBE_BYTES), f.size - 1, wanted))) return null;
-          probed = true;
           const file = await download(f, c.range, wanted);
           if (!file) return null;
           return { ...(await prepareFile(file, f.initEnd)), itag: f.itag, size: f.size, musicVideo: f.musicVideo };
         } catch (e) {
           lastErr = e;
           if (!wanted()) return null;
-          if (!e.refused || !probed || pass === 1) break;
-          const again = (await resolveFormats(id, c.client)).find((x) => x.itag === f.itag);
+          if (!e.refused || pass === 1) break;
+          // (the phone, 2026-12-11: YouTube can serve a visitor id only a file's first 1 MB and refuse the
+          // rest, with no pcm2 on its links; a new visitor id gets the whole file: so it is dropped first)
+          YTC.forget?.(c);
+          log('download refused (' + e.message + '): a new visitor id for ' + c.name + ', once more');
+          const again = (await resolveFormats(id, c)).find((x) => x.itag === f.itag);
           if (!again || again.size !== f.size) break;
           f = again;
         }
