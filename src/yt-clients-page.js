@@ -1,0 +1,151 @@
+/*
+ * YouTube's app clients, as the extension asks them for a song's plain stream URLs (MAIN world, before
+ * crossfade-page.js and video-canvas-page.js, which use it as window.__viviYtClients).
+ *
+ * Follows Morphe's "Spoof video streams" (MorpheApp/morphe-patches, checked 2026-12-11 at c56421208:
+ * shared/spoof/ClientType.java, spoof/requests/StreamingDataRequest.java, innertube/VisitorIdRequester.java):
+ *  - each client asks with a visitor id of its own, from YouTube's /visitor_id, kept 30 days. One visitor
+ *    id across clients raises the bot score (Morphe issue #2283); the page's own one is never used, so the
+ *    listener's web session is not tied to these requests.
+ *  - a "Sign in to confirm you're not a bot" answer to a visitor id at least 60 s old throws that id away
+ *    and asks once more with a new one; a newer one asked the same means the network is asked, not the id,
+ *    so it fails without asking again.
+ *  - visionOS answers with streams marked pcm2=yes (an attestation test the real app answers on the
+ *    device) stop after about a minute: another visitor id, at most 3 in all.
+ *  - visionOS as the app sends it (visionOS 26.6.1, the visionosyoutube user agent), versions 1.02 and
+ *    1.03; Android VR as Morphe's "Android VR Downgraded" (Pico 4, 1.64.34: plain stream URLs, no SABR),
+ *    last, since signed out it may not play everything.
+ * Morphe's first client for YouTube Music, TV signed in, needs a JavaScript challenge solver and SABR,
+ * which this extension does not have.
+ */
+(() => {
+  if (window.__viviYtClients) return;
+  const VISION = { id: 101, clientName: 'VISIONOS', deviceMake: 'Apple', osName: 'visionOS', osVersion: '26.6.1' };
+  const vision = (version, model) => ({
+    name: 'visionOS ' + version,
+    id: VISION.id,
+    client: { clientName: VISION.clientName, deviceMake: VISION.deviceMake, osName: VISION.osName, osVersion: VISION.osVersion, deviceModel: model, clientVersion: version,
+      userAgent: `com.google.visionosyoutube/${version} (${model}; U; CPU visionOS 26_6_1 like Mac OS X; en_US) gzip` },
+  });
+  const CLIENTS = [
+    // (visionOS URLs serve the whole file in one range: measured 2026-12-11 on 13 songs of 3.3-6.9 MB,
+    // every one whole; where the page's fetch fails CORS after a redirect, the extension's relay gets it.
+    // One request per song instead of one per 2 MB)
+    { ...vision('1.02', 'RealityDevice14,1'), range: Infinity },
+    { ...vision('1.03', 'RealityDevice17,1'), range: Infinity },
+    {
+      name: 'Android VR',
+      id: 28,
+      // (its URLs serve ranges of at most 512 KB: measured 6 Nov 2026 on 1.65.10)
+      range: 512 * 1024,
+      client: {
+        clientName: 'ANDROID_VR', clientVersion: '1.64.34', deviceMake: 'Pico', deviceModel: 'A8110',
+        osName: 'Android', osVersion: '10', androidSdkVersion: 29,
+        userAgent: 'com.google.android.apps.youtube.vr.pico/1.64.34 (Linux; U; Android 10; eureka-user Build/5.13.7) gzip',
+      },
+    },
+  ];
+
+  // ── a visitor id per client (Morphe's VisitorIdRequester) ──
+  const KEY = 'vivi-client-visitors', DAY = 864e5, KEEP_MS = 30 * DAY, MIN_AGE_TO_REPLACE_MS = 60e3;
+  const load = () => { try { return JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch { return {}; } };
+  const save = (all) => { try { localStorage.setItem(KEY, JSON.stringify(all)); } catch { /* storage full or blocked: ids live for the page */ } };
+  let ids = load();
+  const keyOf = (c) => c.client.clientName + ' ' + c.client.clientVersion;
+  const pending = new Map();
+  const cfg = (k) => { try { return window.ytcfg?.get?.(k); } catch { return undefined; } };
+
+  async function post(endpoint, c, body, visitor, timeoutMs = 15000) {
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), timeoutMs);
+    try {
+      const res = await fetch('/youtubei/v1/' + endpoint, {
+        method: 'POST',
+        credentials: 'omit',   // the app clients don't take the web session
+        signal: ctl.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          'X-YouTube-Client-Name': String(c.id),
+          'X-YouTube-Client-Version': c.client.clientVersion,
+          ...(visitor ? { 'X-Goog-Visitor-Id': visitor } : {}),
+        },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) throw new Error(endpoint.split('?')[0] + ' HTTP ' + res.status);
+      return await res.json();
+    } catch (e) {
+      throw e?.name === 'AbortError' ? new Error(endpoint.split('?')[0] + ' timed out') : e;
+    } finally { clearTimeout(timer); }
+  }
+  const context = (c, visitor) => ({
+    client: { ...c.client, hl: cfg('HL') || 'en', gl: cfg('GL') || 'US', utcOffsetMinutes: 0, ...(visitor ? { visitorData: visitor } : {}) },
+    request: { useSsl: true },
+    user: { lockedSafetyMode: false },
+  });
+
+  async function visitorFor(c) {
+    const k = keyOf(c), v = ids[k];
+    if (v?.id && Date.now() - v.at < KEEP_MS) return v.id;
+    if (pending.has(k)) return pending.get(k);
+    const p = (async () => {
+      try {
+        const j = await post('visitor_id?prettyPrint=false&fields=responseContext.visitorData', c, { context: context(c, '') }, '', 5000);
+        const id = j?.responseContext?.visitorData || '';
+        if (id) { ids = { ...load(), [k]: { id, at: Date.now() } }; save(ids); }
+        return id;
+      } catch { return ''; } finally { pending.delete(k); }
+    })();
+    pending.set(k, p);
+    return p;
+  }
+  // A visitor id the server asked something of: dropped if at least `minAge` old (true: the next ask has
+  // another one), else kept (false).
+  function discard(c, id, minAge = 0) {
+    ids = load();
+    const k = keyOf(c), v = ids[k];
+    if (!v || v.id !== id) return true;   // already replaced
+    if (Date.now() - v.at < minAge) return false;
+    delete ids[k]; save(ids);
+    return true;
+  }
+  // a new visitor id the answer hands out for this client (Morphe: updateVisitorIdIfNeed)
+  function adopt(c, j, asked) {
+    const fresh = decodeURIComponent(j?.responseContext?.visitorData || '');
+    if (fresh && fresh !== asked) { ids = { ...load(), [keyOf(c)]: { id: fresh, at: Date.now() } }; save(ids); }
+  }
+
+  const botChecked = (ps) => ps?.status !== 'OK' && /not a bot/i.test(String(ps?.reason || '') + JSON.stringify(ps?.errorScreen || ''));
+  const pcm2 = (j) => (j?.streamingData?.adaptiveFormats || []).some((f) => { try { return new URL(f.url).searchParams.get('pcm2') === 'yes'; } catch { return false; } });
+
+  // The player answer for `videoId` as client `c`: { j } with status OK, or throws with the reason.
+  async function player(c, videoId) {
+    const ask = (v) => post('player?prettyPrint=false', c, { context: context(c, v), videoId, contentCheckOk: true, racyCheckOk: true }, v);
+    let renewed = false;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const v = await visitorFor(c);
+      const j = await ask(v);
+      adopt(c, j, v);
+      const ps = j.playabilityStatus || {};
+      if (ps.status === 'OK') {
+        if (c.client.clientName === 'VISIONOS' && pcm2(j)) {
+          // its streams need the app's attestation answer: another visitor id
+          discard(c, v);
+          if (attempt < 3) continue;
+          throw new Error('player OK but every visitor id was in the attestation test');
+        }
+        return j;
+      }
+      if (botChecked(ps) && !renewed && discard(c, v, MIN_AGE_TO_REPLACE_MS)) { renewed = true; continue; }
+      throw new Error('player ' + ps.status + (ps.reason ? ' (' + ps.reason + ')' : ''));
+    }
+    throw new Error('player: no answer');
+  }
+
+  // a client's visitor id whose links were refused partway (the 1 MB cap): the next ask gets a new one
+  function forget(c) {
+    ids = load();
+    if (!ids[keyOf(c)]) return;
+    delete ids[keyOf(c)]; save(ids);
+  }
+
+  window.__viviYtClients = { CLIENTS, player, forget, isBotCheck: (why) => /not a bot/i.test(String(why || '')) };
+})();

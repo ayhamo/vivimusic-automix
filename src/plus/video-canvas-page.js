@@ -1036,8 +1036,7 @@
   const cfg = (k) => { try { return window.ytcfg && window.ytcfg.get && window.ytcfg.get(k); } catch { return undefined; } };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const refused = (msg) => Object.assign(new Error(msg), { refused: true });
-  let visitorFromReply = '';
-  const visitor = () => cfg('VISITOR_DATA') || visitorFromReply;
+  const visitor = () => cfg('VISITOR_DATA') || '';
 
   // the time limit covers the body too (read), so a stalled download can't hold the queue
   async function timed(url, init, ms, read) {
@@ -1137,42 +1136,30 @@
   }
 
   async function fetchBytes(url, a, b) {
-    const STEP = 2 * 1024 * 1024;   // VISIONOS URLs serve any range; the relay stays small
+    const STEP = 2 * 1024 * 1024;   // visionOS URLs serve any range; the relay stays small
     const parts = [];
     for (let at = a; at <= b; at += STEP) parts.push(await fetchRange(url, at, Math.min(b, at + STEP - 1)));
     return parts.length === 1 ? parts[0] : cat(parts);
   }
 
   // ── YouTube's answers ──
-  const VISION = {
-    clientName: 'VISIONOS',
-    deviceMake: 'Apple',
-    deviceModel: 'RealityDevice14,1',
-    osName: 'visionOS',
-    osVersion: '1.3.21O771',
-    clientScreen: 'WATCH',
-    platform: 'MOBILE',
-    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15',
-  };
 
-  /** The video's player answer as YouTube's visionOS app (stream URLs need no signature solving), as Prism asks it. */
+
+  /**
+   * The video's player answer as YouTube's visionOS app (stream URLs need no signature solving), as Prism asks it;
+   * the clients, their visitor ids and the bot check as src/yt-clients-page.js (Morphe's way). When no client
+   * plays it: an answer with only the status, for the log.
+   */
   async function visionPlayer(videoId) {
-    let j = null;
-    for (const version of ['1.02', '0.1']) {
-      const ask = (v) => innertube('player', {
-        context: { client: { ...VISION, clientVersion: version, hl: 'en', gl: 'US', utcOffsetMinutes: 0, ...(v ? { visitorData: v } : {}) } },
-        videoId, contentCheckOk: true, racyCheckOk: true,
-      });
-      const v = visitor();
-      j = await ask(v);
-      const fresh = decodeURIComponent((j.responseContext && j.responseContext.visitorData) || '');
-      if (fresh && !visitorFromReply) visitorFromReply = fresh;
-      // without a visitor id the app clients are asked to "confirm you're not a bot"; the refusal hands one out
-      if (j.playabilityStatus && j.playabilityStatus.status !== 'OK' && fresh && fresh !== v) j = await ask(fresh);
-      if (j.playabilityStatus && j.playabilityStatus.status === 'OK') return j;
+    const YTC = window.__viviYtClients;
+    let why = '';
+    for (const c of YTC.CLIENTS.filter((x) => x.client.clientName === 'VISIONOS')) {
+      try { return await YTC.player(c, videoId); } catch (e) { why = String((e && e.message) || e); }
     }
-    return j;
+    const m = /^player (\S+)/.exec(why);
+    return { playabilityStatus: { status: m ? m[1] : 'ERROR', reason: why } };
   }
+
 
   /**
    * [videoId, title] of the song's music video, or null. Signed out, YouTube no longer pairs songs with their
