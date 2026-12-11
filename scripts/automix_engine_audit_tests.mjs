@@ -711,3 +711,13 @@ test('Where A ends (editor.md §6, live 2026-12-09): a fader held up to the wind
   assert.match(between(xf, 'function beginAutomix(', 'blendShape(g, style'), /closeOut\(out, t0 \+ D\)/);
   assert.match(between(xf, 'inDeck.schedule(', 'live.handoffAt'), /closeOut\(out, t0 \+ D\)/);
 });
+
+test('a mix called off by a seek back is asked for again (reqId cleared; playback.md 2)', () => {
+  const ctx = vm.createContext({ live: { oldId: 'a', mix: null }, st: { id: 'a' }, reqId: 'a', failedId: '', plan: {}, tap: null,
+    graph: () => ({ limit: () => {}, ctx: { currentTime: 0 } }), log: () => {}, streamDeckBack: () => {}, cleanup: () => {},
+    dropPlan() { ctx.plan = null; }, BY_LISTENER: new Set(['seeked before the mix']) });
+  vm.runInContext(between(xf, 'function abortLive(', 'const BY_LISTENER') + "\nabortLive('seeked before the mix');", ctx);
+  assert.equal(ctx.reqId, '', 'the tick asks for the outro again when the song gets back to its mix');
+  assert.equal(ctx.failedId, '', 'and the song is not marked as failed');
+});
+

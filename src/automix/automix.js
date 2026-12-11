@@ -1018,6 +1018,16 @@
       const t = FX_SHAPES[lanes.fx];
       lanes.fx = { unit, out: deck('from', base.out), in: deck('to', base.in), ...(t?.send === 'echoSend' ? { echoBeats: t.beats } : t?.send === 'delaySend' ? { delayBeats: t.beats } : {}) };
     }
+    // no bars: a lane still named is drawn over the mix's own length, else that length is lost and the
+    // mix plays the default seconds (spotify-mixes.md rule 4; bearsjourney's 5 s How Deep Is Your Love >
+    // Shake It Off played over 12 s, 2026-12-11)
+    if (!bars) {
+      for (const k of ['volume', 'eq', 'effect']) {
+        if (typeof lanes[k] !== 'string' || lanes[k] === 'none') continue;
+        const d = shape(k, lanes[k]);
+        if (Object.keys(d.out).length || Object.keys(d.in).length) lanes[k] = d;
+      }
+    }
     for (const k of OPTIONAL_LANES) if (lanes[k] === 'none') delete lanes[k];
     const gridBpm = m.fromBpm > 0 ? m.fromBpm : bars ? (bars * 4 * 60) / D : null;
     // each song's speed in the playlist (rule 10: f18 A's, f19 B's; missing is 1)
@@ -2530,7 +2540,9 @@
     switch (lanes.volume) {
       case 'smooth': out.gain = at(ramp17(Math.cos)); inn.gain = at(ramp17(Math.sin)); break;
       case 'crossfade': out.gain = at([[0, 1], [1, 0]]); inn.gain = at([[0, 0], [1, 1]]); break;
-      case 'overlap': out.gain = at([[0, 1], [0.75, 1], [1, 0]]); inn.gain = at([[0, 0], [0.25, 1]]); break;
+      // Spotify's (editor.md §3, measured 2026-12-11 on DJ club and bearsjourney recordings): B full from the
+      // window's start, A full to its last beat and out over it
+      case 'overlap': out.gain = at([[0, 1], [1 - 2 * hb, 1], [1, 0]]); inn.gain = at([[0, 0], [e, 1]]); break;
       case 'cutInFadeOut': out.gain = at([[0, 1], [1, 0]]); inn.gain = at([[0, 0], [e, 1]]); break;
       case 'fadeInCutOut': out.gain = at([[0, 1], [1 - e, 1], [1, 0]]); inn.gain = at([[0, 0], [1, 1]]); break;
       case 'centerCut': out.gain = at([[0, 1], [0.5, 1], [0.5 + e, 0]]); inn.gain = at([[0, 0], [0.5, 0], [0.5 + e, 1]]); break;
@@ -2541,18 +2553,31 @@
       case 'overlap1BarCutOut': out.gain = at([[0, 1], [bar1, 1], [bar1 + e, 0]]); inn.gain = at([[0, 0], [e, 1]]); break;
       default: return null;
     }
-    // the bass goes to BASS_KILL_DB (the band out, as Spotify plays it); the highs to C
+    // the bass goes to BASS_KILL_DB (the band out, as Spotify plays it); the highs to C. A ramp moves the EQ
+    // knob in a straight line (y 0.5 <-> 0, 17 points through bassDbOfY), as Spotify's does: measured
+    // 2026-12-11 on 19 recorded swaps, Spotify's bass dips 4-10 dB at a centre swap (the two basses
+    // overlap briefly) where a straight line in dB left a 13-20 dB hole for a beat
     const K = BASS_KILL_DB, h2 = Math.min(0.5, 2 * hb);
-    const swap = (c) => { out.bassDb = at([[c - hb, 0], [c + hb, K]]); inn.bassDb = at([[0, K], [c - hb, K], [c + hb, 0]]); };
+    const knob = (x0, x1, y0, y1) => Array.from({ length: 17 }, (_, i) => [x0 + ((x1 - x0) * i) / 16, bassDbOfY(y0 + ((y1 - y0) * i) / 16)]);
+    const down = (x0, x1) => knob(x0, x1, 0.5, 0), up = (x0, x1) => knob(x0, x1, 0, 0.5);
+    const swap = (c) => { out.bassDb = at(down(c - hb, c + hb)); inn.bassDb = at([[0, K], ...up(c - hb, c + hb)]); };
     switch (lanes.eq) {
       case 'centerBassSwap': swap(0.5); break;
       // (Spotify's: over the window's last beat, B's bass in at its end; measured 2026-12-08)
-      case 'endBassSwap': out.bassDb = at([[1 - h2, 0], [1, K]]); inn.bassDb = at([[0, K], [1 - h2, K], [1, 0]]); break;
-      case 'threeBandFade': swap(0.5); out.highDb = at([[0.5, 0], [1, C]]); inn.highDb = at([[0, C], [0.5, 0]]); break;
-      case 'quickBassCut': out.bassDb = at([[0, 0], [2 * hb, K]]); break;
+      case 'endBassSwap': out.bassDb = at(down(1 - h2, 1)); inn.bassDb = at([[0, K], ...up(1 - h2, 1)]); break;
+      // (Spotify's, measured 2026-12-11 on 3 of 3 recorded pairs: A's high band -3 dB by 0.3, -6 at the
+      // centre, -9 at 0.7, -11 at the end; its mid band -3.5 at the centre, -8 at 0.7, -11.5 at the end; B's
+      // highs and mids in by the centre, as the swap. Our shelves move those bands about half the knob's
+      // dB, so the knob goes twice as deep: set to -12, the high band measured -6)
+      case 'threeBandFade': swap(0.5);
+        out.highDb = at([[0, 0], [0.3, -6], [0.5, -12], [0.7, -18], [1, -20]]); out.midDb = at([[0, 0], [0.2, -2], [0.5, -6], [0.7, -10.5], [1, -15]]);
+        inn.highDb = at([[0, C], [0.5, 0]]); inn.midDb = at([[0, C], [0.5, 0]]); break;
+      // (Spotify's, measured 2026-12-11 on its recording of For Real -> Heads Will Roll: B's bass out for the
+      // whole window and in over its last beats, A's bass untouched; ours cut A's at the start)
+      case 'quickBassCut': inn.bassDb = at([[0, K], ...up(1 - h2, 1)]); break;
       // (Spotify's: over the window's first beat; measured 2026-12-08)
-      case 'startBassSwap': out.bassDb = at([[0, 0], [h2, K]]); inn.bassDb = at([[0, K], [h2, 0]]); break;
-      case 'longBassCut': out.bassDb = at([[0, 0], [0.5, K]]); break;
+      case 'startBassSwap': out.bassDb = at(down(0, h2)); inn.bassDb = at(up(0, h2)); break;
+      case 'longBassCut': out.bassDb = at(down(0, 0.5)); break;
       // A's bass eases out over the first half (an S-curve on the EQ knob, y 0.5 to 0), B's stays full
       case 'bassFadeOut': out.bassDb = at(Array.from({ length: 17 }, (_, i) => [i / 32, bassDbOfY(0.25 * (1 + Math.cos((i / 16) * Math.PI)))])); break;
       case 'none': break;
@@ -2565,7 +2590,8 @@
       case 'lpBoth': out.lowpassHz = at([[0.5, 20000], [1, LP_CLOSED]]); inn.lowpassHz = at([[0, LP_CLOSED], [0.5, 20000]]); break;
       case 'hpBoth': out.highpassHz = at([[0.5, 20], [1, HP_CLOSED]]); inn.highpassHz = at([[0, HP_CLOSED], [0.5, 20]]); break;
       case 'lpInHpOut': out.highpassHz = at([[0, 20], [1, HP_CLOSED]]); inn.lowpassHz = at([[0, LP_CLOSED], [1, 20000]]); break;
-      case 'hpOut': out.highpassHz = at([[0, 20], [1, HP_CLOSED]]); break;
+      // (Spotify's: flat to the window's centre, then up; its editor (2 screenshots) and recordings 2026-12-11)
+      case 'hpOut': out.highpassHz = at([[0.5, 20], [1, HP_CLOSED]]); break;
       case 'lpIn': inn.lowpassHz = at([[0, LP_CLOSED], [1, 20000]]); break;
       case 'hpInLpOut': out.lowpassHz = at([[0, 20000], [1, LP_CLOSED]]); inn.highpassHz = at([[0, HP_CLOSED], [1, 20]]); break;
       case 'hpHalfOut': out.highpassHz = at([[0.5, 20], [1, HP_CLOSED]]); break;
@@ -2728,15 +2754,10 @@
     if (!pos) return null;
     const nudge = (pos.nudgeMs || 0) / 1000;
     if (!grid || !(grid.beatSec > 0) || !Number.isFinite(grid.downbeatSec)) return { sec: pos.sec, moved: false, snapped: false };
-    // seconds only (no bar): the song's nearest beat, the nudges on top
-    if (!Number.isInteger(pos.bar)) {
-      const j = Math.round((pos.sec - nudge - grid.downbeatSec) / grid.beatSec);
-      const sec = Math.round((grid.downbeatSec + j * grid.beatSec + nudge) * 1e6) / 1e6;
-      // (a song's opening, its nearest beat before 0:00: the second as saved, not the first downbeat
-      // the clamp would move it to; Spotify's SexyBack -> Gimme More starts B at 0.003 s, 2026-12-08)
-      if (sec < 0 && pos.sec >= 0) return { sec: pos.sec, moved: false, snapped: false };
-      return { sec, moved: false, snapped: true };
-    }
+    // seconds only (no bar, as another app's mix file gives it): played at the second as saved, the way
+    // Spotify plays its own (snapped to our grid's nearest beat, B came in 0.1-0.2 s off Spotify's on 4 of
+    // 12 recorded pairs, the same in each take, 2026-12-11)
+    if (!Number.isInteger(pos.bar)) return { sec: pos.sec, moved: false, snapped: false };
     const bar = 4 * grid.beatSec;
     const t = grid.downbeatSec + pos.bar * bar + (pos.beat || 0) * grid.beatSec + nudge;
     if (!Number.isFinite(pos.sec) || Math.abs(t - pos.sec) <= grid.beatSec) return { sec: Math.round(t * 1e6) / 1e6, moved: false, snapped: true };

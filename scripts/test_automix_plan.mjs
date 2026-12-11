@@ -1149,10 +1149,10 @@ test('Window in seconds only (editor.md §6 "Seconds only"): kept by normalizing
   // no bar: no beat either; seconds rounded to 1 ms
   assert.equal(js(ov.window), js({ out: { sec: 218.142 }, in: { sec: 10.28 } }));
   const grid = { downbeatSec: 0.3, beatSec: 0.5 };
-  // 218.142 → the nearest beat 218.3 (0.3 + 436 × 0.5); not moved
-  assert.equal(js(A.resolveWindow({ sec: 218.142 }, grid)), js({ sec: 218.3, moved: false, snapped: true }));
-  // a nudge on top stays on top of the snapped beat
-  assert.equal(A.resolveWindow({ sec: 218.162, nudgeMs: 20 }, grid).sec, 218.32);
+  // seconds only: played as saved, as Spotify plays it (not the nearest beat 218.3); not moved
+  assert.equal(js(A.resolveWindow({ sec: 218.142 }, grid)), js({ sec: 218.142, moved: false, snapped: false }));
+  // the nudge is in the seconds
+  assert.equal(A.resolveWindow({ sec: 218.162, nudgeMs: 20 }, grid).sec, 218.162);
   // with no grid: the seconds as they are
   assert.equal(A.resolveWindow({ sec: 218.142 }, null).sec, 218.142);
   // a position with its bar still resolves as before
@@ -1215,10 +1215,11 @@ test('Spotify mix exports import directly (spotify-mixes.md): mixes, skips, the 
   const r2 = A.readMixFile(JSON.stringify({ ...exp, mixes: [{ ...exp.mixes[2], to: S1 }] }));
   const o2 = r2.mixes[0].override;
   assert.equal(o2.beatMatch, 'off');
-  assert.equal(o2.lanes.volume, 'cutInFadeOut');
-  // Start bass swap and Low pass filter in: shapes of their own now
-  assert.equal(o2.lanes.eq, 'startBassSwap');
-  assert.equal(o2.lanes.effect, 'lpIn');
+  // no bars: each named lane drawn over the mix's own 8 s, so its length is kept (2026-12-11)
+  assert.equal(JSON.stringify(o2.lanes.volume), JSON.stringify({ unit: 'sec', out: [[0, 1], [8, 0]], in: [[0, 0], [0, 1]] }), 'Cut in fade out');
+  // Start bass swap and Low pass filter in: shapes of their own, drawn in seconds
+  assert.equal(o2.lanes.eq.unit, 'sec');
+  assert.equal(o2.lanes.effect.unit, 'sec');
   assert.equal(JSON.stringify(A.presetCurves(o2, 8, null).in.lowpassHz), JSON.stringify([[0, 400], [8, 20000]]));
   // Effects style 2 (Reverb cut end) is named: the shape, nothing left out
   assert.equal(o2.lanes.fx, 'reverbCutEnd');
@@ -2140,12 +2141,29 @@ test("Spotify's bass band (editor.md §3 \"The bass band\"): knob to dB, the thr
   for (const f of [1000, 2000, 3000, 6000, 12000]) assert.ok(Math.abs(kill(f)) < 0.6, `${f} Hz: ${kill(f).toFixed(2)}`);
   // the presets' bass to the band out; Start over the first beat, End over the last (0.5 s beats, 16 s)
   const eq = (e) => A.presetCurves({ preset: 'custom', lanes: { volume: 'crossfade', eq: e, effect: 'none' } }, 16, 0.5);
-  assert.equal(JSON.stringify(eq('centerBassSwap').out.bassDb), JSON.stringify([[7.75, 0], [8.25, -54]]));
-  assert.equal(JSON.stringify(eq('startBassSwap').in.bassDb), JSON.stringify([[0, -54], [0.5, 0]]));
-  assert.equal(JSON.stringify(eq('endBassSwap').out.bassDb), JSON.stringify([[15.5, 0], [16, -54]]));
-  assert.equal(JSON.stringify(eq('endBassSwap').in.bassDb), JSON.stringify([[0, -54], [15.5, -54], [16, 0]]));
+  // a ramp moves the knob in a straight line (17 points through bassDbOfY): ends at full and at the band out,
+  // -9 dB at the middle (y 0.25), so the two basses overlap there instead of a hole (measured 2026-12-11)
+  const J = (x) => JSON.stringify(x);
+  const ends = (c) => J([c[0], c[8], c[16]].map(([x, v]) => [x, Math.round(v * 10) / 10]));
+  const cs = eq('centerBassSwap');
+  assert.equal(cs.out.bassDb.length, 17);
+  assert.equal(ends(cs.out.bassDb), J([[7.75, 0], [8, -9], [8.25, -54]]));
+  assert.equal(ends(cs.in.bassDb.slice(1)), J([[7.75, -54], [8, -9], [8.25, 0]]));
+  assert.equal(J(cs.in.bassDb[0]), J([0, -54]));
+  for (let i = 1; i < 17; i++) assert.ok(cs.out.bassDb[i][1] < cs.out.bassDb[i - 1][1]);
+  assert.equal(ends(eq('startBassSwap').in.bassDb), J([[0, -54], [0.25, -9], [0.5, 0]]));
+  assert.equal(ends(eq('endBassSwap').out.bassDb), J([[15.5, 0], [15.75, -9], [16, -54]]));
+  assert.equal(J(eq('endBassSwap').in.bassDb.slice(0, 2)), J([[0, -54], [15.5, -54]]));
+  assert.equal(J(eq('endBassSwap').in.bassDb.at(-1)), J([16, 0]));
   // the highs keep their -18 dB
-  assert.equal(JSON.stringify(eq('threeBandFade').out.highDb), JSON.stringify([[8, 0], [16, -18]]));
+  // quick bass cut as Spotify plays it: A's bass untouched, B's out until the window's last beats
+  assert.equal(eq('quickBassCut').out.bassDb, undefined);
+  assert.equal(JSON.stringify(eq('quickBassCut').in.bassDb.slice(0, 2)), JSON.stringify([[0, -54], [15.5, -54]]));
+  assert.equal(JSON.stringify(eq('quickBassCut').in.bassDb.at(-1)), JSON.stringify([16, 0]));
+  // 3-band fade as Spotify plays it: A's highs and mids fade (highs first), B's come in by the centre
+  assert.equal(JSON.stringify(eq('threeBandFade').out.highDb), JSON.stringify([[0, 0], [4.8, -6], [8, -12], [11.2, -18], [16, -20]]));
+  assert.equal(JSON.stringify(eq('threeBandFade').out.midDb), JSON.stringify([[0, 0], [3.2, -2], [8, -6], [11.2, -10.5], [16, -15]]));
+  assert.equal(JSON.stringify(eq('threeBandFade').in.midDb), JSON.stringify([[0, -18], [8, 0]]));
   // a drawing: the bass from -54 to +6.02, the highs still -18..0
   const d = A.normalizeDrawing('eq', { unit: 'beat', out: { bass: [[0, -80], [4, 9]], high: [[0, -30]] }, in: {} });
   assert.equal(JSON.stringify(d.out.bass), JSON.stringify([[0, -54], [4, 6.021]]));
@@ -2194,4 +2212,19 @@ test('A blend whose deck glides (Glide in, or back to B\'s speed after Sync) is 
   assert.match(take, /if \(!G\) alignByEar\(L, deck, inDeck, trackAt, rate, from \+ 0\.6, tk - 0\.1\);\n\s+else if \(earAfterGlide\) alignByEar\(L, deck, inDeck, trackAt, to, G\.end \+ 0\.3, tk - 0\.1\);/);
   // the player is lined up with the deck at tk, at B's own speed, so the readings after G.end compare one moment
   assert.match(take, /deck\.playAt\(from, trackAt\(tk\) - \(tk - from\) \* to, to\);/);
+});
+
+test('A Spotify mix with no bars and no curves keeps its length (bearsjourney How Deep Is Your Love > Shake It Off, 5 s)', () => {
+  const A = loadAutomix(0);
+  const t = (id, yt) => ({ uri: 'spotify:track:' + id, youtubeVideoId: yt, title: id, artists: ['X'], durationMs: 300000 });
+  const a = t('a', 'rCwSRV7P6hY'), b = t('b', '0X3Y2m9wj5c');
+  const r = A.readMixFile(JSON.stringify({ format: 'spotify-mix-export', version: 3, playlist: { name: 'T', tracks: [a, b] },
+    mixes: [{ index: 1, from: a, to: b, fromStartMs: 204621, toStartMs: 287, durationMs: 5000, style: { volume: 1, eq: 11 } }] }));
+  const ov = r.mixes[0].override;
+  for (const k of ['volume', 'eq']) { assert.equal(typeof ov.lanes[k], 'object', k + ' is drawn, not only named'); assert.equal(ov.lanes[k].unit, 'sec'); }
+  // the planner keeps its 12 s window for a mix with no bars; the drawn curves finish within the 5 s
+  const c = A.presetCurves(ov, 12, null);
+  const at = (pts, x) => { let v = pts[0][1]; for (const [px, pv] of pts) if (px <= x + 1e-9) v = pv; return v; };
+  assert.equal(at(c.out.gain, 5), 0, 'A is out at 5 s: ' + JSON.stringify(c.out.gain));
+  assert.equal(at(c.in.gain, 5), 1, 'B is in at 5 s: ' + JSON.stringify(c.in.gain));
 });

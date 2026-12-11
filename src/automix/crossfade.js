@@ -1458,6 +1458,9 @@
     if (!g || !L) return;
     cleanup(L, g, true);
     dropPlan();
+    // the outro is asked for again when the song reaches its mix again (a seek back before the mix
+    // left reqId on the song: it was never asked again, and the song played past its mix-out unmixed)
+    reqId = '';
     // Only the song that couldn't hand over is skipped by the next tries; once
     // the next song plays (an ad, a pause or a seek cut the mix short), it is
     // a new song with its own mix ahead of it. A mix called off before Next
