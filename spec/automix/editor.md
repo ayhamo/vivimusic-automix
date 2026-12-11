@@ -41,11 +41,9 @@ SHORTLIST "Overview → editor".
   - A nudge that rounds to 0 ms is not stored.
 - **Lock** marks an edit, so it is never saved alone. On a pair with no edit the Lock button is off.
   When the last edit of a locked pair goes (its fields back to Auto), the override goes with its lock.
-- **The cap:** 500 unlocked overrides, oldest saved first out (300 until 2026-11-28 [all]: raised with
-  the mix file's cap, mix-file.md rule 1, so a file of 500 mixes is kept whole). Locked overrides don't count against
-  it and are never evicted. A lock is the user saying "keep this one". Locked overrides have a cap of
-  their own, 500, and a lock beyond it is refused, with exactly this message:
-  "500 pairs are locked already: unlock one first".
+- **No cap:** every override is kept, locked or not (ruled 2026-12-11 [all] with the mix file's,
+  mix-file.md rule 1; until then 500 unlocked, oldest saved first out, and 500 locked, a lock past
+  that refused). A lock is the user saying "keep this one".
 - **Today's picks migrate** as they're read, with no rewrite pass:
 
   | Today's `{style, bars}` | Becomes |

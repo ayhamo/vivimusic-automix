@@ -743,7 +743,8 @@
   // the apps and to import ready-made ones. readMixFile → { mixes: [{ key, from, to, override }],
   // skipped: [{ n, why }] } or { refused }; writeMixFile → the file's object; importPlan sorts the
   // mixes against the saved overrides; mixChanges says what a replacement changes.
-  const MIX_FORMAT = 'vivi-mix', MIX_VERSION = 1, MIX_MAX = 500, MIX_FILE_MAX_BYTES = 2 * 1024 * 1024;
+  // (no cap on the number of mixes since 2026-12-11 [all]: the size is the guard, 5 MB, about 8,500 mixes)
+  const MIX_FORMAT = 'vivi-mix', MIX_VERSION = 1, MIX_FILE_MAX_BYTES = 5 * 1024 * 1024;
   const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
   const textOf = (t) => (typeof t === 'string' && t.trim() ? t.trim().slice(0, 200) : null);
   function mixSong(s) {
@@ -809,7 +810,7 @@
   const sameMix = (a, b) => stable(forSame(a)) === stable(forSame(b));
   function readMixFile(text) {
     if (typeof text !== 'string') return { refused: 'not a Vivimusic mix file' };
-    if (text.length > MIX_FILE_MAX_BYTES) return { refused: 'the file is over 2 MB: not a Vivimusic mix file' };
+    if (text.length > MIX_FILE_MAX_BYTES) return { refused: 'the file is over 5 MB: not a Vivimusic mix file' };
     let j;
     try { j = JSON.parse(text.replace(/^\uFEFF/, '')); } catch { return { refused: 'not a Vivimusic mix file: it is not JSON' }; }
     if (j && typeof j === 'object' && j.format === SPOTIFY_FORMAT) return readSpotifyMixes(j);
@@ -817,7 +818,6 @@
     if (!Number.isInteger(j.version) || j.version < 1) return { refused: 'the mix file has no valid version' };
     if (j.version > MIX_VERSION) return { refused: `this mix file is version ${j.version}, newer than this app reads (${MIX_VERSION}): update the app to import it` };
     if (!Array.isArray(j.mixes) || !j.mixes.length) return { refused: 'the mix file has no mixes' };
-    if (j.mixes.length > MIX_MAX) return { refused: `the mix file has ${j.mixes.length} mixes: ${MIX_MAX} is the most` };
     return collectMixes(j.mixes.map((m, i) => ({ n: i + 1, from: m?.from, to: m?.to, override: m?.override })));
   }
   // items: [{ n, from, to, override, why? }] → { mixes, skipped } (mix-file.md rule 4); why: skipped as is
@@ -869,7 +869,6 @@
     if (j.version > SPOTIFY_VERSION) return { refused: `this Spotify mix file is version ${j.version}, newer than this app reads (${SPOTIFY_VERSION}): update the app to import it` };
     if (j.version < SPOTIFY_VERSION) return { refused: `this Spotify mix file is version ${j.version}: it has no YouTube ids yet (version ${SPOTIFY_VERSION} has them)` };
     if (!Array.isArray(j.mixes) || !j.mixes.length) return { refused: 'the mix file has no mixes' };
-    if (j.mixes.length > MIX_MAX) return { refused: `the mix file has ${j.mixes.length} mixes: ${MIX_MAX} is the most` };
     const song = (t) => (t && VIDEO_ID.test(t.youtubeVideoId || '') ? { videoId: t.youtubeVideoId, title: t.title, artist: Array.isArray(t.artists) ? t.artists.join(', ') : undefined } : null);
     const lost = { unnamed: 0, notCarried: new Set(), late: 0 };
     const items = j.mixes.map((m, i) => {

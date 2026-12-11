@@ -960,7 +960,7 @@
     sig = '';
   }
   async function importFile(f) {
-    if (f.size > 2 * 1024 * 1024) { fileSay('Not imported: the file is over 2 MB, not a mix file.'); return; }
+    if (f.size > 5 * 1024 * 1024) { fileSay('Not imported: the file is over 5 MB, not a mix file.'); return; }
     let text;
     try { text = await f.text(); } catch { fileSay('Not imported: the file could not be read.'); return; }
     const r = A().readMixFile(text);

@@ -1034,7 +1034,12 @@ test('Mix files: a file is refused whole for its format, version or size (mix-fi
   assert.match(A.readMixFile(js({ ...ok, version: 2 })).refused, /version 2, newer than this app reads \(1\): update the app/);
   assert.match(A.readMixFile(js({ ...ok, version: '1' })).refused, /no valid version/);
   assert.match(A.readMixFile(js({ ...ok, mixes: [] })).refused, /no mixes/);
-  assert.match(A.readMixFile(js({ ...ok, mixes: Array(501).fill(ok.mixes[0]) })).refused, /501 mixes: 500 is the most/);
+  // no cap on the number of mixes (mix-file.md rule 1, 2026-12-11): 600 are read whole
+  assert.equal(A.readMixFile(js({ ...ok, mixes: Array(600).fill(ok.mixes[0]) })).refused, undefined);
+  // the size is the guard: 5 MB (2 MB until 2026-12-11); a 3 MB file is read, a 5.1 MB one refused
+  const big = (mb) => js({ ...ok, pad: 'x'.repeat(Math.round(mb * 1024 * 1024)) });
+  assert.equal(A.readMixFile(big(3)).refused, undefined);
+  assert.match(A.readMixFile(big(5.1)).refused, /^the file is over 5 MB: not a Vivimusic mix file$/);
   // a BOM and unknown fields at every level are fine
   const extra = { ...ok, app: 'x', mixes: [{ ...ok.mixes[0], note: 'hi', from: { ...ok.mixes[0].from, album: 'y' }, override: { ...ok.mixes[0].override, future: 1 } }] };
   const r = A.readMixFile('\uFEFF' + js(extra));

@@ -334,7 +334,7 @@
   let amx = { id: '', state: 'idle', plan: null };
   // The Automix overview's choices, per pair of songs ("a>b" → { style, bars };
   // style: loop | blend | filter | crossfade, null for Auto; bars: 4..32, null for Auto)
-  const PICKS_KEY = 'automixPairPicks', MAX_PICKS = 500;   // editor.md §1 (300 until 2026-11-28)
+  const PICKS_KEY = 'automixPairPicks';   // editor.md §1: no cap on saved mixes (500 until 2026-12-11)
   let pairPicks = {};
   // spotify-mixes.md rule 10: each song's speed in the playlist its mixes came from (the picks' `speed`).
   // cameFrom: the song the last mix brought in and the one it came from; speedSet: a rate this code put
@@ -360,27 +360,22 @@
   function replanPair(key) {
     if (!live && st && key === st.id + '>' + (st.next || '') && ['waiting', 'ready', 'fallback'].includes(amx.state)) { amx.state = 'idle'; reqId = ''; }
   }
-  // An override (spec/automix/editor.md §1): Auto-only clears it; at most MAX_PICKS unlocked (the
-  // oldest saved go first; picks from before the editor have no savedAt and go before them), and
-  // locked ones are never evicted, with a cap of their own. Returns { refused } for a lock past it.
+  // An override (spec/automix/editor.md §1): Auto-only clears it. Every one is kept, locked
+  // or not (no cap since 2026-12-11 [all]; until then 500 unlocked, oldest first out, and 500 locked).
   function setPairPick(key, pick) {
     const A = window.__viviAutomix;
     const ov = A.normalizeOverride(pick);
     const next = { ...pairPicks };
     delete next[key];
     if (ov) next[key] = { ...ov, engine: A.getVersion?.() || undefined, savedAt: Date.now() };
-    const locked = Object.keys(next).filter((k) => next[k]?.lock);
-    if (ov?.lock && locked.length > MAX_PICKS) return { refused: `${MAX_PICKS} pairs are locked already: unlock one first` };
-    const loose = Object.keys(next).filter((k) => !next[k]?.lock).sort((a, b) => (next[a].savedAt || 0) - (next[b].savedAt || 0));
-    for (const k of loose.slice(0, Math.max(0, loose.length - MAX_PICKS))) delete next[k];
     pairPicks = next;
     try { chrome.storage.local.set({ [PICKS_KEY]: next }); } catch { /* extension context gone */ }
     replanPair(key);
     return { saved: next[key] || null };
   }
   // A mix file's overrides (spec/automix/mix-file.md rule 6), saved in one write as the editor saves
-  // each: savedAt now, the cap as setPairPick's. list: [{ key, override }]. Returns { saved, refused }:
-  // a lock past the locked cap is refused for that pair, with setPairPick's message.
+  // each: savedAt now, all kept (no cap). list: [{ key, override }]. Returns { saved, refused }
+  // (refused stays empty since the caps went, 2026-12-11; its callers still show any).
   function importPairPicks(list) {
     const A = window.__viviAutomix;
     const next = { ...pairPicks }, saved = [], refused = [];
@@ -388,15 +383,9 @@
     for (const { key, override } of list || []) {
       const ov = A.normalizeOverride(override);
       if (!ov || !/^[^>]+>[^>]+$/.test(key || '')) continue;
-      if (ov.lock && !next[key]?.lock && Object.keys(next).filter((k) => next[k]?.lock).length >= MAX_PICKS) {
-        refused.push({ key, why: `${MAX_PICKS} pairs are locked already: unlock one first` });
-        continue;
-      }
       next[key] = { ...ov, engine: A.getVersion?.() || undefined, savedAt: now };
       saved.push(key);
     }
-    const loose = Object.keys(next).filter((k) => !next[k]?.lock).sort((a, b) => (next[a].savedAt || 0) - (next[b].savedAt || 0));
-    for (const k of loose.slice(0, Math.max(0, loose.length - MAX_PICKS))) delete next[k];
     pairPicks = next;
     try { chrome.storage.local.set({ [PICKS_KEY]: next }); } catch { /* extension context gone */ }
     if (st && saved.includes(st.id + '>' + (st.next || ''))) replanPair(st.id + '>' + (st.next || ''));
