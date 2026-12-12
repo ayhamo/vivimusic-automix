@@ -2588,11 +2588,14 @@
       case 'hpIn': inn.highpassHz = at([[0, HP_CLOSED], [0.5, 20]]); break;
       case 'lpBoth': out.lowpassHz = at([[0.5, 20000], [1, LP_CLOSED]]); inn.lowpassHz = at([[0, LP_CLOSED], [0.5, 20000]]); break;
       case 'hpBoth': out.highpassHz = at([[0.5, 20], [1, HP_CLOSED]]); inn.highpassHz = at([[0, HP_CLOSED], [0.5, 20]]); break;
-      case 'lpInHpOut': out.highpassHz = at([[0, 20], [1, HP_CLOSED]]); inn.lowpassHz = at([[0, LP_CLOSED], [1, 20000]]); break;
+      // (Spotify's two-deck filters take the half-window shape of lpBoth/hpBoth: A's flat to the centre, then
+      // closing; B's open by the centre. Its editor (DJ club pairs 34, 84) and recordings, BitChord bef2c9d24,
+      // checked on the PC 2026-12-12 against Spotify's recordings 034/084: B's highs and bass match the half shape)
+      case 'lpInHpOut': out.highpassHz = at([[0.5, 20], [1, HP_CLOSED]]); inn.lowpassHz = at([[0, LP_CLOSED], [0.5, 20000]]); break;
       // (Spotify's: flat to the window's centre, then up; its editor (2 screenshots) and recordings 2026-12-11)
       case 'hpOut': out.highpassHz = at([[0.5, 20], [1, HP_CLOSED]]); break;
       case 'lpIn': inn.lowpassHz = at([[0, LP_CLOSED], [1, 20000]]); break;
-      case 'hpInLpOut': out.lowpassHz = at([[0, 20000], [1, LP_CLOSED]]); inn.highpassHz = at([[0, HP_CLOSED], [1, 20]]); break;
+      case 'hpInLpOut': out.lowpassHz = at([[0.5, 20000], [1, LP_CLOSED]]); inn.highpassHz = at([[0, HP_CLOSED], [0.5, 20]]); break;
       case 'hpHalfOut': out.highpassHz = at([[0.5, 20], [1, HP_CLOSED]]); break;
       case 'noiseOutEnd': out.noise = at([[0.5, 0], [1, 1]]); break;
       default: return null;

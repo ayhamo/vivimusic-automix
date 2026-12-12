@@ -2233,3 +2233,20 @@ test('A Spotify mix with no bars and no curves keeps its length (bearsjourney Ho
   assert.equal(at(c.out.gain, 5), 0, 'A is out at 5 s: ' + JSON.stringify(c.out.gain));
   assert.equal(at(c.in.gain, 5), 1, 'B is in at 5 s: ' + JSON.stringify(c.in.gain));
 });
+
+test('The two-deck filters take the half-window shape: A flat to the centre, B open by it (editor.md §3, 2026-12-12)', () => {
+  const A = loadAutomix(0);
+  const pc = (effect) => A.presetCurves({ preset: 'custom', lanes: { volume: 'overlap', eq: 'none', effect } }, 16, 0.5);
+  const js = (v) => JSON.stringify(v);
+  const r = pc('lpInHpOut'), h = pc('hpInLpOut'), lb = pc('lpBoth'), hb = pc('hpBoth');
+  assert.equal(js(r.out.highpassHz), js([[8, 20], [16, 1000]]), 'lpInHpOut: A\'s high-pass flat to 8 s, then up');
+  assert.equal(js(r.in.lowpassHz), js([[0, 400], [8, 20000]]), 'lpInHpOut: B\'s low-pass open at 8 s');
+  assert.equal(js(h.out.lowpassHz), js([[8, 20000], [16, 400]]), 'hpInLpOut: A\'s low-pass flat to 8 s, then down');
+  assert.equal(js(h.in.highpassHz), js([[0, 1000], [8, 20]]), 'hpInLpOut: B\'s high-pass open at 8 s');
+  // the same timing as lpBoth and hpBoth
+  assert.equal(js(r.in.lowpassHz), js(lb.in.lowpassHz));
+  assert.equal(js(r.out.highpassHz), js(hb.out.highpassHz));
+  // the one-deck shapes stay over the whole window
+  assert.equal(js(pc('lpIn').in.lowpassHz), js([[0, 400], [16, 20000]]));
+  assert.equal(js(pc('lpOut').out.lowpassHz), js([[0, 20000], [16, 400]]));
+});
