@@ -712,6 +712,75 @@ test('Where A ends (editor.md §6, live 2026-12-09): a fader held up to the wind
   assert.match(between(xf, 'inDeck.schedule(', 'live.handoffAt'), /closeOut\(out, t0 \+ D\)/);
 });
 
+test('Looping lane (live 2026-12-14, bigbasel #9): a looped A plays to the window\'s end, not where its copy would run out unlooped', () => {
+  // DALOONA x1.06 loops 2.31 s from 155.47 s over a 34.8 s window; its copy (139.5-170.8 s) runs out unlooped
+  // 14.5 s into the mix: the stretch deck was switched off there, 2.3 s after B came in
+  const ctx = vm.createContext({ PREROLL_SEC: 0.5, log: () => {} });
+  vm.runInContext(between(xf, '  function steadyOutgoing(', '  // Automix v2\'s glide') + between(xf, '  const loopedEnd', '  function runOutDeck(')
+    + '\nthis.steadyOutgoing = steadyOutgoing; this.loopedEnd = loopedEnd;', ctx);
+  const got = [];
+  ctx.blendDeck = { loadedKey: 'k' };
+  ctx.runOutDeck = (L, p, changes) => got.push(...changes);
+  const p = { key: 'k', start: 139.5, buf: { duration: 31.27 } };
+  const m = { mixOutTrackTime: 155.466, durationSec: 34.836, loopSec: 2.308, style: 'crossfade' };
+  const L = { T: 100, aPos: 152.3 };
+  assert.equal(ctx.steadyOutgoing(L, m, p, 0, 1.06), true);
+  assert.ok(L.tailEnd >= L.t0 + m.durationSec, `the deck plays to the window's end (${(L.tailEnd - L.t0).toFixed(2)} s)`);
+  assert.equal(got.at(-1).active, false);
+  assert.ok(got.at(-1).output >= L.t0 + m.durationSec);
+  assert.equal(JSON.stringify(got.find((c) => c.loop)?.loop.map((x) => Math.round(x * 1000) / 1000)), '[15.966,18.274]');
+  // without a loop the copy's end stands (A has run out by then)
+  const L2 = { T: 100, aPos: 152.3 };
+  ctx.steadyOutgoing(L2, { ...m, loopSec: 0 }, p, 0, 1.06);
+  assert.ok(L2.tailEnd - L2.t0 < 15, String(L2.tailEnd - L2.t0));
+  // a loop mix (style loop) has its own decks: untouched
+  assert.equal(ctx.loopedEnd({ t0: 0 }, { loopSec: 2, style: 'loop', durationSec: 30 }, 5), 5);
+  // the copy at x1 (no stretch deck) stops where loopedEnd says, too
+  assert.match(between(xf, 'src.loop = true;', 'src.stop(me.tailEnd)'), /me\.tailEnd = loopedEnd\(me, mix, me\.tailEnd\)/);
+});
+
+test('B\'s cue jumps on the incoming deck (mix-file.md rule 2, bigbasel #8 2026-12-14): its position, its reach and its schedule', () => {
+  const ctx = vm.createContext({ off1: (s) => Math.abs(s - 1) >= 1e-4, window: { __viviAutomix: { glideSteps: () => null } } });
+  vm.runInContext(between(xf, '  const glideOf =', '  // True once the deck holds') + '\nthis.inTrackAt = inTrackAt; this.inReach = inReach;', ctx);
+  // B enters at 145.8 s, loops 1.714 s from 0.5 s into the mix, jumps to 37 s at 13 s; x1.0, 17 s long
+  const m = { mixInTrackTime: 145.8, rate: 1, cuesIn: [[0.5, 145.8, 1.714], [13, 37]] };
+  const at = (dt) => Math.round(ctx.inTrackAt(m, 100, 100 + dt) * 1000) / 1000;
+  assert.equal(at(0.25), 146.05, 'before the first cue B plays straight from its mix-in');
+  assert.equal(at(0.5), 145.8);
+  assert.equal(at(2.5), 145.8 + (2 % 1.714));
+  assert.equal(at(13), 37);
+  assert.equal(at(17), 41, 'after the last cue B plays on from it: the player takes over there');
+  // the deck must hold B up to the loop's end and the end of the mix
+  assert.equal(Math.round(ctx.inReach(m, 17) * 1000) / 1000, 147.514);
+  assert.equal(Math.round(ctx.inReach({ ...m, cuesIn: [[2, 160], [13, 37]] }, 17) * 1000) / 1000, 171);
+  // without cues: as before
+  const plain = { mixInTrackTime: 20, rate: 1.05, inDelaySec: 2 };
+  assert.equal(ctx.inTrackAt(plain, 0, 1), 20);
+  assert.equal(Math.round(ctx.inTrackAt(plain, 0, 10) * 1000) / 1000, 28.4);
+  assert.equal(Math.round(ctx.inReach(plain, 10) * 1000) / 1000, 28.4);
+  // the deck's schedule: the cue points (the loop's span in B's seconds) after the start, before the glide back
+  const sched = between(xf, '  function scheduleDeckBlend(', '    const ig = inDeck.gain.gain');
+  assert.match(sched, /loop: q\[2\] > 0 \? \[q\[1\], q\[1\] \+ q\[2\]\] : null/);
+  assert.match(sched, /loop: null \}, \.\.\.cues, \.\.\.\(live\.deckGlide\?\.points \|\| \[\]\)\]/);
+  // the glide back and the take-over start where the cues leave B
+  assert.match(between(xf, '  function deckGlideBack(', '  // The new song is on YouTube'), /input = inTrackAt\(m, t0, t0 \+ D\)/);
+  assert.match(between(xf, '  function blendTakeOver(', 'const earAfterGlide'), /m\.cuesIn\?\.length \? inTrackAt\(m, L\.t0, t\)/);
+  // a sped-up song's low alignment score tries again on the next ticks (at most 5 more, ~0.9 s) before the plan is retried,
+  // and a missed hand-over says why
+  const ho = between(xf, '  function handOver(', '    startIdx = hit.index;');
+  assert.match(ho, /if \(\(!hit \|\| hit\.score < minScore\) && steady && mix && amx\.state === 'done' && \(p\.alignMisses = \(p\.alignMisses \|\| 0\) \+ 1\) < 6\) \{\s+amx\.state = 'ready';\s+return;\s+\}\s+if \(!hit \|\| hit\.score < minScore\) \{ retryOrGiveUp/);
+  assert.match(xf, /automix: the hand-over at \$\{handAt\.toFixed\(2\)\} s was missed \(\$\{why\}\)/);
+  // the stretch deck loads the playing song's copy as soon as it is here, not only at the hand-over
+  assert.match(xf, /const deckOk = amx\.plan\.style === 'loop' \|\| outgoingDeckReady\(g, amx\.plan\);\r?\n\s+if \(pos >= handAt - TICK_MS \/ 2000 && deckOk\) \{/);
+  // the player (which can't jump) is lined up after the last cue, and taken over a while into that stretch
+  const tko = between(xf, '  function blendTakeOver(', '    deck.quietUntil');
+  assert.match(tko, /if \(lastCue != null\) tk = Math\.max\(tk, lastCue \+ GLIDE_EAR_SEC\);/);
+  assert.match(tko, /const from = Math\.max\(Math\.min\(now \+ 0\.5, tk - 1\.5\), lastCue != null \? lastCue \+ 0\.05 : -Infinity\);/);
+  assert.ok(tko.indexOf('tk = Math.max(tk, lastCue') < tko.indexOf('if (trackAt(tk + 0.5) > inPrep.end)'), 'the deck is checked to hold B to the later take-over');
+  // on YouTube's player (no incoming deck) B plays straight on, lined up with the last cue
+  assert.match(between(xf, '  function beginAutomix(', '    if (matched) {'), /mixInTrackTime: Math\.max\(0, c\[1\] - \(c\[0\] - late\) \* \(m\.rate \|\| 1\)\)/);
+});
+
 test('a mix called off by a seek back is asked for again (reqId cleared; playback.md 2)', () => {
   const ctx = vm.createContext({ live: { oldId: 'a', mix: null }, st: { id: 'a' }, reqId: 'a', failedId: '', plan: {}, tap: null,
     graph: () => ({ limit: () => {}, ctx: { currentTime: 0 } }), log: () => {}, streamDeckBack: () => {}, cleanup: () => {},

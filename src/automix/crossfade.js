@@ -1033,9 +1033,33 @@
     const n = shape.length;
     playEvents(param, lateEvents(Array.from(shape, (v, i) => [(d * i) / Math.max(1, n - 1), v, false]), late), t0, t0, false);
   }
+  // B at dt s into the mix after its cue jumps (mix-file.md rule 2, normalizeCues): from the last cue
+  // passed on, looping its span if it has one; null before the first cue
+  function cueTrackAt(m, dt) {
+    const c = m.cuesIn;
+    if (!c?.length || dt < c[0][0]) return null;
+    let k = 0;
+    while (k + 1 < c.length && c[k + 1][0] <= dt) k++;
+    const run = (dt - c[k][0]) * (m.rate || 1);
+    return c[k][1] + (c[k][2] > 0 ? run % c[k][2] : run);
+  }
+  // The furthest second of B a blend of D s plays (its deck must hold it): with cue jumps, every
+  // stretch between them as well
+  function inReach(m, D) {
+    const r = m.rate || 1;
+    let far = inStartOf(m) + D * r;
+    const c = m.cuesIn;
+    if (c?.length) {
+      far = Math.max(m.mixInTrackTime + Math.max(0, c[0][0] - (m.inDelaySec || 0)) * r, cueTrackAt(m, D));
+      for (let k = 0; k < c.length; k++) far = Math.max(far, c[k][1] + (c[k][2] > 0 ? c[k][2] : ((k + 1 < c.length ? c[k + 1][0] : D) - c[k][0]) * r));
+    }
+    return far;
+  }
   // The next song's second at audio time t of a blend that started at t0.
   function inTrackAt(m, t0, t) {
     const G = glideOf(m), dt = t - t0;
+    const cue = G ? null : cueTrackAt(m, dt);
+    if (cue != null) return cue;
     // (during a late entry's wait B is at its mix-in: a skip then lands there, not before it)
     if (!G) return dt < (m.inDelaySec || 0) ? m.mixInTrackTime : inStartOf(m) + dt * (m.rate || 1);
     if (dt >= G.total) return m.mixInTrackTime + m.glide.beats * G.beatInSec + (dt - G.total);
@@ -1077,7 +1101,7 @@
       t += b / r;
     }
     L.t0 = t;
-    L.tailEnd = t + (p.buf.duration - bufAt(m.mixOutTrackTime)) / R;
+    L.tailEnd = loopedEnd(L, m, t + (p.buf.duration - bufAt(m.mixOutTrackTime)) / R);
     // the Looping lane (editor.md §13): from the mix-out on, its first loopSec seconds repeat
     if (m.loopSec > 0) { const a = bufAt(m.mixOutTrackTime); changes.push({ output: t, input: a, rate: R, active: true, loop: [a, a + m.loopSec] }); }
     changes.push({ output: L.tailEnd, input: p.buf.duration, rate: 1, active: false, loop: null });
@@ -1096,7 +1120,7 @@
     const changes = [{ output: Tr - PREROLL_SEC, input: bufAt(songTr) - PREROLL_SEC, rate: 1, active: true, loop: null },
       { output: Tr, input: bufAt(songTr), rate: s, active: true, loop: null }];
     L.t0 = Tr + (m.mixOutTrackTime - songTr) / s;
-    L.tailEnd = Tr + (p.buf.duration - bufAt(songTr)) / s;
+    L.tailEnd = loopedEnd(L, m, Tr + (p.buf.duration - bufAt(songTr)) / s);
     if (m.loopSec > 0) { const a = bufAt(m.mixOutTrackTime); changes.push({ output: L.t0, input: a, rate: s, active: true, loop: [a, a + m.loopSec] }); }
     changes.push({ output: L.tailEnd, input: p.buf.duration, rate: 1, active: false, loop: null });
     runOutDeck(L, p, changes, Tr);
@@ -1119,6 +1143,10 @@
     log(`automix: glide, the playing song goes x1.000 -> x${G.outRate[B - 1].toFixed(3)} and the next x${G.inRate[0].toFixed(3)} -> x1.000 over ${B} beats from ${start.toFixed(2)} s (in ${(Tr - L.T).toFixed(2)} s)`);
     return true;
   }
+  // A looped song (the Looping lane, editor.md §13) never reaches its copy's end: it plays to the window's
+  // end, where closeOut silences it. (Before 2026-12-14 its deck or copy stopped where the copy would have
+  // run out unlooped: bigbasel #9 lost A 14.5 s into a 34.8 s mix, 2.3 s after B came in.)
+  const loopedEnd = (L, m, end) => (m.loopSec > 0 && m.style !== 'loop' ? Math.max(end, L.t0 + m.durationSec + 0.1) : end);
   // The playing song moves from its copy onto the stretch deck at Tr (25 ms), which plays `changes`.
   function runOutDeck(L, p, changes, Tr) {
     const H = 0.025;
@@ -1160,6 +1188,14 @@
         hit = locate(tmpl, p.mono, Math.round(p.mono.length / 2), p.mono.length);
       }
       log('alignment score:', hit && hit.score.toFixed(3), '| estimate was off by', hit ? Math.round((hit.index - startIdx) / sr * 1000) + ' ms' : 'n/a');
+      // a song at its playlist speed: the stretcher's splices can fall inside the 0.1 s heard, so a low score
+      // tries again on the next ticks with what is heard then (about 1 s, before the hand-over counts as
+      // missed). Retried as a whole plan instead, the mix-out had passed by then and the mix moved to Auto's
+      // later one (bigbasel #1 at x1.1: 0.681, 2026-12-14)
+      if ((!hit || hit.score < minScore) && steady && mix && amx.state === 'done' && (p.alignMisses = (p.alignMisses || 0) + 1) < 6) {
+        amx.state = 'ready';
+        return;
+      }
       if (!hit || hit.score < minScore) { retryOrGiveUp('alignment score too low'); return; }
       startIdx = hit.index;
     }
@@ -1265,10 +1301,11 @@
       return;
     }
     // the Looping lane (editor.md §13) on the copy itself: from the mix-out on, its first loopSec seconds
-    // repeat (the copy still stops where it would have ended, A long faded by then)
+    // repeat, to the window's end (loopedEnd)
     if (mix?.loopSec > 0 && !me.deckRamp && mix.style !== 'loop') {
       const a = mix.mixOutTrackTime + st.off - p.start;
       src.loopStart = a; src.loopEnd = a + mix.loopSec; src.loop = true;
+      me.tailEnd = loopedEnd(me, mix, me.tailEnd);
       try { src.stop(me.tailEnd); } catch { /* not started */ }
       log(`automix: looping ${mix.loopSec.toFixed(2)} s of the playing song from ${mix.mixOutTrackTime.toFixed(2)} s`);
     } else if (mix?.loopSec > 0 && mix.glide) log('automix: no looping on a glide (its speed steps every beat)');
@@ -2322,7 +2359,8 @@
   }
 
   function beginAutomix(g, v) {
-    const ctx = g.ctx, now = ctx.currentTime, m = live.mix;
+    const ctx = g.ctx, now = ctx.currentTime;
+    let m = live.mix;
     const t0 = Math.max(live.t0, now + 0.05);
     const D = Math.min(live.t0 + m.durationSec, live.tailEnd - 0.05) - t0;
     if (D < 0.5) { log('automix: no time left for the blend'); finishLive(); return; }
@@ -2332,6 +2370,12 @@
     const rate = matched && !plain ? m.rate : 1;
     deck?.cancel();
     deck = new PlayerDeck(g, v, st.id);
+    if (matched && m.cuesIn?.length) {
+      // (YouTube's player can't jump on the beat: B plays straight on, lined up with its last cue)
+      const c = m.cuesIn[m.cuesIn.length - 1], late = m.inDelaySec || 0;
+      m = live.mix = { ...m, cuesIn: null, mixInTrackTime: Math.max(0, c[1] - (c[0] - late) * (m.rate || 1)) };
+      log("automix: B's cue jumps need the incoming deck: on the player B plays straight on from its last cue's place");
+    }
     if (matched) {
       // (a late entry: B's gain stays 0 until B's start comes, below; the player is there by then,
       // held when that is before the song's 0:00)
@@ -2452,7 +2496,8 @@
     const A = window.__viviAutomix, id = p.nextId;
     if (!id || !g.bassFilter || typeof SignalsmithStretch !== 'function') return;
     // the start of the song, past where a late take-over could still need it
-    const want = Math.min(A.get(id)?.durationSec || Infinity, Math.max(120, p.mixInTrackTime + (p.durationSec + 45) * (p.rate || 1)));
+    // (B's cue jumps: as far as any of them reaches, and 45 s past where the mix leaves B)
+    const want = Math.min(A.get(id)?.durationSec || Infinity, Math.max(120, p.cuesIn?.length ? inReach(p, p.durationSec) + 45 * (p.rate || 1) : p.mixInTrackTime + (p.durationSec + 45) * (p.rate || 1)));
     if (inPrep.key === id) {
       // (YouTube's copy is on it and the addon's is ready now: loaded again with the addon's)
       // (not when the mix is under 12 s away: the load takes some seconds and the blend would go without the deck)
@@ -2502,7 +2547,7 @@
   // The deck holds the next song far enough for this blend (and a late take-over).
   function inDeckFits(g, m, D) {
     return !!inDeck && inDeckGraph === g && inPrep.state === 'ready' && inPrep.key === m.nextId && inDeck.loadedKey === m.nextId
-      && inStartOf(m) + (D + 8) * (m.rate || 1) <= inPrep.end;
+      && inReach(m, D + 8) <= inPrep.end;
   }
   function stopInDeck(soft) {
     if (!inDeck) return;
@@ -2526,7 +2571,9 @@
     live.deckGlide = G ? deckGlideIn(m, t0, G) : deckGlideBack(m, t0, D, rate);
     // (a late entry, mix-file.md rule 2: the deck starts that long into the mix, silent and unstarted
     // until then; the curves below still run from t0)
-    inDeck.schedule([{ output: t0 + late - pre, input: m.mixInTrackTime - pre * rate, rate, active: true, loop: null }, ...(live.deckGlide?.points || [])]);
+    // (B's cue jumps, mix-file.md rule 2: the deck jumps there, looping a cue's span until the next)
+    const cues = (m.cuesIn || []).map((q) => ({ output: t0 + q[0], input: q[1], rate, active: true, loop: q[2] > 0 ? [q[1], q[1] + q[2]] : null }));
+    inDeck.schedule([{ output: t0 + late - pre, input: m.mixInTrackTime - pre * rate, rate, active: true, loop: null }, ...cues, ...(live.deckGlide?.points || [])]);
     const ig = inDeck.gain.gain, out = live.fade.gain;
     ig.cancelScheduledValues(0); ig.setValueAtTime(0, now);
     out.cancelScheduledValues(now); out.setValueAtTime(1, now);
@@ -2576,7 +2623,7 @@
     // (1% a second; Sync's plan says its own, Spotify's 0.5%: editor.md §4)
     const step = m.glideBackPerSec > 0 ? m.glideBackPerSec * GLIDE_STEP_SEC : GLIDE_STEP;
     const n = Math.ceil(Math.abs(rate - to) / step), points = [];
-    let output = t0 + D, input = inStartOf(m) + D * rate, r = rate;
+    let output = t0 + D, input = inTrackAt(m, t0, t0 + D), r = rate;
     for (let i = 1; i <= n; i++) {
       input += GLIDE_STEP_SEC * r; output += GLIDE_STEP_SEC;
       r = i === n ? to : rate + (to - rate) * (i / n);
@@ -2595,7 +2642,13 @@
     // (a next song cued near its opening: the player only plays from where the plan reaches 0:00, so
     // the deck plays on until the player has played long enough to be matched by ear, alignByEar)
     let tk = Math.max((G ? G.end : L.t0 + L.D) + 0.02, now + 1.6, G ? 0 : L.t0 - inStartOf(m) / rate + 4);
-    const trackAt = (t) => (G && t >= G.end ? G.trackAtEnd + (t - G.end) * to : inStartOf(m) + (t - L.t0) * rate);
+    const trackAt = (t) => (G && t >= G.end ? G.trackAtEnd + (t - G.end) * to : m.cuesIn?.length ? inTrackAt(m, L.t0, t) : inStartOf(m) + (t - L.t0) * rate);
+    // B's cue jumps (mix-file.md rule 2): the player can't jump, so it is lined up on B's stretch after the
+    // last one, and taken over (matched by ear) that stretch's GLIDE_EAR_SEC in at the earliest. (Lined up
+    // before it, on bigbasel #8 2026-12-14, the player ran on from the loop: B at 154 s after the take-over
+    // instead of 38 s.)
+    const lastCue = m.cuesIn?.length ? L.t0 + m.cuesIn[m.cuesIn.length - 1][0] : null;
+    if (lastCue != null) tk = Math.max(tk, lastCue + GLIDE_EAR_SEC);
     if (trackAt(tk + 0.5) > inPrep.end) { abortLive('the player came too late for the incoming deck'); return; }
     // after a glide the deck and the player play the same moments at one speed: the deck plays on
     // GLIDE_EAR_SEC more, where its copy reaches, so the take-over is matched by ear there too
@@ -2605,7 +2658,7 @@
     deck?.cancel();
     deck = new PlayerDeck(g, v, st.id);
     // held to the clock from now on (silent behind the gate), so its level can be read early
-    const from = Math.min(now + 0.5, tk - 1.5);
+    const from = Math.max(Math.min(now + 0.5, tk - 1.5), lastCue != null ? lastCue + 0.05 : -Infinity);
     deck.restRate = to;
     if (G) {
       // only ever at x1.0 (or B's own speed): lined up with the deck where the deck's glide has ended
@@ -3635,20 +3688,27 @@
       if (amx.plan && amx.state !== 'fallback') countdown(amx.plan.mixOutTrackTime - pos, amx.plan);
       if (amx.state === 'ready' && plan && plan.id === st.id && tap) {
         const handAt = amx.plan.mixOutTrackTime - HAND_LEAD - (amx.plan.style === 'blend' ? amx.plan.rampSongSec || 0 : 0);
-        if (pos > handAt + 1) { amx.state = 'idle'; return; }   // seeked past it: plan again from here
-        // a speed-up waits for the stretch deck to hold the copy (seeked past meanwhile: planned again above)
-        if (pos >= handAt - TICK_MS / 2000 && (amx.plan.style === 'loop' || outgoingDeckReady(g, amx.plan))) {
+        if (pos > handAt + 1) {   // seeked past it, or the stretch deck wasn't ready: plan again from here
+          const why = amx.plan.style === 'loop' || !needsOutDeck(amx.plan) ? 'passed it' : !blendDeck ? 'no stretch deck' : plan.deckLoading ? 'the stretch deck still loading the copy' : live?.deckRamp ? 'the stretch deck still playing the last mix' : blendDeck.loadedKey !== plan.key ? 'the stretch deck without the copy' : 'passed it';
+          log(`automix: the hand-over at ${handAt.toFixed(2)} s was missed (${why}): planned again from ${pos.toFixed(2)} s`);
+          amx.state = 'idle'; return;
+        }
+        // a speed-up waits for the stretch deck to hold the copy (seeked past meanwhile: planned again above).
+        // The deck loads the copy as soon as it is here, not at the hand-over: loaded only then, a load over
+        // the 1 s above missed it and the mix moved to Auto's later mix-out (bigbasel #9 at x1.06, 2026-12-14)
+        const deckOk = amx.plan.style === 'loop' || outgoingDeckReady(g, amx.plan);
+        if (pos >= handAt - TICK_MS / 2000 && deckOk) {
           amx.state = 'done';
           A.setStatus('mixing', { mix: amx.plan });
           handOver(g, v, amx.plan.durationSec, amx.plan);
         }
         return;
       }
-      if (amx.state === 'ready') amx.state = 'idle';   // its decoded copy was dropped: ask again
+      if (amx.state === 'ready') { amx.state = 'idle'; log('automix: the outro copy was dropped before the hand-over: asked again'); }   // its decoded copy was dropped: ask again
       if (amx.state === 'waiting' && pos > amx.plan.mixOutTrackTime - 1) amxGiveUp('outro not ready in time');
       if (amx.state !== 'fallback') return;   // automix has this song; the plain crossfade below is its last resort
     }
-    if (amx.state === 'done') { amx.state = 'idle'; return; }   // the hand-over didn't happen (alignment): plan again
+    if (amx.state === 'done') { amx.state = 'idle'; log('automix: the hand-over did not happen: planned again'); return; }   // the hand-over didn't happen (alignment): plan again
 
     if (remaining > N + PREP_LEAD + 1 || remaining < 0.8) return;
 

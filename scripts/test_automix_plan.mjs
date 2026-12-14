@@ -1483,6 +1483,53 @@ test('Song speed plays (spotify-mixes.md rule 10): the plan runs A and B at thei
   assert.equal(s.speedIn, 0.97);
 });
 
+test('Song speed with beat match Off: the bars and the Looping lane count A\'s beats at its speed (bigbasel #9, 2026-12-14)', () => {
+  const A = loadAutomix('auto');
+  // DALOONA x1.06 > Dammi Falastini x1.0397 at 104 BPM: 16 bars are 64 of A's beats, 0.577 s of its song each,
+  // 0.544 s at x1.06 (36.9 s before: the mix's curves ran 2 s behind the music); a 4-beat loop stays 4 of A's beats
+  const pick = { preset: 'custom', bars: 16, beatMatch: 'off', gridBpm: 104,
+    lanes: { volume: 'overlap', eq: 'none', effect: 'none', looping: 'loop4' }, window: { out: { sec: 100 }, in: { sec: 0 } } };
+  const go = (speed) => A.plan({ fromId: 'a', toId: 'b', from: song(104, 200), to: song(106, 200), durationSec: 200, pos: 20, earliest: 24.5, pick, speed });
+  const x1 = go(null), p = go({ out: 1.06, in: 1.0397 });
+  assert.ok(Math.abs(x1.durationSec - (64 * 60) / 104) < 1e-6, String(x1.durationSec));
+  assert.ok(Math.abs(p.durationSec - (64 * 60) / 104 / 1.06) < 1e-6, String(p.durationSec));
+  assert.ok(Math.abs(p.loopSec - (4 * 60) / 104) < 1e-6, String(p.loopSec));
+  assert.equal(p.rate, 1.0397);
+});
+
+test('B\'s cue jumps (mix-file.md rule 2, bigbasel #8 2026-12-14): kept in a saved mix, listed on import, played only by a plain blend', () => {
+  const A = loadAutomix('auto');
+  // Ya Tabtab > Bel Bont: B's line from 145.8 s loops 1.714 s for 13 s, then B jumps to 37 s
+  const o = A.normalizeOverride({ preset: 'custom', bars: 8, lanes: { volume: 'overlap', eq: 'none', effect: 'none' },
+    window: { out: { sec: 54.1 }, in: { sec: 145.8 } }, cues: { in: [[13, 37, 4], [0.5, 145.8, 1.7144], [0.52, 3], [200, 1], ['x', 2]] } });
+  // in time order, 50 ms apart, within the mix's reach, the last one not looping
+  assert.equal(JSON.stringify(o.cues), '{"in":[[0.5,145.8,1.714],[13,37]]}');
+  assert.equal(A.normalizeOverride({ preset: 'rise', cues: { in: [] } }).cues, undefined);
+  // an edit in the editor (automix-overview.js pick: the saved override merged with the change) keeps them
+  assert.deepEqual(A.normalizeOverride({ ...A.migratePick(o), bars: 16 }).cues, o.cues);
+  // a change of cues is a change: listed when a file replaces the saved mix
+  const was = { ...o, cues: undefined };
+  assert.ok(A.mixChanges(was, o).some((l) => /^B cues: none → 0\.5 s: B 145\.8 s looping 1\.714 s, 13 s: B 37 s$/.test(l)), JSON.stringify(A.mixChanges(was, o)));
+  assert.equal(A.importPlan([{ key: 'a>b', override: o }], { 'a>b': was }).replace.length, 1);
+  assert.equal(A.importPlan([{ key: 'a>b', override: o }], { 'a>b': o }).same.length, 1);
+  // planned: a blend carries them; ones past the mix's end are left out, said
+  const go = (pick) => A.plan({ fromId: 'a', toId: 'b', from: song(140, 263), to: song(140, 202), durationSec: 263, pos: 20, earliest: 24.5, pick });
+  const p = go({ ...o, beatMatch: 'sync', gridBpm: 140, cues: { in: [[0.5, 145.8, 1.714], [13, 37], [40, 90]] } });
+  assert.equal(p.style, 'blend');
+  assert.ok(p.durationSec > 13.1 && p.durationSec < 40, String(p.durationSec));
+  assert.equal(JSON.stringify(p.cuesIn), '[[0.5,145.8,1.714],[13,37]]');
+  assert.ok(p.warnings.some((w) => /1 of B's cue jumps lie outside the mix/.test(w)), JSON.stringify(p.warnings));
+  // B's line near its end (bigbasel #7: 146.84 s of 159 s, then back to 6 s): the mix-in stays, B plays only
+  // to its first cue from there; without the cue it is clamped to where B's whole mix fits
+  const near = { preset: 'custom', bars: 8, lanes: o.lanes, beatMatch: 'sync', gridBpm: 140, window: { out: { sec: 102.6 }, in: { sec: 146.84 } } };
+  const goB = (pick) => A.plan({ fromId: 'a', toId: 'b', from: song(140, 204), to: song(140, 159), durationSec: 204, pos: 20, earliest: 24.5, pick });
+  assert.equal(goB({ ...near, cues: { in: [[10.15, 6.15]] } }).mixInTrackTime, 146.84);
+  assert.ok(goB(near).mixInTrackTime < 146, String(goB(near).mixInTrackTime));
+  // no cues: nothing new on the plan (Auto and every other mix as before)
+  assert.equal(go({ ...o, beatMatch: 'sync', gridBpm: 140, cues: undefined }).cuesIn, undefined);
+  assert.equal(go(null).cuesIn, undefined);
+});
+
 test('Song speed: the v2 tempo gate compares the played tempos (BitChord, BUDGET #5 Stay x0.97057 -> Cold Water x1.03228)', () => {
   const A = loadAutomix('auto', { automixVersion: 3 });
   // BitChord's readings: 102.3 and 93.0 BPM, 10% apart raw; as they play 99.29 and 96.0, 3.4% apart
