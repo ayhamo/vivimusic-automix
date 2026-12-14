@@ -496,7 +496,8 @@
   const pinnedSec = (a) => {
     if (!pinnedBars) return null;
     const bar = gridOf(a)?.barSec || (a?.beatIntervalSec > 0 ? a.beatIntervalSec * 4 : 0);
-    return bar > 0 ? pinnedBars * bar : null;
+    // (A's bars are in its song seconds: at its playlist speed they pass that much faster)
+    return bar > 0 ? (pinnedBars * bar) / (planSpeed?.out || 1) : null;
   };
 
   // ───────── transition planner (the third app engine/transition-scheduler.ts) ─────────
@@ -641,6 +642,16 @@
           if (at > 0) p.inDelaySec = at;   // (a mix of half a second or less has no room for it)
         }
       }
+      // B's cue jumps (normalizeCues): a plain blend on the incoming deck plays them, within the mix
+      const cues = ov?.preset !== 'loop' ? ov?.cues?.in : null;
+      if (cues?.length) {
+        if (p.fallback || p.handoff || p.bridge || p.shape || p.glide || p.style !== 'blend') lateNotes.push("B's cue jumps aren't played in this kind of mix: B plays straight on");
+        else {
+          const inMix = cues.filter((q) => q[0] < p.durationSec - 0.05 && q[0] > (p.inDelaySec || 0));
+          if (inMix.length < cues.length) lateNotes.push(`${cues.length - inMix.length} of B's cue jumps lie outside the mix (${p.durationSec.toFixed(1)} s): left out`);
+          if (inMix.length) p.cuesIn = inMix.map((q, i) => (i === inMix.length - 1 ? q.slice(0, 2) : q));
+        }
+      }
       p.curves = blendCurves(p);
       // a length picked is kept whatever the move (editor.md §6); only a song with no tempo can't take it
       if (ov?.bars && ov.preset !== 'loop' && warnings.length === notes.length && pinnedSec(from) == null && (p.handoff || p.bridge || p.fallback)) {
@@ -654,7 +665,10 @@
         if (ov.window?.in && p.style === 'blend') p.windowIn = true;   // placed by the user: the kick lock leaves it (editor.md §6)
         // a drawing's beats (editor.md §10 rule 4): the mix's beat of A, its glide steps; with no beat match, A's own beat
         // (a saved mix's beats on its file's tempo: the same seconds as its length, overlap)
-        const draw = p.style !== 'crossfade' && p.barSec > 0 ? { beatSec: p.barSec / 4, glide: p.glide } : { beatSec: (ov.gridBpm > 0 ? 60 / ov.gridBpm : null) || editorGrid(from, 'out')?.beatSec || 0.5, glide: null };
+        // (without beat match A's own beat, in its song seconds, passes faster at A's playlist speed: the mix's beat is
+        // that over the speed, as the length is)
+        const sOut = planSpeed?.out || 1;
+        const draw = p.style !== 'crossfade' && p.barSec > 0 ? { beatSec: p.barSec / 4, glide: p.glide } : { beatSec: ((ov.gridBpm > 0 ? 60 / ov.gridBpm : null) || editorGrid(from, 'out')?.beatSec || 0.5) / sOut, glide: null };
         const pc = !skipped && presetCurves(ov, p.durationSec, p.style === 'crossfade' ? null : p.beatSec, draw);
         if (pc) {
           // the preset's gain, shelves and filters; the planner's tempo stays (editor.md §9)
@@ -662,7 +676,7 @@
           p.curves = pc;
           p.preset = ov.preset;
           // the Looping lane (editor.md §13): N of A's beats, in A's song seconds
-          if (pc.loopBeats) p.loopSec = pc.loopBeats * (p.beatSec > 0 ? p.beatSec : draw.beatSec);
+          if (pc.loopBeats) p.loopSec = pc.loopBeats * (p.beatSec > 0 ? p.beatSec : draw.beatSec * sOut);
         }
       }
       if (lateNotes.length) p.warnings = [...(p.warnings || []), ...lateNotes];
@@ -673,6 +687,26 @@
   // but Auto is left (Auto is the reset). Picking a preset drops a migrated pick's family.
   const nudge = (ms) => (Number.isFinite(ms) ? clamp(Math.round(ms / 10) * 10, -2000, 2000) || 0 : 0);
   // { out, in }: A's and B's speed, 0.5..2 to 0.00001; a 1 left out; null when both are 1
+  // B's cue jumps (mix-file.md rule 2, 2026-12-14): where in the mix B's deck jumps to another second of B,
+  // as a DJ's hot cue does: [mixSec, songSec] or [mixSec, songSec, loopSec] (that span repeats until the
+  // next cue). mixSec on the mix's clock (played seconds from its start), songSec in B's own seconds.
+  // Up to 16, in time order, 50 ms apart at least; the last one doesn't loop (B plays on from it).
+  function normalizeCues(c) {
+    const list = Array.isArray(c?.in) ? c.in : null;
+    if (!list) return null;
+    const r = [];
+    for (const x of list) {
+      if (!Array.isArray(x) || !Number.isFinite(x[0]) || !Number.isFinite(x[1]) || x[0] < 0.05 || x[0] > 120 || x[1] < 0 || x[1] > 3600) continue;
+      const q = [Math.round(x[0] * 1e3) / 1e3, Math.round(x[1] * 1e3) / 1e3];
+      if (Number.isFinite(x[2]) && x[2] >= 0.05 && x[2] <= 16) q.push(Math.round(x[2] * 1e3) / 1e3);
+      r.push(q);
+    }
+    r.sort((a, b) => a[0] - b[0]);
+    const out = r.filter((q, i) => i === 0 || q[0] - r[i - 1][0] >= 0.05).slice(0, 16);
+    if (!out.length) return null;
+    if (out[out.length - 1].length > 2) out[out.length - 1] = out[out.length - 1].slice(0, 2);
+    return { in: out };
+  }
   function normalizeSpeed(sp) {
     if (!sp || typeof sp !== 'object') return null;
     const r = {};
@@ -727,6 +761,8 @@
       if (w.out || w.in) n.window = Object.fromEntries(Object.entries(w).filter(([, v]) => v));
       // (Loop: the loop decks do their own tempo ramp, editor.md §2)
       if (['sync', 'glide', 'off'].includes(o.beatMatch)) n.beatMatch = o.beatMatch;
+      const cues = normalizeCues(o.cues);
+      if (cues) n.cues = cues;
       // (Auto chosen on an imported mix, which plays as Sync without it: beatMatchOf)
       else if (o.beatMatch === 'auto' && Number.isFinite(o.gridBpm) && o.gridBpm >= 20 && o.gridBpm <= 400) n.beatMatch = 'auto';
     }
@@ -1060,6 +1096,7 @@
     }
     return { format: MIX_FORMAT, version: MIX_VERSION, mixes };
   }
+  const cueText = (c) => (c?.in?.length ? c.in.map((q) => `${q[0]} s: B ${q[1]} s${q[2] ? ` looping ${q[2]} s` : ''}`).join(', ') : 'none');
   const speedText = (sp) => (sp ? `A x${sp.out ?? 1} B x${sp.in ?? 1}` : 'x1');
   // What replacing a saved override with another changes, one line per field
   function mixChanges(was, now) {
@@ -1076,6 +1113,7 @@
       ['mix-out', pos(a.window?.out) || 'auto', pos(b.window?.out) || 'auto'],
       ['mix-in', pos(a.window?.in) || 'auto', pos(b.window?.in) || 'auto'],
       ['lock', a.lock ? 'on' : 'off', b.lock ? 'on' : 'off'],
+      ['B cues', cueText(a.cues), cueText(b.cues)],
     ];
     const out = [];
     for (const [k, x, y] of rows) {
@@ -1116,6 +1154,10 @@
   // before B's end. from: A's analysis with the playing length; earliest: the playhead plus the hand-over lead.
   // A placed mix-out may run past A's end (Spotify's do: Sorry -> One Dance, 6 s past Sorry's end, DJ club
   // Mixes 2026-12-08): A plays out inside the mix. A still plays a bar of it (2 s with no tempo).
+  // How long B plays on from its mix-in before its first cue jump (normalizeCues), in mix seconds: the
+  // whole mix without cues. The mix-in may then sit that close to B's end (bigbasel #7: B's line from
+  // 146.84 s of a 159 s song, then a jump back to 6 s; clamped to 144.05 s before 2026-12-14)
+  const firstCueRun = (pick, D) => (pick?.preset !== 'loop' && pick?.cues?.in?.[0]?.[0] > 0 ? Math.min(D, pick.cues.in[0][0]) : D);
   const lastBar = (span, barSec) => Math.min(span, barSec > 0 ? barSec : 2);
   function windowLimits(m, from, to, earliest) {
     const blend = m?.style === 'blend' && m.beatSec > 0 && m.bars > 0;
@@ -1124,7 +1166,8 @@
     const dur = from?.durationSec || 0;
     const lo = Math.max(0, earliest || 0) + (blend ? m.rampSongSec || 0 : 0);
     const hi = dur - 0.3 - lastBar(outSpan, blend ? 4 * m.beatSec : m?.barSec);
-    return { out: [lo, Math.max(lo, hi)], in: [0, Math.max(0, (to?.durationSec || 0) - 0.3 - inSpan)] };
+    const cue = m?.cuesIn?.[0]?.[0] > 0 ? m.cuesIn[0][0] * (m.rate || 1) : Infinity;
+    return { out: [lo, Math.max(lo, hi)], in: [0, Math.max(0, (to?.durationSec || 0) - 0.3 - Math.min(inSpan, cue))] };
   }
   // A 10 ms nudge of one side's window position (editor.md §6): { pos } or { refused: 'max' | 'lo' | 'hi' }.
   // A nudge stops at ±2 s of nudges and at the window's limits ([lo, hi] from windowLimits), as a drag
@@ -1177,12 +1220,14 @@
     const want = bars && barSec ? bars * barSec : base.durationSec || fallbackSec;
     if (bars && barSec && !outW && want > room + 0.01) warnings?.push(`${bars} bars don't fit before the end: ${room.toFixed(1)} s`);
     // a placed mix-out keeps the whole length and may run past A's end (lastBar); a length alone fits
-    const D = outW ? want : Math.min(want, room), hi = Math.max(earliest, end - 0.3 - (outW ? lastBar(D, barSec) : D));
+    const Ds = outW ? want : Math.min(want, room), hi = Math.max(earliest, end - 0.3 - (outW ? lastBar(Ds, barSec) : Ds));
+    // (those are A's song seconds: at A's playlist speed the mix lasts that over the speed)
+    const D = Ds / (planSpeed?.out || 1);
     let mixOut = hi;
     if (outW && outW.sec < earliest - 0.01) warnings?.push(playedNote(outW.sec));
     else if (outW) mixOut = clampWindow(outW.sec, earliest, hi, 'the mix-out', warnings, fromGrid);
     // (a next song not analysed yet has no length here: its mix-in as saved)
-    const mixIn = inW ? clampWindow(inW.sec, 0, next.stub ? Infinity : Math.max(0, next.durationSec - 0.3 - D), 'the mix-in', warnings, gridOf(next)) : base.mixInTrackTime;
+    const mixIn = inW ? clampWindow(inW.sec, 0, next.stub ? Infinity : Math.max(0, next.durationSec - 0.3 - firstCueRun(ov, D)), 'the mix-in', warnings, gridOf(next)) : base.mixInTrackTime;
     return { ...base, fallback: false, mixOutTrackTime: mixOut, durationSec: D, mixInTrackTime: mixIn, trim: loudnessTrim(cur, mixOut, D, next, mixIn, D) };
   }
   function clampWindow(t, lo, hi, what, warnings, grid) {
@@ -1345,7 +1390,9 @@
     let dj = null;
     const wIn = resolveWindow(pick?.window?.in, toGrid);
     if (wIn) {
-      mixIn = clampWindow(wIn.sec, 0, Math.max(0, next.durationSec - 0.3 - outSpan * inPerOut), 'the mix-in', warnings, toGrid);
+      // (A's song seconds: a cue's mix seconds at A's speed)
+      const run = outSpan * inPerOut, cue = firstCueRun(pick, Infinity);
+      mixIn = clampWindow(wIn.sec, 0, Math.max(0, next.durationSec - 0.3 - Math.min(run, cue * (planSpeed?.out || 1) * inPerOut)), 'the mix-in', warnings, toGrid);
       if (wIn.moved) warnings.push('the mix-in moved with a new beat grid');
     }
     if (curator) {
