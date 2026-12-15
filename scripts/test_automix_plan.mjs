@@ -2298,3 +2298,158 @@ test('The two-deck filters take the half-window shape: A flat to the centre, B o
   assert.equal(js(pc('lpIn').in.lowpassHz), js([[0, 400], [16, 20000]]));
   assert.equal(js(pc('lpOut').out.lowpassHz), js([[0, 20000], [16, 400]]));
 });
+
+// ───────── versions.md "Auto's tools" (the user, 2026-12-15: "auto should use all new tools")
+
+// A song Auto's tools can read: 120 BPM (bar 2 s, downbeats at 0.4 + 2k), its level in dB, bass and voice by time
+function toolSong({ dur = 200, level = () => -10, bass = () => 0.6, sung = () => false, key = 'C major', intro = 0, conf = 1 } = {}) {
+  return {
+    ...song(120, dur, { conf }), introEndSec: intro, keyName: key, keyConfidence: 0.9,
+    loudnessCurve: { start: 0, step: 0.1, values: Array.from({ length: dur * 10 }, (_, i) => level(i / 10)) },
+    bassCurve: { start: 0, step: 0.25, values: Array.from({ length: dur * 4 }, (_, i) => bass(i / 4)) },
+    vocals: [{ startSec: 0, fps: 20, curve: Array.from({ length: dur * 20 }, (_, i) => (sung(i / 20) ? 0.9 : 0.02)) }],
+  };
+}
+// Auto's plain blend of 4 bars: A 170.4-178.4 s, B 0.4-8.4 s, both at x1, keys the same, no one singing
+const toolPlan = (over = {}) => ({ style: 'blend', v2: true, bars: 4, durationSec: 8, mixOutTrackTime: 170.4, mixInTrackTime: 0.4, rate: 1, outRate: 1,
+  glide: null, beatSec: 0.5, barSec: 2, clash: 0, harmonic: { score: 1, confidence: 0.9 }, swapMoved: null, ...over });
+const v3 = () => loadAutomix('auto', { automixVersion: 3 });
+const toolsOf = (A, p, a, b) => { const t = A.autoTools(p, a, b); return t && { lane: t.lane?.[0] ?? null, fx: t.fx?.[0] ?? null, looping: t.looping?.[0] ?? null, cue: t.cue?.[0] ?? null }; };
+const stepB = (at) => (t) => (t < at ? -16 : -10);   // B's level up 6 dB at `at`
+
+test("Auto's tools rule 3: Wave for two steady songs, with an echo tail on A's unsung exit at full level (rule 4)", () => {
+  assert.deepEqual(toolsOf(v3(), toolPlan(), toolSong(), toolSong()), { lane: 'wave', fx: 'echo1OutEnd', looping: null, cue: null });
+  // a slow song's echo takes half a beat
+  assert.equal(toolsOf(v3(), toolPlan({ beatSec: 0.6 }), { ...toolSong(), beatIntervalSec: 0.6, bpm: 100 }, toolSong()).fx, 'echoHalfOutEnd');
+});
+
+test("Auto's tools rule 3: Slam on B's drop at the centre (A unsung before it), with a reverb ringing over the cut", () => {
+  const A = v3();
+  assert.deepEqual(toolsOf(A, toolPlan(), toolSong(), toolSong({ level: stepB(4.4) })), { lane: 'slam', fx: 'reverbOutCenter', looping: null, cue: null });
+  // A sings over the beat before the centre: never a cut there (B still builds: a rise)
+  const sungAtCentre = toolSong({ sung: (t) => t >= 173.9 && t < 174.4 });
+  assert.equal(toolsOf(A, toolPlan(), sungAtCentre, toolSong({ level: stepB(4.4) })).lane, 'rise');
+  // an odd number of bars has no bar line at its centre
+  assert.notEqual(toolsOf(A, toolPlan({ bars: 3, durationSec: 6 }), toolSong(), toolSong({ level: stepB(3.4) }))?.lane, 'slam');
+});
+
+test("Auto's tools rule 3: Rise when B builds, Melt when A winds down; both need compatible keys and little singing", () => {
+  const A = v3();
+  assert.equal(toolsOf(A, toolPlan(), toolSong(), toolSong({ level: stepB(2.4) })).lane, 'rise');
+  assert.equal(toolsOf(A, toolPlan({ clash: 0.12 }), toolSong(), toolSong({ level: stepB(2.4) })).lane, 'blend', 'over 0.1 sung by both: the 3-band fade');
+  assert.equal(toolsOf(A, toolPlan({ harmonic: { score: 0.6, confidence: 0.9 } }), toolSong(), toolSong({ level: stepB(2.4) })).lane, null, 'keys under 0.65: nothing overlaps at full');
+  const winding = toolSong({ level: (t) => (t >= 174.4 ? -14 : -10) });
+  const m = toolsOf(A, toolPlan(), winding, toolSong());
+  assert.equal(m.lane, 'melt');
+  assert.equal(m.fx, null, 'no tail on a melt');
+  assert.notEqual(toolsOf(A, toolPlan({ swapMoved: 'off a sung line, +1 bar' }), winding, toolSong())?.lane, 'melt', 'its bass swap is the centre one');
+});
+
+test("Auto's tools rule 3: the start bass swap when A has no beat and B's is in from its first bar, whatever the keys", () => {
+  const t = toolsOf(v3(), toolPlan({ harmonic: { score: 0.3, confidence: 0.9 } }), toolSong({ bass: (t) => (t > 160 ? 0.1 : 0.6) }), toolSong());
+  assert.deepEqual(t, { lane: 'bassStart', fx: null, looping: null, cue: null });
+});
+
+test("Auto's tools rule 4: on Auto's own fader a tail needs A loud at its end; a calm exit gets a reverb, a sung one none", () => {
+  const A = v3(), untrusted = { harmonic: { score: 1, confidence: 0.5 } };
+  assert.deepEqual(toolsOf(A, toolPlan(untrusted), toolSong(), toolSong()), { lane: null, fx: 'echo1OutEnd', looping: null, cue: null });
+  const calm = toolSong({ level: (t) => (t >= 174.4 && t < 180 ? -13.74 : -10) });   // 0.65 of its usual level
+  assert.equal(toolsOf(A, toolPlan(untrusted), calm, toolSong()).fx, 'reverbOutEnd');
+  assert.equal(toolsOf(A, toolPlan(untrusted), toolSong({ sung: (t) => t >= 176 && t < 178 }), toolSong()).fx, null, 'A sings into it');
+  assert.equal(toolsOf(A, toolPlan(untrusted), toolSong({ level: (t) => (t >= 176.5 ? -20 : -10) }), toolSong()), null, 'A already quiet at the end');
+  assert.equal(toolsOf(A, toolPlan(untrusted), toolSong(), toolSong({ sung: (t) => t >= 4 && t < 8.4 })), null, 'B sings over it');
+});
+
+test("Auto's tools rule 5: A's first bar looped when A sings later in the window (8 beats on 8 bars), never on a glide", () => {
+  const A = v3(), later = toolSong({ sung: (t) => t >= 172.6 && t < 190 });
+  assert.equal(toolsOf(A, toolPlan(), later, toolSong()).looping, 'loop4');
+  assert.equal(toolsOf(A, toolPlan({ bars: 8, durationSec: 16 }), toolSong({ sung: (t) => t >= 174.6 && t < 190 }), toolSong()).looping, 'loop8');
+  assert.equal(toolsOf(A, toolPlan({ glide: { q: 1.05, beats: 16, beatOutSec: 0.5 } }), later, toolSong())?.looping ?? null, null, 'a glide');
+  assert.equal(toolsOf(A, toolPlan(), toolSong({ sung: (t) => t >= 170 && t < 190 }), toolSong())?.looping ?? null, null, 'the bar itself is sung');
+  assert.equal(toolsOf(A, toolPlan(), toolSong(), toolSong()).looping, null, 'nothing to keep out');
+  assert.equal(toolsOf(A, toolPlan(), toolSong({ level: (t) => (t >= 172.4 ? -18 : -10) }), toolSong()).looping, 'loop4', 'A drops out after it');
+});
+
+test("Auto's tools rule 6: B with a long intro is cued to its hook over the window's last bar, on its bar lines", () => {
+  const A = v3(), long = toolSong({ intro: 40 });
+  // the hook: B's first 8-bar phrase from 40 s (48.4); B at the window's end is at 8.4, 20 bars before it
+  assert.equal(JSON.stringify(toolsOf(A, toolPlan(), toolSong(), long).cue), '[6,46.4]');
+  assert.equal(toolsOf(A, toolPlan(), toolSong(), toolSong({ intro: 10 })).cue, null, 'under 8 bars left (the hook at 16.4)');
+  assert.equal(toolsOf(A, toolPlan(), toolSong(), { ...long, gridConfidence: 0.5 }).cue, null, 'a weak grid');
+  assert.equal(toolsOf(A, toolPlan(), toolSong(), toolSong({ intro: 40, level: (t) => (t >= 48 && t < 58 ? -20 : -10) })).cue, null, 'a quiet hook');
+  assert.equal(toolsOf(A, toolPlan({ mixInTrackTime: 0.9 }), toolSong(), long).cue, null, 'off B\'s bar lines');
+  assert.equal(toolsOf(A, toolPlan({ glide: { q: 1.05, beats: 16, beatOutSec: 0.5 } }), toolSong(), long).cue, null, 'a glide');
+  // on the plan: one cue, played as a cue is
+  const p = toolPlan({ curves: { durationSec: 8, out: {}, in: {} } });
+  A.applyTools(p, A.autoTools(p, toolSong(), long));
+  assert.equal(JSON.stringify(p.cuesIn), '[[6,46.4]]');
+  assert.ok(p.tools.moves.includes('cue') && p.tools.cue === true);
+});
+
+test("Auto's tools rule 8: a tool heard on both of the last two mixes isn't picked a third time; one not heard last comes first", () => {
+  const A = v3(), drop = toolSong({ level: stepB(4.4) });
+  const pick = () => toolsOf(A, toolPlan(), toolSong(), drop);
+  assert.equal(pick().lane, 'slam', 'nothing heard yet: the order stands');
+  A.heard({ style: 'blend', tools: { moves: ['slam', 'reverbTail'], why: ['', ''] } });
+  assert.equal(pick().lane, 'rise', 'slam heard last time: the rise first');
+  assert.equal(pick().fx, 'echo1OutEnd');
+  A.heard({ style: 'blend', tools: { moves: ['rise', 'echoTail'], why: ['', ''] } });
+  assert.equal(pick().lane, 'slam');
+  // the same twice running: left out
+  const B = v3(), flat = () => toolsOf(B, toolPlan(), toolSong(), toolSong());
+  const wave = { style: 'blend', tools: { moves: ['wave', 'echoTail'], why: ['', ''] } };
+  B.heard(wave);
+  assert.deepEqual(flat(), { lane: 'wave', fx: 'echo1OutEnd', looping: null, cue: null }, 'once is fine (nothing else fits)');
+  B.heard(wave);
+  assert.equal(flat(), null, 'a third wave and echo are not picked');
+  B.heard({ style: 'blend' });
+  assert.equal(flat().lane, 'wave', 'a mix without them in between');
+  assert.equal(JSON.stringify(B.recentTools()), '[["wave","echoTail"],["wave","echoTail"],[]]');
+});
+
+test("Auto's tools in the plan: Automix v2's own blend takes them, played as a preset's lanes; Classic, a pick or a Custom mix never", () => {
+  const A = v3(), a = toolSong(), b = toolSong({ intro: 20 });   // (an intro to blend over: no drop-in)
+  const p = planOf(A, a, b);
+  assert.equal(p.style, 'blend');
+  assert.equal(p.tools.moves.join(), 'wave,echoTail');
+  assert.equal(p.preset, 'wave');
+  assert.ok(p.curves.out.lowpassHz && p.curves.in.lowpassHz, "Wave's two low-passes");
+  assert.ok(p.curves.out.echoSend?.length && p.curves.fxTime?.echoSec === 0.5, 'the echo tail and its time');
+  // Classic: as before
+  assert.equal(planOf(loadAutomix('auto', { automixVersion: 2 }), a, b).tools, undefined);
+  // anything of the editor picked but a length: the pick plays, without Auto's tools
+  const plan = (pick) => A.plan({ fromId: 'a', toId: 'b', from: a, to: b, durationSec: a.durationSec, pos: 20, earliest: 24.5, pick });
+  for (const pick of [{ preset: 'smooth' }, { preset: 'custom', lanes: { volume: 'smooth', eq: 'none', effect: 'none' } }, { beatMatch: 'sync' }, { family: 'blend' }]) {
+    assert.equal(plan(pick).tools, undefined, JSON.stringify(pick));
+  }
+  assert.equal(plan({ bars: 8 }).tools?.moves.join(), 'wave,echoTail', 'a length picked keeps them');
+  // no levels, no voices: today's blend, curve for curve
+  const q = planOf(A, song(120, 200), { ...song(120, 200), introEndSec: 20 });
+  assert.equal(q.tools, undefined);
+  assert.equal(q.preset, undefined);
+});
+
+test("Auto's tools: the tail on Auto's own fader rides on its curves; the loop sets loopSec (the engine's Looping lane)", () => {
+  const A = v3();
+  const p = toolPlan({ harmonic: { score: 1, confidence: 0.5 }, curves: { durationSec: 8, out: { gain: [[0, 1], [8, 0]] }, in: { gain: [[0, 0], [8, 1]] } } });
+  A.applyTools(p, A.autoTools(p, toolSong({ sung: (t) => t >= 172.6 && t < 174.4 }), toolSong()));
+  assert.equal(p.preset, undefined, "Auto's own fader stays");
+  assert.equal(p.tools.moves.join(), 'echoTail,looping');
+  assert.deepEqual(JSON.parse(JSON.stringify(p.curves.out.echoSend)), [[4, 0], [8, 0.5]]);
+  assert.equal(p.curves.loopBeats, 4);
+  assert.equal(p.loopSec, 2);
+  // on a glide the echo repeats on its last step (B's tempo), where the tail rings over B
+  const g = toolPlan({ glide: { q: 1.1, beats: 16, beatOutSec: 0.5 }, barSec: 1.9, curves: { durationSec: 8, out: {}, in: {} } });
+  A.applyTools(g, A.autoTools(g, toolSong(), toolSong()));
+  const last = A.glideSteps(1.1, 16, 0.5).dur[15];
+  assert.ok(g.tools.fx && Math.abs(g.curves.fxTime.echoSec - last) < 1e-6 && last < 0.5, `echo ${g.curves.fxTime.echoSec} s, the last step ${last} s`);
+});
+
+test("Auto's tools rule 7: B's intro of 16 bars or more doubles Auto's length (16 s; calm, 32 s), on Automix v2 only", () => {
+  const long = { ...song(120, 200), introEndSec: 40 };
+  assert.equal(planOf(v3(), song(120, 200), long).bars, 8);
+  assert.equal(planOf(v3(), song(120, 200), { ...song(120, 200), introEndSec: 20 }).bars, 4, 'an intro under 16 bars');
+  assert.equal(planOf(loadAutomix('auto', { automixVersion: 2 }), song(120, 200), long).bars, 4, 'Classic');
+  const calmEnd = (t) => (t > 170 ? 0.3 : 1), calmStart = (t) => (t < 30 ? 0.3 : 1);
+  assert.equal(planOf(v3(), song(120, 200, { energy: calmEnd }), { ...song(120, 200, { energy: calmStart }), introEndSec: 40 }).bars, 16);
+});

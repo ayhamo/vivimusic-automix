@@ -74,7 +74,8 @@ Test: `node --test scripts/test_automix_plan.mjs` (the "mix file" tests).
        from where the last cue (or the one about to come) puts it.
      - The player, which can't jump, takes B over after the last cue only: lined up on that cue's
        stretch, matched by ear no earlier than the usual matching time past it.
-     - No `cues`: every mix plays as before (Auto never writes them). The editor shows them in the
+     - No `cues`: every mix plays as before. Auto never writes them into an override; its own
+       plan may cue B to its hook (versions.md "Auto's tools" rule 6, 2026-12-15 [all]), played as these. The editor shows them in the
        mix's list of changes ("B cues"), and keeps them as they are when the mix is edited.
      - The plan carries it as `inDelaySec` (plan.schema.json), at most the mix's length − 0.5 s
        (a longer one is shortened, with a warning).

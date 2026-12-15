@@ -809,3 +809,35 @@ test('the mix is over at its window\'s end: the bar\'s "Mixing" and the overview
   assert.match(xf, /live\.mixEnd = x\.elementAt \+ 0\.15;\r?\n\s+live\.winEnd = x\.elementAt;/);
   assert.match(between(xf, '  function overviewSnapshot() {', 'if (!A?.isEnabled())'), /const live = mixShown\(\);/);
 });
+
+test("Auto's tools (versions.md, 2026-12-15): a tail on Auto's own fader plays its sends and echo time; Auto's cue moves with the kick lock", () => {
+  // autoSends with fake params: each records its events
+  const param = (name, log) => ({ setValueAtTime: (v, t) => log.push([name, 'set', v, t]), linearRampToValueAtTime: (v, t) => log.push([name, 'lin', v, t]), exponentialRampToValueAtTime: (v, t) => log.push([name, 'exp', v, t]) });
+  const log = [];
+  const bus = { echoDelay: { delayTime: param('echoTime', log) }, delayDelay: { delayTime: param('delayTime', log) },
+    inSend: { echoSend: { gain: param('inEcho', log) }, reverbSend: { gain: param('inReverb', log) }, delaySend: { gain: param('inDelay', log) } } };
+  const ctx = vm.createContext({ fxBus: () => bus, live: { sends: { echoSend: { gain: param('outEcho', log) } } }, Math });
+  vm.runInContext(between(xf, '  function curveAt(', '  // a bassDb ramp cut') + between(xf, '  function autoSends(', '  // the player\'s volume for the noise') + '\nthis.autoSends = autoSends;', ctx);
+  const m = { durationSec: 8, curves: { durationSec: 8, out: { echoSend: [[4, 0], [8, 0.5]] }, in: {}, fxTime: { echoSec: 0.5, delaySec: 0.25 } } };
+  ctx.autoSends({ ctx: { currentTime: 90 } }, m, 100, 8, 99);
+  const js = (x) => JSON.stringify(x);
+  assert.equal(js(log.filter((e) => e[0] === 'echoTime')), js([['echoTime', 'set', 0.5, 100]]), 'the echo time at the window\'s start');
+  const out = log.filter((e) => e[0] === 'outEcho');
+  assert.equal(js(out.slice(0, 3)), js([['outEcho', 'set', 0, 100], ['outEcho', 'set', 0, 104], ['outEcho', 'lin', 0.5, 108]]), 'A\'s send rises over the second half');
+  assert.equal(js(out.at(-1)), js(['outEcho', 'set', 0, 108.002]), 'and shuts at the window\'s end (the return rings on)');
+  assert.equal(log.filter((e) => e[0].startsWith('in')).length, 0, 'B sends nothing');
+  // the copy gets its sends for Auto's tail too, and Auto's own fader path plays them
+  assert.match(xf, /const sends = mix\?\.preset \|\| mix\?\.tools\?\.fx \? fxSends\(g, vol, mix\.curves\?\.out\) : null;/);
+  assert.match(between(xf, '  function blendShape(', '    const name = m.v2'), /djFilters\(g, style, t0, D, pre\);\r?\n\s+if \(m\.tools\?\.fx\) autoSends\(g, m, t0, D, pre, skip\);/);
+  // the kick lock moves Auto's cue with B's mix-in; a cue from a mix file stays as written
+  const kick = (m) => {
+    const L = { mix: m };
+    const c = vm.createContext({ window: { __viviAutomix: { getVersion: () => 3, kickLock: () => ({ shift: 0.02, score: 0.8, gain: 0.3 }) } }, inPrep: { kick: {}, key: 'b' }, performance, log: () => {} });
+    vm.runInContext(between(xf, '  function kickLockFor(', '  // The deck\'s way back') + '\nkickLockFor(L, { mono: [1], rate: 1, start: 0 }, 0);', Object.assign(c, { L }));
+    return L.mix;
+  };
+  const auto = kick({ style: 'blend', nextId: 'b', mixInTrackTime: 10, cuesIn: [[6, 38.4]], tools: { moves: ['cue'], why: [''], cue: true } });
+  assert.equal(js(auto.cuesIn.map((q) => q.map((v) => Math.round(v * 1e3) / 1e3))), '[[6,38.42]]');
+  assert.equal(Math.round(auto.mixInTrackTime * 1e3) / 1e3, 10.02);
+  assert.equal(js(kick({ style: 'blend', nextId: 'b', mixInTrackTime: 10, cuesIn: [[6, 38.4]] }).cuesIn), '[[6,38.4]]');
+});

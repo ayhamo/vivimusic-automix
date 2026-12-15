@@ -1241,7 +1241,8 @@
     if (lp) { hp.connect(lp); lp.connect(vol); } else hp.connect(vol);
     vol.connect(g.entry);
     // a preset's Effects sends (editor.md §12): the deck after its fader, EQ and filters, into the returns
-    const sends = mix?.preset ? fxSends(g, vol, mix.curves?.out) : null;
+    // (and Auto's own tail on its own fader: versions.md "Auto's tools" rule 4)
+    const sends = mix?.preset || mix?.tools?.fx ? fxSends(g, vol, mix.curves?.out) : null;
     vol.gain.setValueAtTime(0, T);
     vol.gain.linearRampToValueAtTime(base, T + SWITCH);
     hold(g.gate.gain, ctx.currentTime);
@@ -2115,7 +2116,7 @@
     djShapes.set(m, shape);
     return shape;
   }
-  const djNote = (m, style) => (presetOn(m, style) ? ` [editor: ${m.preset}${m.warnings?.length ? "; " + m.warnings.join("; ") : ""}]` : "") + (m.v2 && style !== 'crossfade'
+  const djNote = (m, style) => (m?.tools ? ` [Auto's tools: ${m.tools.moves.join(', ')} (${m.tools.why.join('; ')})]` : presetOn(m, style) ? ` [editor: ${m.preset}${m.warnings?.length ? "; " + m.warnings.join("; ") : ""}]` : "") + (m.v2 && style !== 'crossfade'
     ? ` [AutoDJ: both sing ${Math.round((m.clash || 0) * 100)}%${m.vocalsBy ? ' (' + m.vocalsBy + ')' : ''}${m.rerouted ? '; ' + m.rerouted : ''}${m.keyClash ? '; keys clash (' + m.keyClash + '), short blend' : ''}]`
     : '');
   // The fader for this mix: AutoDJ's for a version 2 blend or filter mix, else equal power.
@@ -2267,6 +2268,23 @@
         if (all.every((n) => n.done)) try { vol.disconnect(); } catch { /* gone */ }
       };
       live.noise.push(src);
+    }
+  }
+  // Auto's tail on its own fader (versions.md "Auto's tools" rule 4): the plan's send curves and fxTime,
+  // played as presetShape plays a preset's (the rest of Auto's blend is djFilters')
+  function autoSends(g, m, t0, D, pre, skip = 0) {
+    const c = m.curves, keys = ['echoSend', 'reverbSend', 'delaySend'];
+    if (!c || !keys.some((k) => c.out[k]?.length || c.in[k]?.length)) return;
+    const bus = fxBus(g), end = t0 + D + 0.002;
+    if (c.fxTime) {
+      const at = Math.max(g.ctx.currentTime, t0);
+      if (c.fxTime.echoSec > 0) bus.echoDelay.delayTime.setValueAtTime(Math.min(3, c.fxTime.echoSec), at);
+      if (c.fxTime.delaySec > 0) bus.delayDelay.delayTime.setValueAtTime(Math.min(3, c.fxTime.delaySec), at);
+    }
+    for (const [param, pts, from] of [...keys.map((k) => [live.sends?.[k]?.gain, c.out[k], t0]), ...keys.map((k) => [bus.inSend[k].gain, c.in[k], pre])]) {
+      if (!param || !pts?.length) continue;
+      playEvents(param, curveEvents(pts, curvesSec(m, D), false, null, D, skip), t0, from, false);
+      param.setValueAtTime(0, end);
     }
   }
   // the player's volume for the noise: the slider as it is now (before Next; a mute at any time)
@@ -2427,6 +2445,7 @@
       presetShape(g, m, t0, D, pre, skip);
     } else if (m.v2 && style !== 'crossfade') {
       djFilters(g, style, t0, D, pre);
+      if (m.tools?.fx) autoSends(g, m, t0, D, pre, skip);
     } else if (style === 'blend') {
       if (g.bassFilter) swap(g.bassFilter.gain, live.bass.gain);
       live.high.gain.setValueAtTime(0, t0); live.high.gain.linearRampToValueAtTime(-8, t0 + D);
@@ -2601,7 +2620,9 @@
       const k = A.kickLock(m, { data: p.mono, rate: p.rate, origin: p.start - off }, inPrep.kick);
       const took = Math.round(performance.now() - t);
       if (k?.shift) {
-        L.mix = { ...m, mixInTrackTime: m.mixInTrackTime + k.shift, kickLock: k };
+        // (Auto's own cue to B's hook moves with it, versions.md "Auto's tools" rule 6; a cue from a mix file stays as written)
+        const cuesIn = m.tools?.cue && m.cuesIn?.length ? m.cuesIn.map((q) => [q[0], q[1] + k.shift, ...q.slice(2)]) : m.cuesIn;
+        L.mix = { ...m, mixInTrackTime: m.mixInTrackTime + k.shift, ...(cuesIn ? { cuesIn } : {}), kickLock: k };
         log(`automix: kick lock moves the next song ${Math.round(k.shift * 1000)} ms (match ${k.score}, ${k.gain} better; ${took} ms)`);
       } else log(`automix: kick lock: no move (${k?.none || 'no beat'}${k?.score != null ? `, match ${k.score}, gain ${k.gain}` : ''}; ${took} ms)`);
     } catch (e) { log('automix: kick lock failed:', e?.message || e); }

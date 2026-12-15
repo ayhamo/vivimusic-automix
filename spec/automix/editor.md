@@ -65,11 +65,13 @@ lanes it had. Picking a preset keeps the window and the length (Spotify does the
 The presets are Spotify's (read in its mix editor 2026-11-25), in its order, then this app's Loop.
 The id is what an override stores; the name is what the editor shows. The `effect` lane is
 Spotify's Filter. Looping is none in every preset. No preset sets a length: each plays the pair's
-own (Auto) unless one is picked.
+own (Auto) unless one is picked. Auto's own plan may take a preset's lanes, an Effects tail, the
+Looping lane and a cue of B where the pair fits them (versions.md "Auto's tools", 2026-12-15 [all]);
+until then Auto's Effects and Looping were none.
 
 | Name | id | Volume | EQ | Filter (`effect`) | Effects (`fx`) | Colour chip |
 |---|---|---|---|---|---|---|
-| Auto | `auto` | the planner's | the planner's | the planner's | none | neutral |
+| Auto | `auto` | the planner's | the planner's | the planner's | the planner's | neutral |
 | Custom | `custom` | the user's | the user's | the user's | the user's | the badge only |
 | Fade | `smooth` | smooth | centerBassSwap | none | none | blue |
 | Rise | `rise` | overlap | endBassSwap | lpInHpOut | none | purple |
@@ -759,7 +761,8 @@ player's chain in `src/plus/fx-plus.js`.
    0.75) and `delayBeats` (0.75 or 0.5; missing: 0.5).
    - Missing is none, and none is not stored: an override from before this lane reads as it did,
      and an app that doesn't read `fx` yet plays the mix without effects.
-   - Of the presets, Afterglow, Surge and Dissolve have effects (§2); the others have none.
+   - Of the presets, Afterglow, Surge and Dissolve have effects (§2); the others have none. Auto's
+     own plan adds a tail where it fits (versions.md "Auto's tools" rule 4).
 
 2. **[all] Two more drawn curves** (§10 rule 1's table): `mid` in an EQ drawing (plan `midDb`,
    −18..0 dB) and `noise` in an effect drawing (plan `noise`, 0..1). No shape of §3 uses them.
@@ -813,6 +816,7 @@ mix imported from Spotify should do the same. Functions on the PC: `LOOP_BEATS`,
 1. **[all] The lane** (`lanes.looping`, drawn here in `#5FD39A`): `loop1`, `loop2`, `loop4`, `loop8`
    or `loop16`, a shape only (never drawn). Missing is none, and none is not stored, as for the
    Effects lane (§12 rule 1). A preset other than Custom has none; the loop mix (§2) ignores it.
+   Auto's own plan loops where it fits (versions.md "Auto's tools" rule 5).
 
 2. **[all] What it does:** from the window's start (A's mix-out) A plays its first N beats again
    and again until it ends, under A's fader, EQ and filters as they move. A's beat is the plan's
