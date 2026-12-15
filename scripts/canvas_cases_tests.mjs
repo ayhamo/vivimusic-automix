@@ -237,6 +237,34 @@ await run('appleMotion', async (c) => {
   report('appleMotion', 'an untrusted primary: the trusted alternate is played, an http one is none',
     { v1: r1 && r1.videoUrl, f1: r1 && r1.fallbackUrl, r2 }, { v1: good, f1: null, r2: null });
 }
+{
+  // canvas.md §3 rules 10-11 (Morphe 2.6.0): the length check, the us storefront, the album-less retry
+  const sq = (id) => ({ motionDetailSquare: { video: 'https://mvod.itunes.apple.com/' + id + '.m3u8' } });
+  const hit = (id, ms, extra = {}) => ({ id, type: 'songs', attributes: { name: 'Song', artistName: 'Artist', albumName: 'Album', durationInMillis: ms, ...extra } });
+  const asked = [];
+  let answer = () => null;
+  vm.runInContext('ampGet = async (path, params) => __amp(path, params);', apCtx);
+  apCtx.__amp = async (path, params) => { asked.push(path.split('/')[3] + (path.endsWith('/search') ? ' ' + params.term : ' ' + path.split('/').pop())); return answer(path, params); };
+  const find = async (track, sf = 'gb') => { asked.length = 0; const r = await apCtx.resolveAppleCanvasDirect({ song: 'Song', artist: 'Artist', ...track }, sf); return r && r.videoUrl && r.videoUrl.replace(/^.*\/|\.m3u8$/g, ''); };
+  answer = (p) => (p.endsWith('/search') ? { results: { songs: { data: [hit('live', 260000, { editorialVideo: sq('live') }), hit('studio', 203000, { editorialVideo: sq('studio') })] } } } : null);
+  report('appleLength', 'a hit more than 5 s off the playing length is skipped', await find({ album: 'Album', duration: 200 }), 'studio');
+  report('appleLength', '5 s off is kept', await find({ album: 'Album', duration: 255 }), 'live');
+  report('appleLength', 'an unknown playing length never rejects', await find({ album: 'Album x' }), 'live');
+  answer = (p) => (p.endsWith('/search') ? { results: { songs: { data: [hit('nolen', undefined, { editorialVideo: sq('nolen') })] } } } : null);
+  report('appleLength', "an unknown hit length never rejects", await find({ album: 'Album', duration: 100 }), 'nolen');
+  // misses everywhere: gb with album, gb without, us with album, us without; the album read once per storefront
+  answer = (p) => (p.endsWith('/search') ? { results: { songs: { data: [{ ...hit('a', 200000), relationships: { albums: { data: [{ id: '77' }] } } }] } } } : null);
+  await find({ album: 'Album', duration: 201.4 });
+  report('appleLength', 'a miss: 4 searches in Morphe\'s order, each album read once per storefront', asked,
+    ['gb Artist Song Album', 'gb 77', 'gb Artist Song', 'us Artist Song Album', 'us 77', 'us Artist Song']);
+  await find({ album: 'Album', duration: 201.4 }, 'us');
+  report('appleLength', 'in the us storefront: us is asked once', asked, ['us Artist Song Album', 'us 77', 'us Artist Song']);
+  answer = (p, q) => (p.endsWith('/search') && !q.term.includes('Album') ? { results: { songs: { data: [hit('noalb', 200000, { editorialVideo: sq('noalb') })] } } } : null);
+  report('appleLength', 'found only without the album in the term', { got: await find({ album: 'Album', duration: 199 }), asked: asked.length }, { got: 'noalb', asked: 2 });
+  answer = (p) => (p.startsWith('/v1/catalog/us/search') ? { results: { songs: { data: [hit('usonly', 200000, { editorialVideo: sq('usonly') })] } } } : null);
+  report('appleLength', 'found only in the us catalog', await find({ duration: 200 }), 'usonly');
+  vm.runInContext('ampGet = async (path) => (path.endsWith("/search") ? __search : null);', apCtx);
+}
 
 // Spotify: bg-canvas.js matches(title, artist, album, duration, foundTitle, foundArtist, foundAlbum, foundDuration, primary, foundPrimary)
 await run('spotifyMatch', (c) => {

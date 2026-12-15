@@ -850,9 +850,16 @@ getSecretDict = async function getSecretDict() {
 
   // Upstream's search and scoring, with BitChord's order per hit: its inline motion art is
   // taken before its album id is looked at, so a hit that names no album still counts.
-  searchAndFetchMotion = async function searchAndFetchMotion(term, artist, album, storefront, type) {
+  // opts (canvas.md §3 rules 10-11, from Morphe 2.6.0's AppleMusicCatalog, 2026-12-15):
+  //  - lengthSec: a hit whose durationInMillis is more than 5 s off the playing song's length is
+  //    skipped (a live take, remix or edit of the same title); an unknown length never rejects;
+  //  - albumInTerm: false leaves the album out of the search term (it still scores);
+  //  - checkedAlbums: album ids already read in this lookup, not read again.
+  const APPLE_LENGTH_TOLERANCE_MS = 5000;
+  searchAndFetchMotion = async function searchAndFetchMotion(term, artist, album, storefront, type, opts = {}) {
+    const { lengthSec = null, albumInTerm = true, checkedAlbums = new Set() } = opts;
     let query = term.toLowerCase().includes((artist || '').toLowerCase()) ? term : `${artist} ${term}`;
-    if (album && !query.toLowerCase().includes(album.toLowerCase())) query = `${query} ${album}`;
+    if (album && albumInTerm && !query.toLowerCase().includes(album.toLowerCase())) query = `${query} ${album}`;
     const root = await ampGet(`/v1/catalog/${storefront}/search`, {
       term: query, types: type, limit: '10', extend: 'editorialVideo', include: 'albums',
     });
@@ -868,6 +875,8 @@ getSecretDict = async function getSecretDict() {
       const resultCollectionName = attributes.albumName || attributes.collectionName || '';
       if (isBlacklistedAlbumName(resultName.toLowerCase()) || isBlacklistedAlbumName(resultCollectionName.toLowerCase())) return null;
       if (!artistMatches(artist, attributes.artistName || '')) return null;
+      const hitMs = Number(attributes.durationInMillis);
+      if (lengthSec > 0 && hitMs > 0 && Math.abs(hitMs - lengthSec * 1000) > APPLE_LENGTH_TOLERANCE_MS) return null;
       let score = 10;
       const normResultName = normalizeForComparison(resultName);
       if (normResultName === normTerm) score += 15;
@@ -912,7 +921,8 @@ getSecretDict = async function getSecretDict() {
           animated: hlsUrl, animatedTall: extractEditorialVideoUrl(ev, true) || null,
         };
       }
-      if (!targetAlbumId || String(targetAlbumId).startsWith('pl.')) continue;
+      if (!targetAlbumId || String(targetAlbumId).startsWith('pl.') || checkedAlbums.has(String(targetAlbumId))) continue;
+      checkedAlbums.add(String(targetAlbumId));
       const fetched = await fetchMotionArtwork(targetAlbumId, storefront, resultArtistName,
         itemType === 'songs' ? attributes.name : null, itemType === 'songs' ? resultArtistName : null);
       if (fetched) return fetched;
@@ -932,14 +942,27 @@ getSecretDict = async function getSecretDict() {
   resolveAppleCanvasDirect = async function resolveAppleCanvasDirect(track, storefront = defaultStorefront()) {
     const { song, artist, album } = track || {};
     if (!song || !artist) return null;
+    const lengthSec = Number(track.duration) > 0 ? Number(track.duration) : null;
 
-    const key = cacheKey('song', song, artist, album || '', storefront);
+    const key = cacheKey('song', song, artist, album || '', storefront, lengthSec ? String(Math.round(lengthSec)) : '');
     const cached = canvasCache.get(key);
     if (cached && cached.expiresAtMs > Date.now()) return cached.value;
 
     let result = null;
     try {
-      const motion = await searchAndFetchMotion(song, artist, album || null, storefront, 'songs');
+      // Morphe 2.6.0's order: the device's storefront, then us; in each, the term with the album
+      // first, then once without it (the album in the term can push the right song out of the top
+      // 10). Up to 4 searches on a miss; an album is read once per storefront (its motion art is
+      // per storefront).
+      let motion = null;
+      for (const sf of [...new Set([storefront, 'us'])]) {
+        const checkedAlbums = new Set();
+        for (const albumInTerm of album ? [true, false] : [true]) {
+          motion = await searchAndFetchMotion(song, artist, album || null, sf, 'songs', { lengthSec, albumInTerm, checkedAlbums });
+          if (motion) break;
+        }
+        if (motion) break;
+      }
       // only Apple's own https hosts are played: an untrusted link is no motion art (phone F5-3, trustedPair);
       // content.js plays any non-Apple URL in a plain <video>
       const ok = (u) => (u && trustedApple(u) ? u : null);
