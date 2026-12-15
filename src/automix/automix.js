@@ -452,6 +452,8 @@
   const CALM_ENERGY = 0.7;
   const ENERGY_WINDOW_BEATS = 8;
   const MAX_NEXT_SHARE = 0.4;
+  // (Automix v2's long intro: versions.md "Auto's tools" rule 7; 12 s -> 16 s, 16 s -> 32 s)
+  const LONG_INTRO_BARS = 16, LONG_MAX_SEC = 16, LONG_CALM_MAX_SEC = 32;
 
   // The song's energy over [from, to] as a share of its mean (null: no curve).
   function energyShare(a, from, to) {
@@ -471,10 +473,14 @@
     const out = energyShare(cur, exit - window, exit);
     const into = energyShare(next, entrySec, entrySec + window);
     const calm = out != null && into != null && out < CALM_ENERGY && into < CALM_ENERGY;
-    const beats = AUTO_BEATS * (calm ? 2 : 1);
+    // Automix v2 (versions.md "Auto's tools" rule 7): an intro of 16 or more of B's bars past its first
+    // downbeat holds a window twice as long (16 s; calm, 32 s)
+    const inBar = next.beatIntervalSec > 0 ? next.beatIntervalSec * 4 : 0;
+    const long = version === 3 && !filter && inBar > 0 && next.introEndSec > 0 && next.introEndSec - entrySec >= LONG_INTRO_BARS * inBar - 1e-6;
+    const beats = AUTO_BEATS * (calm ? 2 : 1) * (long ? 2 : 1);
     const cap = Math.min(
       beats * g.beatSec,
-      filter ? AUTO_FILTER_MAX_SEC : calm ? AUTO_CALM_MAX_SEC : AUTO_MAX_SEC,
+      filter ? AUTO_FILTER_MAX_SEC : long ? (calm ? LONG_CALM_MAX_SEC : LONG_MAX_SEC) : calm ? AUTO_CALM_MAX_SEC : AUTO_MAX_SEC,
       next.durationSec > 0 ? next.durationSec * MAX_NEXT_SHARE : Infinity,
     );
     return AUTO_BAR_CHOICES.find((b) => b * g.barSec <= cap + 1e-6) ?? AUTO_BAR_CHOICES[AUTO_BAR_CHOICES.length - 1];
@@ -678,6 +684,14 @@
           // the Looping lane (editor.md §13): N of A's beats, in A's song seconds
           if (pc.loopBeats) p.loopSec = pc.loopBeats * (p.beatSec > 0 ? p.beatSec : draw.beatSec * sOut);
         }
+      }
+      // Auto's tools (versions.md "Auto's tools" rule 1): Automix v2's own plain blend, nothing of the editor
+      // picked but a length
+      const own = version === 3 && !!(from && to) && !forcedBy(ov) && !ov?.family && !ov?.lanes && !(ov?.preset && ov.preset !== 'auto')
+        && !(ov?.beatMatch && ov.beatMatch !== 'auto') && !ov?.cues?.in?.length && !(late > 0);
+      if (own && p.v2 && p.style === 'blend' && !p.shape && !p.fallback && !p.handoff && !p.bridge && !p.unanalysed && !p.preset && !p.cuesIn && !p.inDelaySec) {
+        const t = autoTools(p, asOutgoing({ ...from, durationSec }), to);
+        if (t) applyTools(p, t);
       }
       if (lateNotes.length) p.warnings = [...(p.warnings || []), ...lateNotes];
       return p;
@@ -2190,16 +2204,26 @@
   const RECENT_MOVES = 16, EFFECT_MOVES = ['filter', 'echo', 'dropin', 'muffle'];
   const recentMoves = [];
   const moveOf = (p) => (!p ? null : p.style === 'filter' ? 'filter' : p.style === 'loop' ? 'loop' : p.style === 'blend' ? p.shape || 'blend' : 'crossfade');
+  // (each heard mix's tools too, versions.md "Auto's tools" rule 8: [] for a mix with none)
+  const recentTools = [];
   function heard(p) {
     const m = moveOf(p);
     if (!m) return;
     recentMoves.push(m);
+    recentTools.push(p.tools?.moves ? [...p.tools.moves] : []);
     while (recentMoves.length > RECENT_MOVES) recentMoves.shift();
+    while (recentTools.length > RECENT_MOVES) recentTools.shift();
   }
   function avoidedMove() {
     const n = recentMoves.length, m = recentMoves[n - 1];
     return n >= 2 && EFFECT_MOVES.includes(m) && recentMoves[n - 2] === m ? m : null;
   }
+  // a tool heard on both of the last two mixes isn't picked for the next one (rule 8)
+  function avoidedTool(t) {
+    const n = recentTools.length;
+    return n >= 2 && recentTools[n - 1].includes(t) && recentTools[n - 2].includes(t);
+  }
+  const heardLast = (t) => !!recentTools[recentTools.length - 1]?.includes(t);
   function handoff(cur, next, earliest, reason) {
     // first rung: the two songs' beatless edges, at any tempo
     // a length picked: the bridge or hand-over runs it, ending where it would have ended
@@ -2657,6 +2681,126 @@
     if (lo !== 'none' && !LOOP_BEATS[lo]) return null;
     return { durationSec: r4(D), out, in: inn, ...(fs ? { fxTime: fxTime(fs.send === 'echoSend' ? fs.beats : 0, fs.send === 'delaySend' ? fs.beats : 0, beatSec) } : {}),
       ...(LOOP_BEATS[lo] ? { loopBeats: LOOP_BEATS[lo] } : {}) };
+  }
+
+  // ───────── Auto's tools (versions.md "Auto's tools", the user 2026-12-15: "auto should use all new tools") ─────────
+  // Automix v2's own plain blend takes the editor's tools where the pair fits them: one lane move (a
+  // preset's lanes), an Effects tail, the Looping lane, a cue of B to its hook. Each from what the planner
+  // already reads (levels, voices, beat, keys), so a pair keeps its tools tick to tick.
+  const TOOL_UNSUNG = 0.3, TOOL_B_SUNG = 0.5, TOOL_BEAT = 0.3, TOOL_KEYS = 0.65, TOOL_CUE_GRID = 0.6;
+  const TOOL_DROP = 1.4, TOOL_BUILD = 1.2, TOOL_FALL = 0.8, TOOL_STEADY = 1.18;
+  const TOOL_LANES = { bassStart: { volume: 'smooth', eq: 'startBassSwap', effect: 'none' } };
+  // { lane, fx, looping, cue }: each [value, why] or null (rules 3-6); null when the grids are missing
+  function autoTools(p, cur, next) {
+    const g = gridOf(cur), tg = gridOf(next);
+    if (!g || !tg || !(p.bars > 0) || !(p.durationSec > 0)) return null;
+    const bars = p.bars, outSpan = bars * g.barSec;
+    const inPerOut = p.glide?.q ? 1 / p.glide.q : (p.rate || 1) / (p.outRate || 1), inSpan = outSpan * inPerOut;
+    const o = p.mixOutTrackTime, i = p.mixInTrackTime;
+    const aL = (f0, f1) => ampMean(cur, o + f0 * outSpan, o + f1 * outSpan);
+    const bL = (f0, f1) => ampMean(next, i + f0 * inSpan, i + f1 * inSpan);
+    const uA = cur.loudnessCurve?.values?.length ? usualLevel(cur) : null;
+    const uB = next.loudnessCurve?.values?.length ? usualLevel(next) : null;
+    const levels = uA > 0 && uB > 0;
+    const ratio = (x, y) => (x > 0 && y > 0 ? x / y : null);
+    const sung = { out: lyricSpans(cur), in: lyricSpans(next) };
+    const aRisk = (f0, f1) => voiceRisk(cur, o + f0 * outSpan, o + f1 * outSpan, sung.out);
+    const bRisk = (f0, f1) => voiceRisk(next, i + f0 * inSpan, i + f1 * inSpan, sung.in);
+    const unsung = (r) => r != null && r < TOOL_UNSUNG;
+    const h = p.harmonic, keys = !!h && h.confidence >= TRUSTED_KEY && h.score >= TOOL_KEYS;
+    const clash = p.clash || 0, midSwap = !p.swapMoved;
+    const x2 = (v) => v.toFixed(2);
+    // rule 3: the lane moves that fit, in their order
+    const fits = [];
+    const aRise = levels ? ratio(aL(0.5, 1), aL(0, 0.5)) : null, bRise = levels ? ratio(bL(0.5, 1), bL(0, 0.5)) : null;
+    if (levels && bars % 2 === 0) {
+      const drop = ratio(bL(0.5, 0.75), bL(0.25, 0.5)), beatF = 1 / (bars * 4);
+      if (drop >= TOOL_DROP && bL(0.5, 0.75) >= 0.8 * uB && aL(0.25, 0.5) >= 0.7 * uA && unsung(aRisk(0.5 - beatF, 0.5))) fits.push(['slam', `the next song drops at the centre (x${x2(drop)}): a slam`]);
+    }
+    if (bars >= 4 && keys && clash <= 0.1 && bRise >= TOOL_BUILD && aRise > TOOL_FALL) fits.push(['rise', `the next song builds (x${x2(bRise)}): a rise`]);
+    if (bars >= 4 && keys && clash <= 0.15 && aRise != null && aRise <= TOOL_FALL && midSwap) fits.push(['melt', `the playing song winds down (x${x2(aRise)}): a melt`]);
+    const aBass = bassMean(cur, o, o + outSpan), bBass = bassMean(next, i, i + tg.barSec);
+    if (aBass != null && bBass != null && aBass < TOOL_BEAT && bBass >= 0.5) fits.push(['bassStart', 'no beat in the playing song, the next one\'s from its first bar: the bass swaps at the start']);
+    if (bars >= 4 && keys && clash > 0.1 && clash <= V2_CLASH_MAX) fits.push(['blend', `both sing ${Math.round(clash * 100)}%: a 3-band fade`]);
+    const steady = (r) => r != null && r >= 1 / TOOL_STEADY && r <= TOOL_STEADY;
+    if (bars >= 4 && keys && clash <= 0.1 && midSwap && steady(aRise) && steady(bRise)) fits.push(['wave', 'both songs steady: a wave']);
+    // rule 8: a move heard on the last two mixes isn't picked; one not heard last time comes first
+    const open = fits.filter(([m]) => !avoidedTool(m));
+    const lane = open.find(([m]) => !heardLast(m)) || open[0] || null;
+    const L = lane?.[0];
+    // rule 4: the tail
+    let fx = null;
+    if (L === 'slam') {
+      if (unsung(aRisk(0.25, 0.5))) fx = ['reverbOutCenter', 'the playing song rings on over the cut'];
+    } else if (L !== 'melt' && L !== 'bassStart') {
+      const full = L === 'rise' || L === 'blend' || L === 'wave' || (levels && aL(0.85, 1) >= 0.6 * uA);
+      const bR = bRisk(0.5, 1);
+      if (full && unsung(aRisk(0.5, 1)) && !(bR >= TOOL_B_SUNG)) {
+        const calm = levels && aL(0.5, 1) < 0.7 * uA;
+        fx = calm ? ['reverbOutEnd', 'a calm, unsung exit: a reverb tail'] : [g.beatSec >= 0.55 ? 'echoHalfOutEnd' : 'echo1OutEnd', 'an unsung exit at full level: an echo tail'];
+      }
+    }
+    if (fx && avoidedTool(FX_SHAPES[fx[0]].send === 'reverbSend' ? 'reverbTail' : 'echoTail')) fx = null;
+    // rule 5: the Looping lane
+    let looping = null;
+    if (!p.glide && L !== 'slam' && uA > 0 && !avoidedTool('looping')) {
+      const N = bars >= 8 ? 8 : 4, span = N * g.beatSec;
+      const l = ampMean(cur, o, o + span), beat = bassMean(cur, o, o + span);
+      if (span < outSpan - 1e-6 && unsung(voiceRisk(cur, o, o + span, sung.out)) && beat != null && beat >= TOOL_BEAT && l >= 0.5 * uA) {
+        const after = voiceRisk(cur, o + span, o + outSpan, sung.out), rest = ampMean(cur, o + span, o + outSpan);
+        const gain = after != null && after >= TOOL_UNSUNG ? 'the playing song sings later in the window'
+          : musicEnd(cur).durationSec < o + outSpan - 1e-6 ? 'its music ends inside the window'
+            : rest != null && rest < 0.6 * l ? 'it drops out after them' : null;
+        if (gain) looping = [`loop${N}`, `${N} unsung beats looped: ${gain}`];
+      }
+    }
+    // rule 6: B cued to its hook over the window's last bar
+    let cue = null;
+    if (!p.glide && L !== 'slam' && bars >= 2 && next.gridConfidence >= TOOL_CUE_GRID && uB > 0 && !avoidedTool('cue')) {
+      const hook = phraseAtOrAfter(tg, Math.max(next.introEndSec ?? 0, tg.downbeatSec));
+      const tc = (p.durationSec * (bars - 1)) / bars, at = i + tc * (p.rate || 1), s = hook - tg.barSec;
+      const phase = (s - at) / tg.barSec, left = (hook - (i + inSpan)) / tg.barSec;
+      if (left >= 8 - 1e-6 && Math.abs(phase - Math.round(phase)) <= 0.02 && ampMean(next, hook, hook + 4 * tg.barSec) >= 0.8 * uB
+        && !((voiceRisk(next, at - 0.5, at, sung.in) ?? 0) >= TOOL_B_SUNG) && hook + 4 * tg.barSec < next.durationSec - 0.3
+        && tc >= 0.05 && tc <= 120 && p.durationSec - tc > 0.05) {
+        const r3 = (v) => Math.round(v * 1e3) / 1e3;
+        cue = [[r3(tc), r3(s)], `the next song's intro runs ${Math.round(left)} more bars: cued to its hook at ${hook.toFixed(1)} s`];
+      }
+    }
+    return lane || fx || looping || cue ? { lane, fx, looping, cue } : null;
+  }
+  // The tools on the plan (rule 9): a lane move plays as a preset does (its curves, the blend's tempo); a
+  // tail, a loop or a cue on Auto's own curves are added to them
+  function applyTools(p, t) {
+    const moves = [], why = [], tools = {};
+    const D = p.durationSec, r6 = (v) => Math.round(v * 1e6) / 1e6;
+    // the tail repeats on the mix's beat at its end, where it rings over B (a glide's last step: B's own tempo)
+    const G = p.glide?.q ? glideSteps(p.glide.q, p.glide.beats, p.glide.beatOutSec) : null;
+    const endBeat = G ? G.dur[G.dur.length - 1] : p.barSec > 0 ? p.barSec / 4 : p.beatSec;
+    const fs = t.fx ? FX_SHAPES[t.fx[0]] : null;
+    const tailTime = () => fxTime(fs.send === 'echoSend' ? fs.beats : 0, fs.send === 'delaySend' ? fs.beats : 0, endBeat);
+    if (t.lane) {
+      const lanes = { ...(TOOL_LANES[t.lane[0]] || PRESET_LANES[t.lane[0]]) };
+      if (t.fx) lanes.fx = t.fx[0];
+      if (t.looping) lanes.looping = t.looping[0];
+      const pc = presetCurves({ preset: 'custom', lanes }, D, p.beatSec, { beatSec: p.barSec / 4, glide: p.glide });
+      if (!pc) return;
+      for (const side of ['out', 'in']) { if (p.curves[side].rate) pc[side].rate = p.curves[side].rate; }
+      if (fs) pc.fxTime = tailTime();
+      p.curves = pc;
+      p.preset = TOOL_LANES[t.lane[0]] ? 'custom' : t.lane[0];
+      moves.push(t.lane[0]); why.push(t.lane[1]); tools.lanes = t.lane[0];
+    } else {
+      if (fs) {
+        p.curves.out[fs.send] = fs.curve.map(([x, v]) => [r6(x * D), v]);
+        p.curves.fxTime = tailTime();
+      }
+      if (t.looping) p.curves.loopBeats = LOOP_BEATS[t.looping[0]];
+    }
+    if (t.fx) { moves.push(FX_SHAPES[t.fx[0]].send === 'reverbSend' ? 'reverbTail' : 'echoTail'); why.push(t.fx[1]); tools.fx = t.fx[0]; }
+    if (t.looping) { p.loopSec = LOOP_BEATS[t.looping[0]] * p.beatSec; moves.push('looping'); why.push(t.looping[1]); tools.looping = t.looping[0]; }
+    if (t.cue) { p.cuesIn = [t.cue[0]]; moves.push('cue'); why.push(t.cue[1]); tools.cue = true; }
+    if (moves.length) p.tools = { moves, why, ...tools };
   }
 
   // ───────── drawn curves (editor.md §10) ─────────
@@ -3257,6 +3401,9 @@
     withBarPhase,
     heard,
     recentMoves: () => [...recentMoves],
+    recentTools: () => recentTools.map((t) => [...t]),
+    autoTools,
+    applyTools,
     singsOut,
     asOutgoing,
     gridOk: (a) => !!gridOf(a) && a.gridConfidence >= MIN_GRID_CONFIDENCE,
