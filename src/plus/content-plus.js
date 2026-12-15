@@ -70,9 +70,12 @@
   // when the lookup itself broke, which must not be cached as "no Canvas".
   async function fetchAppleCanvasDirect(track) {
     try {
+      // the song's length by its id (the player's, not a <video> that may still hold the last song),
+      // as the Spotify match gets it: a read, never a download, 2 s at most; unknown = no length check
+      if (!(track.lengthSec > 0)) await window.__viviVideoCanvas?.(track, 'spotify');
       const res = await chrome.runtime.sendMessage({
         type: 'VIVI_APPLE_CANVAS_DIRECT',
-        track: { song: track.song, artist: track.artist, album: track.album || null },
+        track: { song: track.song, artist: track.artist, album: track.album || null, duration: track.lengthSec || null },   // the length for canvas.md §3 rule 10
       });
       if (!res || res.error) {
         warn('Apple Canvas lookup failed:', res?.error || 'no reply');
