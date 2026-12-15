@@ -761,10 +761,10 @@
       if (w.out || w.in) n.window = Object.fromEntries(Object.entries(w).filter(([, v]) => v));
       // (Loop: the loop decks do their own tempo ramp, editor.md §2)
       if (['sync', 'glide', 'off'].includes(o.beatMatch)) n.beatMatch = o.beatMatch;
-      const cues = normalizeCues(o.cues);
-      if (cues) n.cues = cues;
       // (Auto chosen on an imported mix, which plays as Sync without it: beatMatchOf)
       else if (o.beatMatch === 'auto' && Number.isFinite(o.gridBpm) && o.gridBpm >= 20 && o.gridBpm <= 400) n.beatMatch = 'auto';
+      const cues = normalizeCues(o.cues);
+      if (cues) n.cues = cues;
     }
     // each song's speed in the playlist it came from (editor.md §1, spotify-mixes.md rule 10)
     const sp = normalizeSpeed(o.speed);

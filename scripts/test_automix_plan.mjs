@@ -1506,7 +1506,8 @@ test('B\'s cue jumps (mix-file.md rule 2, bigbasel #8 2026-12-14): kept in a sav
   assert.equal(JSON.stringify(o.cues), '{"in":[[0.5,145.8,1.714],[13,37]]}');
   assert.equal(A.normalizeOverride({ preset: 'rise', cues: { in: [] } }).cues, undefined);
   // an edit in the editor (automix-overview.js pick: the saved override merged with the change) keeps them
-  assert.deepEqual(A.normalizeOverride({ ...A.migratePick(o), bars: 16 }).cues, o.cues);
+  assert.deepEqual(A.normalizeOverride({ ...A.migratePick(o), bars: 16 }).cues, o.cues); // an imported mix with cues keeps its Auto beat match (Morph patches found it lost, 2026-12-15)
+assert.deepEqual([A.normalizeOverride({ ...A.migratePick(o), beatMatch: 'auto', gridBpm: 120 }).beatMatch, A.normalizeOverride({ ...A.migratePick(o), beatMatch: 'auto', gridBpm: 120 }).cues], ['auto', o.cues]);
   // a change of cues is a change: listed when a file replaces the saved mix
   const was = { ...o, cues: undefined };
   assert.ok(A.mixChanges(was, o).some((l) => /^B cues: none → 0\.5 s: B 145\.8 s looping 1\.714 s, 13 s: B 37 s$/.test(l)), JSON.stringify(A.mixChanges(was, o)));
@@ -1788,7 +1789,7 @@ test("Song speed in the plan's curves (spotify-mixes.md rule 10): B's tempo ends
 test("B's late entry: a mix of half a second or less has no room for it (plan.schema.json: inDelaySec > 0); a Spotify jogwheel is named as not carried", () => {
   const A = loadAutomix('auto');
   const xs = srcOf('src/automix/automix.js');
-  assert.match(xs, /const at = Math\.round\(Math\.min\(late, most\) \* 1e3\) \/ 1e3;\n\s+if \(at > 0\) p\.inDelaySec = at;/);
+  assert.match(xs, /const at = Math\.round\(Math\.min\(late, most\) \* 1e3\) \/ 1e3;\r?\n\s+if \(at > 0\) p\.inDelaySec = at;/);
   const t = (id, yt) => ({ uri: 'spotify:track:' + id, youtubeVideoId: yt, title: id, artists: ['X'], durationMs: 300000 });
   const exp = { format: 'spotify-mix-export', version: 3, playlist: { name: 'T', tracks: [] }, mixes: [{
     index: 1, from: t('a', 'rCwSRV7P6hY'), to: t('b', '0X3Y2m9wj5c'), fromStartMs: 100000, durationMs: 16000, bars: 8, fromBpm: 120,
