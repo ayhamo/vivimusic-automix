@@ -61,7 +61,10 @@
         if (range) h.Range = `bytes=${range[0]}-${range[1]}`;
         let r;
         try { r = await doFetch(url, { headers: h, signal: ctl.signal, credentials: 'omit', cache: 'no-store' }); }
-        catch (e) { throw new Failure(ctl.signal.aborted ? (signal?.aborted ? 'the file took too long' : halt?.aborted ? `${what} was stopped: another part failed` : `${what} took too long`) : `${what} failed: ${e?.message || e}`); }
+        catch (e) {
+          if (e?.redirected) refuse(`${what} was redirected: ${e.redirected}`);   // a hop cancelled before it was sent (client.guarded)
+          throw new Failure(ctl.signal.aborted ? (signal?.aborted ? 'the file took too long' : halt?.aborted ? `${what} was stopped: another part failed` : `${what} took too long`) : `${what} failed: ${e?.message || e}`);
+        }
         const roff = C.offLimits(base, r.url || url);
         if (roff) { try { await r.body?.cancel?.(); } catch { /* gone */ } refuse(`${what} was redirected: ${roff}`); }
         if (!r.ok) { try { await r.body?.cancel?.(); } catch { /* gone */ } throw new Failure(`${what} answered ${r.status}`); }

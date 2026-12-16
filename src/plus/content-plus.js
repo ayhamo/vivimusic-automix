@@ -218,6 +218,9 @@
   function setLyricsCanvas(url) {
     lyricsCanvasUrl = url || null;
     if (!lyricsCanvasUrl) {
+      // (a look-up still out, of this song or the last, is dropped: Canvas was switched off or the song
+      // changed, and a new one, if any, starts after this, canvas.md §13 rule 1)
+      lyricsCanvasGen++;
       const old = document.getElementById(LYRICS_CANVAS_ID);
       if (old) {
         try { old.pause(); old.removeAttribute('src'); old.load(); } catch (_) {}

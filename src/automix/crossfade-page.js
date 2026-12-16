@@ -737,10 +737,12 @@
       window.postMessage({ ch: CHANNEL, dir: 'out', type: 'tail', id: d.id, ...out }, window.location.origin, out.channels?.map((c) => c.buffer) || []);
     } else if (d.type === 'prefetch') {
       if (d.spare) {
-        // the mix's own copy, when it has one, does as well
+        // the mix's own copy, when it has one, does as well, and one an earlier run left in the slot; a song
+        // that failed in an earlier run is downloaded again (a new run: analyse-queue.md rule 3). Without an
+        // answer here the run waited 2 minutes on it and counted it failed (audit 2026-12-16)
         const id = String(d.id || '');
-        if (files.get(id)?.state === 'ready') say({ type: 'prefetch', id, state: 'ready', spare: true });
-        else prefetchSong(id, !!d.retry, true);
+        if ((files.get(id) || spareFiles.get(id))?.state === 'ready') say({ type: 'prefetch', id, state: 'ready', spare: true });
+        else prefetchSong(id, true, true);
       } else if (capturing) prefetchSong(String(d.id || ''), !!d.retry);
     } else if (d.type === 'bytes') {
       // A downloaded song for automix's analysis, waited for if still loading.
@@ -791,7 +793,7 @@
     } else if (d.type === 'queue-now') {
       try { say({ type: 'upcoming', rid: d.rid, ok: true, ...queueNow() }); } catch (err) { say({ type: 'upcoming', rid: d.rid, ok: false, why: String(err?.message || err) }); }
     } else if (d.type === 'queue-songs') {
-      queueSongs(Array.isArray(d.ids) ? d.ids.map(String).slice(0, 601) : [])
+      queueSongs(Array.isArray(d.ids) ? d.ids.map(String) : [])
         .then((n) => say({ type: 'queued', rid: d.rid, ok: true, n }), (e) => say({ type: 'queued', rid: d.rid, ok: false, why: String(e?.message || e) }));
     }
   });
@@ -913,7 +915,10 @@
     if (!q || typeof app?.networkManager?.fetch !== 'function') throw new Error("YouTube Music's queue isn't ready");
     if (!(q.items?.length > 0) || !(q.selectedItemIndex >= 0)) throw new Error('play any song first, then Play these mixes');
     if (!ids.length) return 0;
-    const res = await app.networkManager.fetch('/music/get_queue', { queueContextParams: q.queueContextParams, queueInsertPosition: 'INSERT_AFTER_CURRENT_VIDEO', videoIds: ids });
+    // (any number of songs, mix-file.md rule 1: the first 100 make the queue, the rest are added after them in
+    // parts of 100, as ownQueue writes Best Mix's; until 2026-12-16 a file's songs past the 601st were left out)
+    const first = ids.slice(0, 100);
+    const res = await app.networkManager.fetch('/music/get_queue', { queueContextParams: q.queueContextParams, queueInsertPosition: 'INSERT_AFTER_CURRENT_VIDEO', videoIds: first });
     const items = (res?.queueDatas || []).map((x) => x?.content).filter(Boolean);
     if (!items.length) throw new Error('YouTube Music found none of the songs');
     const mp = moviePlayer();
@@ -927,12 +932,13 @@
     // ADD_ITEMS puts a song YouTube Music had queued before first: the items back in the file's order
     const idOf = (it) => (it?.playlistPanelVideoRenderer || it?.playlistPanelVideoWrapperRenderer?.primaryRenderer?.playlistPanelVideoRenderer)?.videoId;
     const pool = store.getState().queue.items.slice(), ordered = [];
-    for (const id of ids) { const k = pool.findIndex((it) => idOf(it) === id); if (k >= 0) ordered.push(pool.splice(k, 1)[0]); }
+    for (const id of first) { const k = pool.findIndex((it) => idOf(it) === id); if (k >= 0) ordered.push(pool.splice(k, 1)[0]); }
     ordered.push(...pool);
     if (ordered.some((it, k) => it !== store.getState().queue.items[k])) store.dispatch({ type: 'RESET_ITEMS', payload: ordered });
     if (!keep) store.dispatch({ type: 'SET_INDEX', payload: 0 });
-    log('a fresh queue of', items.length, 'songs');
-    return items.length;
+    const more = ids.length > 100 ? await appendSongs(ids.slice(100)) : 0;
+    log('a fresh queue of', items.length + more, 'songs');
+    return items.length + more;
   }
 
   // best-mix.md rule 9.5: YouTube Music fetches the playlist's next 50 songs whenever fewer than 5 are

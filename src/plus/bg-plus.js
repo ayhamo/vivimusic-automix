@@ -781,8 +781,9 @@ getSecretDict = async function getSecretDict() {
   let ampWaitUntil = 0, ampWaitMs = 0;
   const ampWaitError = () => new Error('Apple Music asks us to wait (too many requests)');
 
-  // Throws on network errors, a missing token, a 401 that a fresh token did not fix and a 429 (and
-  // while its wait lasts), so callers report a failed lookup instead of caching "no Canvas".
+  // Throws on network errors, a missing token, a 401 that a fresh token did not fix, a 429 (and
+  // while its wait lasts), a server error (5xx) and an answer that can't be read, so callers report a
+  // failed lookup instead of caching "no Canvas" (canvas.md §2 rule 1). Other answers (404, 403): null.
   ampGet = async function ampGet(path, params, retried = false) {
     if (Date.now() < ampWaitUntil) throw ampWaitError();
     const token = await getOrFetchAmpToken();
@@ -801,18 +802,16 @@ getSecretDict = async function getSecretDict() {
     }
     if (res.status === 429) {
       const asked = Number(res.headers?.get?.('retry-after')) * 1000;
-      ampWaitMs = Math.min(AMP_WAIT_MAX_MS, ampWaitMs ? ampWaitMs * 2 : AMP_WAIT_FIRST_MS);
-      ampWaitUntil = Date.now() + (asked > 0 ? Math.min(asked, AMP_WAIT_MAX_MS) : ampWaitMs);
+      // (doubled once per wait: requests sent together that all come back 429 are one refusal, not several)
+      if (Date.now() >= ampWaitUntil) ampWaitMs = Math.min(AMP_WAIT_MAX_MS, ampWaitMs ? ampWaitMs * 2 : AMP_WAIT_FIRST_MS);
+      ampWaitUntil = Math.max(ampWaitUntil, Date.now() + (asked > 0 ? Math.min(asked, AMP_WAIT_MAX_MS) : ampWaitMs));
       console.warn(`[Vivi Apple] too many requests: no Apple Music requests for ${Math.round((ampWaitUntil - Date.now()) / 60000)} min`);
       throw ampWaitError();
     }
     if (res.ok) ampWaitMs = 0;
+    if (res.status >= 500) throw new Error(`Apple Music HTTP ${res.status}`);
     if (!res.ok) return null;
-    try {
-      return await plusRead(res, PLUS_JSON_MAX, 'json');
-    } catch {
-      return null;
-    }
+    return plusRead(res, PLUS_JSON_MAX, 'json');   // (a truncated or malformed answer throws: a failed lookup)
   };
 
   // Apple's motion-artwork payload can carry the actual media URL under any of

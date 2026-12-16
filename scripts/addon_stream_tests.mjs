@@ -247,6 +247,10 @@ const mpd = (inner, root = 'type="static" mediaPresentationDuration="PT10S"') =>
   check('a segment redirected off https: refused', [rd.a.none, rd.a.refused], ['a segment was redirected: not https', true]);
   const pl = await run({ 'https://cdn.example/c.m3u8': { body: media, redirect: 'https://127.0.0.1/c.m3u8' } }, { transport: 'hls', url: 'https://cdn.example/c.m3u8' });
   check('the playlist redirected to this machine: refused', [pl.a.none, pl.a.refused], ['the playlist was redirected: points at this machine', true]);
+  // (audit 2026-12-16) Firefox cancels such a hop before it is sent: the fetch rejects with the reason
+  // (client.guarded's `redirected`), and that is the same refusal, not a failed download
+  const cancelled = await SA.assemble({ transport: 'hls', url: 'https://cdn.example/c.m3u8' }, { base: BASE, fetch: async () => { throw Object.assign(new Error('redirected: not https'), { refused: true, redirected: 'not https' }); } });
+  check('a hop cancelled before it was sent: refused', [cancelled.none, cancelled.refused], ['the playlist was redirected: not https', true]);
   const lk = await run({ 'https://cdn.example/h.m3u8': { body: '#EXTM3U\n#EXTINF:4,\nhttp://cdn.example/a.ts\n#EXT-X-ENDLIST\n' } }, { transport: 'hls', url: 'https://cdn.example/h.m3u8' });
   check('a plain-http segment link: refused before it is asked', [lk.a.none, lk.a.refused, lk.s.log.length], ['a segment link: not https', true, 1]);
   const loc = await run({ 'https://cdn.example/h.m3u8': { body: '#EXTM3U\n#EXTINF:4,\nhttps://localhost/a.ts\n#EXT-X-ENDLIST\n' } }, { transport: 'hls', url: 'https://cdn.example/h.m3u8' });

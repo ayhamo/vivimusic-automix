@@ -465,6 +465,44 @@ check('ownAppAuth: needs official the third app, said once', await fresh().disco
   check('guarded(): the URL registered with its base, released after the answer', seen, [['add', 'https://cdn.example/b.flac', base], ['release', 'https://cdn.example/b.flac']]);
 }
 
+{
+  // audit 2026-12-16: a URL with a #fragment is watched too (keyed without it, both sides), and a cancelled
+  // hop is a refusal all the way through (guarded, the probe, getJson), not a network failure
+  const { readFileSync } = await import('node:fs');
+  const vm = await import('node:vm');
+  const L = {};
+  const on = (name) => ({ addListener: (f, filter, opts) => { (L[name] ||= []).push({ f, filter, opts }); } });
+  const ctx = vm.createContext({ chrome: { runtime: { getURL: () => 'moz-extension://abc/', onMessage: on('msg'), getPlatformInfo: () => Promise.resolve({}) }, storage: { local: { get: async () => ({}) } }, cookies: { get: async () => null }, webRequest: { onBeforeRedirect: on('redirect'), onCompleted: on('done'), onErrorOccurred: on('err'), onBeforeSendHeaders: on('send'), onBeforeRequest: on('req'), onHeadersReceived: on('hdr') } }, console: { debug() {} }, URL });
+  vm.runInContext(readFileSync(new URL('../src/fx-headers.js', import.meta.url), 'utf8'), ctx);
+  const guard = L.send.find((l) => l.opts?.includes('blocking') && l.filter.urls.includes('<all_urls>'));
+  const base = 'https://addon.example/TOKEN', ours = { originUrl: 'moz-extension://abc/background.html' };
+  const hop = (requestId, url, first) => { L.req[0].f({ ...ours, requestId, url: first }); return [guard.f({ ...ours, requestId, url: first }), guard.f({ ...ours, requestId, url })]; };
+  const release = ctx.__viviHopWatch.add('https://cdn.example/a.flac#t=1', base, C.offLimits);
+  check('a #fragment URL, reported without it: its hop to this machine is cancelled', hop('f1', 'https://127.0.0.1/x', 'https://cdn.example/a.flac'), [{}, { cancel: true }]);
+  check('a #fragment URL, reported with it: cancelled too', hop('f2', 'http://cdn2.example/a.flac', 'https://cdn.example/a.flac#t=1'), [{}, { cancel: true }]);
+  check('the watch tells why its hop was cancelled', release.blocked(), 'not https');
+  release();
+  const clean = ctx.__viviHopWatch.add('https://cdn.example/c.flac', base, C.offLimits);
+  hop('f3', 'https://cdn2.example/c.flac', 'https://cdn.example/c.flac');
+  check('a hop that passes leaves nothing blocked', clean.blocked(), null);
+  clean();
+
+  // guarded(): the fetch a cancelled hop rejects is thrown as a refusal with its reason
+  const blockedWatch = { add: () => { const r = () => {}; r.blocked = () => 'points at this machine'; return r; } };
+  const netFail = async () => { throw new TypeError('NetworkError when attempting to fetch resource.'); };
+  globalThis.__viviHopWatch = blockedWatch;
+  const e1 = await C.guarded(netFail, base)('https://cdn.example/d.flac', {}).catch((e) => e);
+  check('guarded(): a cancelled hop is a refusal', [e1.refused, e1.redirected], [true, 'points at this machine']);
+  const pr = await C.create({ fetch: netFail }).probe('https://cdn.example/d.flac', { id: 'r', duration: 200 }, 200, 5, {}, base);
+  check('the range probe of a cancelled hop: refused, not "unmeasurable"', pr, { ok: false, why: 'stream redirected: points at this machine' });
+  const gj = await C.create({ fetch: netFail }).find(song, [{ base: 'https://addon.example/TOKEN', id: 'x' }]).catch((e) => e);
+  check('getJson of a cancelled hop: an error (redirected), not the addon being down', JSON.stringify(gj).includes('redirected: points at this machine') && !JSON.stringify(gj).includes('network:'), true);
+  globalThis.__viviHopWatch = { add: () => { const r = () => {}; r.blocked = () => null; return r; } };
+  const pn = await C.create({ fetch: netFail }).probe('https://cdn.example/d.flac', { id: 'r', duration: 200 }, 200, 5, {}, base);
+  check('a plain network failure on the probe stays unmeasurable', pn, { ok: true });
+  delete globalThis.__viviHopWatch;
+}
+
 server.close();
 console.log(failed ? `${failed} failed` : 'all passed');
 process.exit(failed ? 1 : 0);

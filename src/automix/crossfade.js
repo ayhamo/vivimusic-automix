@@ -397,7 +397,7 @@
   function queueSongs(ids) {
     return new Promise((resolve) => {
       const rid = Math.random().toString(36).slice(2);
-      const timer = setTimeout(() => { queueWait.delete(rid); resolve({ ok: false, why: 'YouTube Music did not answer' }); }, 15000);
+      const timer = setTimeout(() => { queueWait.delete(rid); resolve({ ok: false, why: 'YouTube Music did not answer' }); }, 120000);   // (a long file's songs come in parts of 100)
       queueWait.set(rid, { resolve, timer });
       post({ type: 'queue-songs', ids, rid });
     });
@@ -496,8 +496,8 @@
       // Next at once, before any check saw it after the playing one; phone 89ef0de, 2026-12-09. A new
       // playlist, a radio or a song picked elsewhere leaves none of ours after it)
       const ours = (id) => bmk.written.has(id) || bmk.after.has(id) || bmk.theirs.has(id);
-      const own = ours(n.current) || n.ids.slice(n.index + 1).some((id) => bmk.written.has(id));
-      if (!own || (n.playing && !n.ids.includes(n.playing))) { bmEnd('the queue was replaced'); return; }
+      const own = (q) => (ours(q.current) || q.ids.slice(q.index + 1).some((id) => bmk.written.has(id))) && !(q.playing && !q.ids.includes(q.playing));
+      if (!own(n)) { bmEnd('the queue was replaced'); return; }
       if (!bmk.written.has(n.current)) bmk.theirs.add(n.current);
       bmk.after = new Set(n.ids.slice(n.index + 1));
       if (n.ids.length - 1 - n.index > BM_LEFT) return;
@@ -505,6 +505,18 @@
       bmTell();
       ({ ids } = await bmNextBlock(n.ids[n.ids.length - 1]));
       if (!bmk.active) return;
+      // the block took its time (Apple's lookups, 10-30 s): rule 9.4, a mix that began meanwhile is waited out,
+      // and rule 9.6, the queue is read again, so a playlist picked or Shuffle turned on meanwhile gets none of
+      // the old one's songs (audit 2026-12-16). The block goes back to the pool and the next check draws again.
+      const later = (why) => { bmk.pool.push(...ids); ids = null; log('Best Mix: the block waits:', why); };
+      if (live) { later('a mix is playing'); return; }
+      const n2 = await askPage({ type: 'queue-now' });
+      if (!bmk.active) return;
+      if (!n2.ok) { later('the queue could not be read'); return; }
+      if (n2.shuffle) { bmEnd('Shuffle is on'); return; }
+      if (!own(n2)) { bmEnd('the queue was replaced'); return; }
+      if (live) { later('a mix is playing'); return; }
+      if (n2.ids[n2.ids.length - 1] !== n.ids[n.ids.length - 1]) { later('the queue changed'); return; }
       const w = await askPage({ type: 'queue-append', ids }, 60000);
       if (!w.ok) { bmEnd('the next block could not be added (' + w.why + ')'); return; }
       // rule 9.4: only the songs now in the queue count as written; the rest go back to the pool. A read
@@ -571,19 +583,24 @@
     if (!bmk.active) return { ok: false, why: 'Best Mix is not running' };
     if (bmk.busy) return { ok: false, why: 'Best Mix is sorting' };
     if (live) return { ok: false, why: 'a mix is playing' };
-    const n = await askPage({ type: 'queue-now' });
-    if (!n.ok) return { ok: false, why: n.why };
-    const after = n.ids.slice(n.index + 1);
-    const keep = new Set([...bmk.pool, ...after.filter((id) => bmk.written.has(id))]);
-    const theirs = after.filter((id) => !bmk.written.has(id));   // songs the listener added stay, after them
-    const ids = [...bmk.playlist.filter((id) => keep.has(id) && id !== n.current), ...theirs];
-    bmEnd('Restore order');
-    const w = await askPage({ type: 'queue-own', ids: [n.current, ...ids] }, 120000);
-    if (!w.ok) return { ok: false, why: w.why };
-    bmk.note = '';
-    bmFirst(ids[0]);
-    bmTell();
-    return { ok: true, text: `Best Mix: the playlist's order is back (${ids.length} songs after this one)` };
+    // busy while it writes: no block appended, no Best Mix order pressed meanwhile; Best Mix ends only once the
+    // order is back, so a write that fails leaves Restore there to press again (audit 2026-12-16)
+    bmk.busy = true; bmTell();
+    try {
+      const n = await askPage({ type: 'queue-now' });
+      if (!n.ok) return { ok: false, why: n.why };
+      if (live) return { ok: false, why: 'a mix is playing' };
+      const after = n.ids.slice(n.index + 1);
+      const keep = new Set([...bmk.pool, ...after.filter((id) => bmk.written.has(id))]);
+      const theirs = after.filter((id) => !bmk.written.has(id));   // songs the listener added stay, after them
+      const ids = [...bmk.playlist.filter((id) => keep.has(id) && id !== n.current), ...theirs];
+      const w = await askPage({ type: 'queue-own', ids: [n.current, ...ids] }, 120000);
+      if (!w.ok) return { ok: false, why: w.why };
+      bmEnd('Restore order');
+      bmk.note = '';
+      bmFirst(ids[0]);
+      return { ok: true, text: `Best Mix: the playlist's order is back (${ids.length} songs after this one)` };
+    } finally { if (bmk.active) bmk.busy = false; bmTell(); }
   }
 
   // ───────── Analyse the queue (spec/automix/analyse-queue.md) ─────────
@@ -616,8 +633,10 @@
     }
   }
   // rule 5: nothing new starts while a mix plays
+  // (Automix turned off stops it as the button does: rule 6)
+  const aqStopped = () => aq.stop || !window.__viviAutomix?.isEnabled?.();
   async function aqWaitForQuiet() {
-    while (live && !aq.stop) { aq.note = 'waiting for the mix to end'; aqTell(); await aqSleep(1000); }
+    while (live && !aqStopped()) { aq.note = 'waiting for the mix to end'; aqTell(); await aqSleep(1000); }
     aq.note = '';
   }
   async function analyseQueue() {
@@ -625,15 +644,23 @@
     if (!A) return { ok: false, why: 'Automix is not loaded' };
     if (!A.isEnabled()) return { ok: false, why: 'Automix is off' };
     if (aq.running) return { ok: false, why: 'already analysing' };
-    const q = await askPage({ type: 'queue-all' }, 120000);
-    if (!q.ok) return { ok: false, why: q.why };
-    Object.assign(aq, { running: true, stop: false, total: q.ids.length, checked: 0, analysed: 0, saved: 0, failed: 0, tooLong: 0, current: '', note: '' });
+    // running from the press on: a second press while the queue is read (an overview opened again) is refused (rule 6)
+    Object.assign(aq, { running: true, stop: false, total: 0, checked: 0, analysed: 0, saved: 0, failed: 0, tooLong: 0, current: '', note: 'reading the queue' });
+    let q;
+    try { q = await askPage({ type: 'queue-all' }, 120000); } catch (e) { q = { ok: false, why: String(e?.message || e) }; }
+    if (!q.ok || aqStopped()) {
+      const why = !q.ok ? q.why : aq.stop ? 'stopped' : 'Automix is off';
+      Object.assign(aq, { running: false, stop: false, note: '' });
+      aqTell();
+      return { ok: false, why };
+    }
+    Object.assign(aq, { total: q.ids.length, note: '' });
     log(`Analyse the queue: ${q.ids.length} songs (${q.fromPlaylist || 0} of them from the rest of the playlist)`);
     aqTell();
     void (async () => {
       try {
         for (const id of q.ids) {
-          if (aq.stop || !A.isEnabled()) break;
+          if (aqStopped()) break;
           aq.current = id;
           // rule 2: a song analysed before is only counted
           const known = A.statusOf(id);
@@ -641,13 +668,13 @@
           const had = await A.saved(id).catch(() => null);
           if (had?.durationSec > 0) { aq.saved++; aq.checked++; aqTell(); continue; }
           await aqWaitForQuiet();
-          if (aq.stop) break;
+          if (aqStopped()) break;
           aqTell();
           const d = await spareDownload(id);
           let s = 'error';
           if (d.state === 'ready') {
             await aqWaitForQuiet();
-            if (aq.stop) break;
+            if (aqStopped()) break;
             s = await aqAnalysed(id);
           } else log('Analyse the queue: download of', id, 'failed:', d.why || d.state);
           if (s === 'done') aq.analysed++; else if (s === 'tooLong') aq.tooLong++; else aq.failed++;
@@ -658,7 +685,7 @@
       } catch (e) {
         log('Analyse the queue stopped:', e?.message || e);
       } finally {
-        const stopped = aq.stop;
+        const stopped = aqStopped();   // (rule 7: turned off is "Analysis stopped" too)
         Object.assign(aq, { running: false, stop: false, current: '', note: stopped ? 'stopped' : 'finished' });
         log(`Analyse the queue ${aq.note}: ${aq.checked} of ${aq.total} checked, ${aq.analysed} analysed now, ${aq.saved} had been before, ${aq.failed} failed, ${aq.tooLong} too long`);
         aqTell();
@@ -1285,6 +1312,7 @@
       // the player's volume `base` was measured at, and the level since (the slider moved: k = volume / volRef)
       volRef: v.volume || 1, k: 1, deckBase: base, inBase: base, uvolRef: st.uvol > 0 ? st.uvol : 0,
       aPos: p.start + idxT / sr - st.off,   // old song's position (s) at T, for the lyrics
+      vRate: sA,   // the old song's <video> rate (its playlist speed): song seconds a second, till Next
       T, askedAt: 0, playedAt: 0, newId: '', newAt: 0, mixEnd: 0,
       tailEnd: T + (p.buf.duration - idxT / sr),
     };
@@ -1318,7 +1346,7 @@
       // the loop mix: the player moves on at the mix's midpoint (the web player's handoff),
       // in time to be held before it takes over, and before the old song's video runs out
       me.loopX = window.__viviAutomix.loopSchedule(mix.loop, me.t0);
-      const oldEnd = T + (st.dur - me.aPos);
+      const oldEnd = T + (st.dur - me.aPos) / sA;   // (the video runs at its playlist speed)
       me.askAt = Math.max(T + SWITCH, Math.min(me.loopX.handoffAt, me.loopX.elementAt - 1.5 - NEXT_LEAD, oldEnd - 1.5));
     } else if (mix && !mix.fallback) {
       // a blend with the next song on the incoming deck: the player moves on at its midpoint
@@ -1331,7 +1359,7 @@
       if (D >= 0.5 && me.t0 > T + 0.3 && inDeckFits(g, mix, D)) {
         me.inDeck = true;
         me.D = D;
-        const oldEnd = T + (st.dur - me.aPos);
+        const oldEnd = T + (st.dur - me.aPos) / sA;
         me.askAt = Math.max(T + SWITCH, Math.min(me.t0 + D / 2, me.t0 + D - 1.5 - NEXT_LEAD, oldEnd - 1.5));
       }
     }
@@ -3166,7 +3194,10 @@
     if (Math.abs(want / (was || 1e-6) - 1) < 0.03) return;   // already there
     const what = which === 'loop' ? 'loop' : 'incoming';
     const addon = which === 'loop' ? !!loopPrep.inAddon : !!inPrep.addon;
-    const rec = addon ? readyRec(st?.id) : null, recDb = rec ? rec.lvl?.wantDb ?? rec.gainDb : 0;   // (wantDb: before the boost cap)
+    // an addon's copy is on the deck at its level already (addonSamples: rec.k, gainDb): the ceiling allows only what
+    // its boost cap left out (wantDb - gainDb), not gainDb a second time (audit 2026-12-16: with a fit of +8 dB the
+    // ceiling stood 9 dB over the player)
+    const rec = addon ? readyRec(st?.id) : null, recDb = rec ? Math.max(0, (rec.lvl?.wantDb ?? rec.gainDb) - rec.gainDb) : 0;
     const ceiling = pmax * (addon && !Number.isFinite(recDb) ? 4 : 10 ** ((recDb + LEVEL_OVER_DB) / 20));
     if (want > ceiling) { log(`automix: ${what} deck level kept at ${was.toFixed(2)}: x${want.toFixed(2)} would play the ${addon ? "addon's" : "YouTube's"} copy louder than the player can be (at most x${ceiling.toFixed(2)}), a reading of two different moments`); return; }
     p.cancelScheduledValues(now); p.setValueAtTime(p.value, now); p.linearRampToValueAtTime(want, by);
@@ -3244,7 +3275,8 @@
         // the user's changes meanwhile (the player shows the old song until the mix's midpoint)
         if (st.rep) { abortLive('repeat one turned on'); return; }
         if (live.mix && st.next && st.next !== live.mix.nextId) { abortLive('the queue changed before the mix'); return; }
-        if (Math.abs(v.currentTime - (st.off || 0) - (live.aPos + (now - live.T))) > 3) { abortLive('seeked before the mix'); return; }
+        // (the video plays on at A's playlist speed: counted at x1, x1.06 was 3 s off in 55 s, a seek; audit 2026-12-16)
+        if (Math.abs(v.currentTime - (st.off || 0) - (live.aPos + (now - live.T) * (live.vRate || 1))) > 3) { abortLive('seeked before the mix'); return; }
         if (now >= live.askAt) askNext(live);
         return;
       }
@@ -3652,6 +3684,9 @@
     const eligible = !v.paused && (Math.abs(v.playbackRate - want) < 1e-3 || gliding) && !st.ad && !st.rep
       && st.dur >= Math.max(30, N * 2 + 8) && st.id && st.id !== failedId
       && st.next !== st.id;   // playback.md "The queue during a mix" rule 6: never mixed into itself (repeat all, one song)
+    // a song that came in paused (opened paused, Firefox's autoplay block) is this tick's song for the paused plan too:
+    // without it the overview said "Planning the mix…" until it played (editor.md §9 rule 5; audit 2026-12-16)
+    if (!eligible && v.paused && !st.ad && st.id && amx.id !== st.id && window.__viviAutomix?.isEnabled()) amx = { id: st.id, state: 'idle', plan: null };
     if (!eligible && v.paused && !st.ad && amx.id === st.id && amx.state === 'idle' && userAutoAdvance && window.__viviAutomix?.isEnabled() && st.id !== failedId && st.next !== st.id) pausedPlan(g, v);
     if (!eligible) { if (remaining0(v) < N + PREP_LEAD && !tick[st.id]) { tick[st.id] = 1; log('not eligible:', { paused: v.paused, rate: v.playbackRate, ad: st.ad, repeatOne: st.rep, dur: st.dur, id: st.id, failed: st.id === failedId }); } return; }
 

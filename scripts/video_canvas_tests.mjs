@@ -215,6 +215,21 @@ const flat = (v) => new Array(W * H).fill(v);
     waits[1]('new'); await second; waits[0]('old'); await first;
     check('the lyrics canvas: an older look-up\'s reply never shows over the newer one', set.join() === 'new', set.join());
   }
+  {
+    // (audit 2026-12-16, canvas.md §13 rule 1) Canvas switched off while a look-up was out (setLyricsCanvas(null),
+    // no new look-up): its reply never shows
+    const placed = [], waits = [];
+    const ctx = vm.createContext({ songOrder: () => ['video'], canvasSet: { on: ['video'] }, songOff: () => ({}), C: { trackKey: () => 'k' }, canvasPlacement: 'side',
+      placeLyricsCanvas: () => placed.push(ctx.lyricsCanvasUrlNow()), log() {}, warn() {}, chrome: {}, P: {},
+      document: { getElementById: () => null, documentElement: { classList: { remove() {} } } },
+      window: { __viviVideoCanvas: () => new Promise((r) => waits.push(r)) } });
+    vm.runInContext('let lyricsCanvasUrl = null; const LYRICS_CANVAS_ID = "x";' + cp.slice(cp.indexOf('  let lyricsCanvasGen'), cp.indexOf('  P.setLyricsCanvas = setLyricsCanvas;'))
+      + ';globalThis.f = fetchLyricsCanvas; globalThis.set = setLyricsCanvas; globalThis.lyricsCanvasUrlNow = () => lyricsCanvasUrl;', ctx);
+    const out = ctx.f({ videoId: 's1' }, 'k');
+    ctx.set(null);
+    waits[0]('late'); await out;
+    check('the lyrics canvas: switched off while a look-up was out, its reply never shows', placed.length === 0, placed);
+  }
   check('the Canvas menu: each source behind its master switch', /const masterOn = \{ video: set\.canvasOn && videoOn, spotify: set\.canvasOn, apple: set\.appleOn \};\n\s+const firstOn = [^\n]*\.find\(\(n\) => masterOn\[n\] && /.test(menu));
   // the page's fetch relay: https only, no redirect, 15 s, 8 MB
   const relay = src('src/plus/video-canvas.js');

@@ -212,7 +212,9 @@
     let r = await ask({ type: 'VIVI_ADDONS_FETCH', ticket: s.ticket });
     // the background was suspended since OPEN and its tickets went with it, or the browser let the
     // cached copy go (the cache has forgotten it): search and open again, once
-    if (r.none === 'ticket expired' || r.none === 'not opened' || r.none === 'the cached file is gone') {
+    // (not while a better copy is staged over a playing one, 8.6: a fresh OPEN would answer the playing
+    // copy again and restart its deck; the upgrade fails instead and the playing copy stays, keepCopy)
+    if (!s.prev && (r.none === 'ticket expired' || r.none === 'not opened' || r.none === 'the cached file is gone')) {
       Object.assign(s, { state: 'looking', find: null, open: null, ticket: null });
       const again = await openFor(id);
       if (again?.state === 'ready') r = await ask({ type: 'VIVI_ADDONS_FETCH', ticket: again.ticket });
@@ -221,7 +223,12 @@
     return { bytes: r.bytes, mime: r.mime };
   }
   // what happened to the song after OPEN: 'fitting', 'playing' (with offset and gain), or why not
-  function note(id, patch) { const s = songs.get(id); if (s) Object.assign(s, patch); show(); }
+  // (the better copy plays, or hands back: the copy kept aside is done with, and its badge with it)
+  function note(id, patch) {
+    const s = songs.get(id);
+    if (s) { Object.assign(s, patch); if (['playing', 'handed back'].includes(patch?.play?.state)) s.prev = null; }
+    show();
+  }
   // the playing song's addon state on <html data-vivi-addons> (names and hosts only), for the tests:
   // only where storage.local viviDebug is set (the test Firefox), as YouTube's page can read it
   let debug = false;
@@ -263,7 +270,9 @@
   }
   function badgeOf(id, st) {
     // a better copy being fetched and fitted (8.6): the copy playing meanwhile keeps its badge
-    const playing = st.play?.state === 'playing' && st.stream ? st : !st.play && st.prev?.play?.state === 'playing' && st.prev.stream ? st.prev : null;
+    // (crossfade.js readies it as 'starting', 'fetching', 'fitting': the playing copy's badge all along)
+    const readying = !st.play || ['starting', 'fetching', 'fitting'].includes(st.play.state);
+    const playing = st.play?.state === 'playing' && st.stream ? st : readying && st.prev?.play?.state === 'playing' && st.prev.stream ? st.prev : null;
     if (playing) {
       const q = quality(playing);
       known.delete(id); known.set(id, q);
