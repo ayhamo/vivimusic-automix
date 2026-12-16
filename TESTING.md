@@ -88,9 +88,13 @@ Automix on, bars **Auto**. Use dance/pop tracks; seek to ~70 s before the end so
 - [ ] 7.7 First analysis after opening the page can take ~15 s; later ones are faster. If the HUD says `analysis too slow`, note the song.
 - [ ] 7.8 Automix version → **Automix v2 (test)**: pairs close in tempo still blend; a pair that can't blend gets a drop-in, a muffle, an echo out or a hand-over (the overview's header names it). No mix is louder than the songs (the limiter holds the peaks).
 - [ ] 7.9 Overview (the Automix button in the player bar, or click the toast): both songs, the waveforms, the volume curves and a playhead. A preset (Fade, Rise, Wave…) re-plans the pair at once; Custom shows the lanes, and a lane's Draw lets you draw its curve (Undo, Repeat).
-- [ ] 7.10 Beat match (Auto / Sync / Glide / Off), Length and Window (A/B ±10 ms, B in after N s) change the plan; ▶ Preview jumps to just before the mix; Lock keeps the edit; Reset to Auto clears it.
+- [ ] 7.10 Beat match (Auto / Sync / Glide / Off), Length and Window (A/B ±10 ms, B in after N s) change the plan; ▶ Preview jumps to just before the mix; Lock marks the edit. Reset to Auto clears it. Paused, an edit is planned at once and Preview jumps to it.
 - [ ] 7.11 The progress row under the drawing shows what is being prepared; paused, it doesn't keep a busy bar moving.
 - [ ] 7.12 Mix files: Export this pair, then Reset to Auto, then Import… that file: the edit comes back. Import a file from `spec/automix/mixes/`, then Play these mixes: its songs queue in order and mix as saved.
+- [ ] 7.13 Auto's tools (Automix v2, no saved edit for the pair): the overview names the tools Auto picked (an effect, a loop, a cue jump or a preset lane) and plays what it draws. Stereo Love → Midnight Sun is the reference pair.
+- [ ] 7.14 Apple Music's analysis on: a song Apple Music has is analysed in about 5 s, not 20-30 s. Turned off, every song uses the models again.
+- [ ] 7.15 Best Mix order (overview, 10+ songs in the queue): the songs after the playing one are reordered and more are added in blocks as it plays. Restore order puts the rest back in playlist order. Neither button works during a mix.
+- [ ] 7.16 Analyse the queue (overview): the songs are downloaded and analysed one at a time with a count. Stop lets the song in progress finish, and a second run skips the songs already analysed.
 
 ## 7b. Addons
 
