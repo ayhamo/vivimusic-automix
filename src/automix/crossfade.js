@@ -2034,6 +2034,7 @@
     log(`automix: loop mix, ${m.loop.totalBars} bars (${D.toFixed(1)} s), starting in ${(t0 - now).toFixed(2)} s; the player moves on in ${(live.askAt - now).toFixed(2)} s and takes over at ${x.elementTrackTime.toFixed(2)} s of the new song`);
     live.mixStart = t0;
     live.mixEnd = x.elementAt + 0.15;
+    live.winEnd = x.elementAt;
     live.beatTimes = x.beatTimes;
     live.handoffAt = x.handoffAt;
   }
@@ -2447,6 +2448,7 @@
     ];
     live.mixStart = t0;
     live.mixEnd = t0 + D;
+    live.winEnd = t0 + D;   // the window's end: the mix is over there for the listener (mixShown)
     live.beatSec = style !== 'crossfade' && m.bpm > 0 ? 60 / m.bpm : 0;
   }
 
@@ -3414,7 +3416,7 @@
     // (a loop mix runs before its phase turns to 'mixing': the player shows the old song until its midpoint)
     if (!live || !live.mixEnd || !g) return null;
     const now = g.ctx.currentTime;
-    if (now < live.mixStart || now > live.mixEnd) return null;
+    if (now < live.mixStart || now > Math.min(live.mixEnd, live.winEnd ?? Infinity)) return null;
     const bt = live.beatTimes;
     if (bt?.length > 1) {
       let k = 0;
@@ -3518,6 +3520,63 @@
     }
   }
 
+  // The mix of the playing song into the next one as the tick plans it (pos: the playing song's second):
+  // { p, from, to, lp, loopPending }, or null for No transition. Also asked while paused (pausedPlan).
+  const A0 = () => window.__viviAutomix;
+  function planNow(g, pos) {
+    const A = A0();
+    const from = A.get(st.id), to = st.next ? A.get(st.next) : null;
+    const pairKey = st.id + '>' + (st.next || '');
+    // (an editor override, or a pick from before the editor: automix.js migratePick)
+    const pick = A.migratePick(pairPicks[pairKey] || null);
+    // No transition (editor.md §2): no mix and no crossfade, the next song starts when this one ends
+    if (pick?.preset === 'none') return null;
+    const loopPicked = pick?.preset === 'loop';
+    // each song's playlist speed (spotify-mixes.md rule 10); the loop mix has its own tempo: none then
+    const speed = { out: speedOf(st.id), in: st.next ? A.songSpeed(st.next, st.id, null, (k) => pairPicks[k] || null) : 1 };
+    const noLoop = (!!pick && !loopPicked) || off1(speed.out) || off1(speed.in);
+    const planArgs = { fromId: st.id, toId: st.next, from, to, durationSec: st.dur, pos, earliest: pos + HAND_LEAD + 0.5, pick: noLoop && !loopPicked ? pick : null, fadeSec: seconds(), speed };
+    let p = A.plan(planArgs);
+    p.nextId = st.next || '';
+    // The loop mix (the third app AutoDJ): prepared in the background as soon as
+    // both songs are analysed, so the status shows it from the start; when
+    // it found bars to loop, it is the mix. (Its bars are searched in the
+    // song's last OUT_SEARCH_SEC, so preparing early picks the same loop.)
+    // (a blend, filter mix or fade picked in the overview: no loop mix for this pair)
+    if (st.next && from && to && loopPrep.key !== pairKey && !noLoop) prepareLoopMix(g, st.id, st.next, pos);
+    const loopPending = !noLoop && loopPrep.key === pairKey && loopPrep.state === 'loading';
+    const lp = !noLoop && loopPrep.key === pairKey && loopPrep.state === 'ready' ? loopPrep : null;
+    // (Automix v2 scores the loop against the blend: automix.js loopOrBlend)
+    const lpPick = lp ? (loopPicked ? { loop: !lp.plan.none, why: 'Loop picked for these two' } : A.loopOrBlend(p, lp.plan)) : null;
+    if (lp && lpPick.why && loopChoiceLogged !== pairKey) { loopChoiceLogged = pairKey; log(`automix: ${lpPick.loop ? 'loop mix' : 'blend'} chosen (${lpPick.why})`); }
+    if (lp && lpPick.loop && lp.plan.out.loop[0] > pos + HAND_LEAD + 1) {
+      const x = A.loopSchedule(lp.plan, 0);
+      // (the loop decks do the tempo: none of the blend's speed-up of the playing song)
+      p = { ...p, style: 'loop', loop: lp.plan, fallback: false, reason: '', outRate: 1, rampBeats: 0, rampSongSec: 0,
+        mixOutTrackTime: lp.plan.out.loop[0], durationSec: x.elementAt,
+        mixInTrackTime: x.elementTrackTime, rate: 1, bars: lp.plan.totalBars, bpm: lp.plan.out.bpm, inBpm: lp.plan.in.bpm, nextId: st.next };
+    }
+    // Automix v2, Auto's blend and not the loop mix (decided on the usual blend's numbers): the curator
+    // blend, placed as Spotify's playlist editors place theirs (analysis-cases.md "The curator blend";
+    // the planner falls back to the usual blend where it doesn't fit)
+    if (A.getVersion() === 3 && p.style === 'blend' && !p.shape && !loopPending && !(lp && lpPick.loop)) {
+      const k = A.plan({ ...planArgs, curator: true });
+      if (k.curator) { k.nextId = p.nextId; p = k; }
+    }
+    return { p, from, to, lp, loopPending };
+  }
+  // Paused before the mix (editor.md §1): an edit in the overview is planned at once, as it is in play, so
+  // the overview shows it (the user, 2026-12-15, "these buttons do not work?": a nudge, a preset or a lane
+  // picked while paused showed nothing until the song played on). Nothing is asked for or handed over.
+  let pausedSig = '';
+  function pausedPlan(g, v) {
+    const A = A0(), pos = v.currentTime - st.off, key = st.id + '>' + (st.next || '');
+    const sig = [key, JSON.stringify(pairPicks[key] || null), pos.toFixed(2), !!A.get(st.id), !!(st.next && A.get(st.next)), loopPrep.key === key ? loopPrep.state : ''].join('|');
+    if (sig === pausedSig) return;
+    pausedSig = sig;
+    amx.plan = planNow(g, pos)?.p || null;
+  }
+
   // ───────── main tick ─────────
   setInterval(() => {
     const g = graph();
@@ -3572,6 +3631,7 @@
     const eligible = !v.paused && (Math.abs(v.playbackRate - want) < 1e-3 || gliding) && !st.ad && !st.rep
       && st.dur >= Math.max(30, N * 2 + 8) && st.id && st.id !== failedId
       && st.next !== st.id;   // playback.md "The queue during a mix" rule 6: never mixed into itself (repeat all, one song)
+    if (!eligible && v.paused && !st.ad && amx.id === st.id && amx.state === 'idle' && userAutoAdvance && window.__viviAutomix?.isEnabled() && st.id !== failedId && st.next !== st.id) pausedPlan(g, v);
     if (!eligible) { if (remaining0(v) < N + PREP_LEAD && !tick[st.id]) { tick[st.id] = 1; log('not eligible:', { paused: v.paused, rate: v.playbackRate, ad: st.ad, repeatOne: st.rep, dur: st.dur, id: st.id, failed: st.id === failedId }); } return; }
 
     if (!userAutoAdvance) return;
@@ -3609,44 +3669,9 @@
       if (amx.state === 'idle') {
         // Planned afresh each tick until the outro is asked for: it follows
         // seeks, a queue change and analyses as they land.
-        const from = A.get(st.id), to = st.next ? A.get(st.next) : null;
-        const pairKey = st.id + '>' + (st.next || '');
-        // (an editor override, or a pick from before the editor: automix.js migratePick)
-        const pick = A.migratePick(pairPicks[pairKey] || null);
-        // No transition (editor.md §2): no mix and no crossfade, the next song starts when this one ends
-        if (pick?.preset === 'none') { amx.plan = null; return; }
-        const loopPicked = pick?.preset === 'loop';
-        // each song's playlist speed (spotify-mixes.md rule 10); the loop mix has its own tempo: none then
-        const speed = { out: speedOf(st.id), in: st.next ? A.songSpeed(st.next, st.id, null, (k) => pairPicks[k] || null) : 1 };
-        const noLoop = (!!pick && !loopPicked) || off1(speed.out) || off1(speed.in);
-        const planArgs = { fromId: st.id, toId: st.next, from, to, durationSec: st.dur, pos, earliest: pos + HAND_LEAD + 0.5, pick: noLoop && !loopPicked ? pick : null, fadeSec: seconds(), speed };
-        let p = A.plan(planArgs);
-        p.nextId = st.next || '';
-        // The loop mix (the third app AutoDJ): prepared in the background as soon as
-        // both songs are analysed, so the status shows it from the start; when
-        // it found bars to loop, it is the mix. (Its bars are searched in the
-        // song's last OUT_SEARCH_SEC, so preparing early picks the same loop.)
-        // (a blend, filter mix or fade picked in the overview: no loop mix for this pair)
-        if (st.next && from && to && loopPrep.key !== pairKey && !noLoop) prepareLoopMix(g, st.id, st.next, pos);
-        const loopPending = !noLoop && loopPrep.key === pairKey && loopPrep.state === 'loading';
-        const lp = !noLoop && loopPrep.key === pairKey && loopPrep.state === 'ready' ? loopPrep : null;
-        // (Automix v2 scores the loop against the blend: automix.js loopOrBlend)
-        const lpPick = lp ? (loopPicked ? { loop: !lp.plan.none, why: 'Loop picked for these two' } : A.loopOrBlend(p, lp.plan)) : null;
-        if (lp && lpPick.why && loopChoiceLogged !== pairKey) { loopChoiceLogged = pairKey; log(`automix: ${lpPick.loop ? 'loop mix' : 'blend'} chosen (${lpPick.why})`); }
-        if (lp && lpPick.loop && lp.plan.out.loop[0] > pos + HAND_LEAD + 1) {
-          const x = A.loopSchedule(lp.plan, 0);
-          // (the loop decks do the tempo: none of the blend's speed-up of the playing song)
-          p = { ...p, style: 'loop', loop: lp.plan, fallback: false, reason: '', outRate: 1, rampBeats: 0, rampSongSec: 0,
-            mixOutTrackTime: lp.plan.out.loop[0], durationSec: x.elementAt,
-            mixInTrackTime: x.elementTrackTime, rate: 1, bars: lp.plan.totalBars, bpm: lp.plan.out.bpm, inBpm: lp.plan.in.bpm, nextId: st.next };
-        }
-        // Automix v2, Auto's blend and not the loop mix (decided on the usual blend's numbers): the curator
-        // blend, placed as Spotify's playlist editors place theirs (analysis-cases.md "The curator blend";
-        // the planner falls back to the usual blend where it doesn't fit)
-        if (A.getVersion() === 3 && p.style === 'blend' && !p.shape && !loopPending && !(lp && lpPick.loop)) {
-          const k = A.plan({ ...planArgs, curator: true });
-          if (k.curator) { k.nextId = p.nextId; p = k; }
-        }
+        const r = planNow(g, pos);
+        if (!r) { amx.plan = null; return; }
+        const { p, from, to, lp, loopPending } = r;
         amx.plan = p;
         // a blend: the next song's part of it is put on the incoming deck meanwhile
         if (p.style !== 'loop' && !p.fallback && !loopPending && to) prepareInDeck(g, p, pos);
@@ -3782,8 +3807,17 @@
     return true;
   }
 
+  // The mix as the listener has it: over at the window's end (editor.md §6 "Where A ends"), though the
+  // incoming deck may play B on until the player takes it over, unheard (the glide's end and GLIDE_EAR_SEC
+  // matched by ear, blendTakeOver). Until 2026-12-15 the bar's "Mixing" and the overview's mix ran on to
+  // that take-over: past the window by B's glide back (Sync's 5% at 0.5% a second: 10 s) plus 3 s (the user: "once its out of automix window, its done").
+  function mixShown() {
+    const g = graph();
+    return live && !(live.phase === 'mixing' && live.winEnd != null && g && g.ctx.currentTime >= live.winEnd) ? live : null;
+  }
   function overviewSnapshot() {
     const g = graph(), A = window.__viviAutomix;
+    const live = mixShown();   // (the overview: no mix once its window is over)
     if (!A?.isEnabled()) return { why: 'Automix is off' };
     if (!st?.id) return { why: 'Nothing is playing' };
     const m = live?.mix || (amx.id === st.id && amx.state !== 'off' ? amx.plan : null);
