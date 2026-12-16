@@ -141,7 +141,7 @@ test('BitChord PBK-04: a song the queue plays next after itself (repeat all, one
 });
 
 test('Level match (2026-12-01): a reading louder than the player can be is dropped (x1.00 -> x2.22 on gmN6PdloyGQ)', () => {
-  const run = ({ player, deck, addon = false, recDb = null, uvol, base, inBase = 1 }) => {
+  const run = ({ player, deck, addon = false, recDb = null, wantDb = recDb, uvol, base, inBase = 1 }) => {
     const ramps = [], logs = [];
     const fill = (v) => ({ fftSize: 16384, getFloatTimeDomainData: (a) => a.fill(v) });
     const L = { inBase, k: 1, muted: false, base };
@@ -149,7 +149,7 @@ test('Level match (2026-12-01): a reading louder than the player can be is dropp
       live: L, st: { id: 'b', ad: false, uvol }, tap: fill(player), inTap: fill(deck), loopDecks: null, deckOut: null,
       inBus: { gain: { value: 1, cancelScheduledValues() {}, setValueAtTime() {}, linearRampToValueAtTime: (v) => ramps.push(v) } },
       graph: () => ({ ctx: { currentTime: 10, sampleRate: 48000 }, video: { seeking: false, paused: false } }),
-      loopPrep: {}, inPrep: { addon }, readyRec: () => (recDb == null ? null : { gainDb: recDb, lvl: { wantDb: recDb } }),
+      loopPrep: {}, inPrep: { addon }, readyRec: () => (recDb == null ? null : { gainDb: recDb, lvl: { wantDb } }),
       rms: (a) => Math.sqrt(a.reduce((s, x) => s + x * x, 0) / a.length), clamp: (x, lo, hi) => Math.min(hi, Math.max(lo, x)),
       log: (...a) => logs.push(a.join(' ')),
     });
@@ -162,9 +162,14 @@ test('Level match (2026-12-01): a reading louder than the player can be is dropp
   assert.deepEqual(bad.ramps, [], 'x2.22 on YouTube\'s copy: kept');
   assert.match(bad.logs.join(), /kept at 1\.00: x2\.22 would play the YouTube's copy louder/);
   assert.equal(run({ player: 0.27, deck: 0.25 }).ramps.length, 1, '+0.7 dB: within a decoder\'s difference');
-  // an addon's copy 8 dB quieter than YouTube's (its fit): x2.22 is a level there
-  assert.equal(run({ player: 0.555, deck: 0.25, addon: true, recDb: 8 }).ramps.length, 1);
+  // an addon's copy: the deck plays it at its fit's level already (addonSamples, rec.k), so the ceiling is x1 + 1 dB
+  // as for YouTube's, whatever the fit (audit 2026-12-16: +8 dB of fit had let x2.22 through, 9 dB over the player)
+  assert.deepEqual(run({ player: 0.555, deck: 0.25, addon: true, recDb: 8 }).ramps, [], 'x2.22 on a +8 dB fit: kept');
   assert.deepEqual(run({ player: 0.555, deck: 0.25, addon: true, recDb: 0 }).ramps, []);
+  assert.equal(run({ player: 0.27, deck: 0.25, addon: true, recDb: -8 }).ramps.length, 1, 'a cut fit: +0.7 dB still matched (the old ceiling, -7 dB, refused it)');
+  // a boost the cap cut short (+8 wanted, +6 played): the 2 dB left out may still come from the match
+  assert.equal(run({ player: 0.325, deck: 0.25, addon: true, recDb: 6, wantDb: 8 }).ramps.length, 1, 'x1.3 within the 2 dB the cap left out');
+  assert.deepEqual(run({ player: 0.555, deck: 0.25, addon: true, recDb: 6, wantDb: 8 }).ramps, []);
   // 2026-12-02, volume 3 (Talking Body -> Heartbeat): the player's output carries its volume (base 0.03), so it
   // is at most x0.03 of the raw copy; 0.03 -> 0.05 came from the floor of 0.05 (and a ceiling of x1) and Heartbeat fell 6 dB at the take-over
   const v3 = run({ player: 0.0125, deck: 0.25, uvol: 3, base: 0.03, inBase: 0.03 });
@@ -236,10 +241,11 @@ test('Analyse the queue (2026-12-02), rule 1: the playing song, the queue after 
 
 test('Analyse the queue (2026-12-02), rules 2-6: skips saved songs, one download at a time in its own slot, waits out a mix, stops', async () => {
   const block = between(xf, '  const AQ_GAP_MS', '\n  // Whole-song downloads');
-  const make = (ids) => {
+  const make = (ids, { read = null } = {}) => {
     const posts = [], status = new Map();
     const A = {
-      isEnabled: () => true,
+      on: true,
+      isEnabled: () => A.on,
       statusOf: (id) => status.get(id) ?? null,
       saved: async (id) => (id === 'saved' ? { durationSec: 200 } : null),
       request: (id) => { status.set(id, 'analyzing'); setImmediate(() => status.set(id, id === 'bad' ? 'error' : 'done')); },
@@ -249,13 +255,13 @@ test('Analyse the queue (2026-12-02), rules 2-6: skips saved songs, one download
       window: { __viviAutomix: A }, live: null, log: () => {}, setImmediate,
       // (no real waits: the long timers, the time-outs, never fire)
       setTimeout: (f, ms) => (ms >= 60000 ? 0 : setTimeout(f, 0)), clearTimeout: () => {},
-      askPage: async () => ({ ok: true, ids, fromPlaylist: 0 }),
+      askPage: async () => { await read; return { ok: true, ids, fromPlaylist: 0 }; },
       post: (m) => { posts.push({ ...m, live: !!ctx.live }); setImmediate(() => ctx.spareWaits.get(m.id)?.({ id: m.id, state: m.id === 'gone' ? 'failed' : 'ready' })); },
       Date, Object, Set, Map, Promise,
     });
     vm.runInContext(block + '\nthis.analyseQueue = analyseQueue; this.aq = aq; this.spareWaits = spareWaits;'
       + ' this.stopIt = () => { aq.stop = true; }; this.listen = (f) => aqListeners.add(f);', ctx);
-    return { ctx, posts };
+    return { ctx, posts, A };
   };
   const finished = (ctx) => new Promise((resolve) => ctx.listen((s) => { if (!s.running) resolve(s); }));
 
@@ -284,6 +290,34 @@ test('Analyse the queue (2026-12-02), rules 2-6: skips saved songs, one download
   assert.equal(t.note, 'stopped');
   assert.ok(two.posts.length <= 1, 'nothing new after a stop');
   assert.equal((await two.ctx.analyseQueue()).ok, true, 'a new run can start after a stop');
+
+  // audit 2026-12-16, rule 6: one run from the press on (a second press while a long playlist is read: an
+  // overview opened again), and Automix turned off is a stop: "Analysis stopped" (rule 7)
+  let open;
+  const three = make(['y1', 'y2'], { read: new Promise((r) => { open = r; }) });
+  const first = three.ctx.analyseQueue();
+  assert.equal(three.ctx.aq.running, true, 'running while the queue is read');
+  assert.deepEqual({ ...(await three.ctx.analyseQueue()) }, { ok: false, why: 'already analysing' });
+  const end3 = finished(three.ctx);
+  open();
+  assert.equal((await first).ok, true);
+  assert.equal((await end3).checked, 2);
+  assert.equal(three.posts.length, 2, 'one run: each song asked for once');
+  const four = make(['z1', 'z2', 'z3']);
+  const end4 = finished(four.ctx);
+  await four.ctx.analyseQueue();
+  four.A.on = false;
+  const t4 = await end4;
+  assert.equal(t4.note, 'stopped', 'Automix turned off: "Analysis stopped", not "Queue analysed"');
+  assert.ok(t4.checked < 3);
+  let open5;
+  const five = make(['w1'], { read: new Promise((r) => { open5 = r; }) });
+  const p5 = five.ctx.analyseQueue();
+  five.ctx.stopIt();
+  open5();
+  assert.equal((await p5).ok, false, 'stopped while the queue was read: no run');
+  assert.equal(five.ctx.aq.running, false);
+  assert.equal(five.posts.length, 0);
 });
 
 test("Best Mix keeps going (2026-12-02), rule 9.5: YouTube Music's own top-ups are off before a queue of ours is written", async () => {
@@ -340,14 +374,17 @@ test('Best Mix keeps going (2026-12-02), rules 9.1-9.6: blocks drawn from the wh
     const fake = { ids: [], index: 0, shuffle: false, playing: '' };
     const asks = [], wanted = [];
     const ctx = vm.createContext({
-      window: { __viviBestMix: BM, __viviAutomix: { saved: async () => null, appleFor: async () => null, plan: () => null, isEnabled: () => true } },
+      window: { __viviBestMix: BM, __viviAutomix: { saved: async () => { fake.duringDraw?.(); fake.duringDraw = null; return null; }, appleFor: async () => null, plan: () => null, isEnabled: () => true } },
       live: null, log: () => {}, Math, Map, Set, Promise, setInterval: () => 1, clearInterval: () => {}, setTimeout: (f) => f(),
       wantSong: (id) => wanted.push(id), songs: new Map(), analyseWhenIn: new Set(),
       askPage: async (m) => {
         asks.push(m.type);
         if (m.type === 'queue-all') return { ok: true, current: 's0', ids: all.slice(), fromPlaylist: 70 };
-        if (m.type === 'queue-own') { fake.ids = m.ids.slice(); fake.index = 0; return { ok: true, n: m.ids.length }; }
-        if (m.type === 'queue-append') { if (fake.drop) return { ok: true, n: 0 }; fake.ids.push(...m.ids); return { ok: true, n: m.ids.length }; }
+        if (m.type === 'queue-own') { fake.duringOwn?.(); if (fake.ownFails) return { ok: false, why: 'another song is playing now' }; fake.ids = m.ids.slice(); fake.index = 0; return { ok: true, n: m.ids.length }; }
+        if (m.type === 'queue-append') {
+          if (fake.failsAfterAppend) { fake.readFails = fake.failsAfterAppend; fake.failsAfterAppend = 0; }
+          if (fake.drop) return { ok: true, n: 0 }; fake.ids.push(...m.ids); return { ok: true, n: m.ids.length };
+        }
         if (m.type === 'queue-now') { if (fake.readFails > 0) { fake.readFails--; return { ok: false, why: 'not ready' }; } return { ok: true, current: fake.ids[fake.index], index: fake.index, ids: fake.ids.slice(), shuffle: fake.shuffle, playing: fake.playing || fake.ids[fake.index] }; }
         return { ok: false, why: 'unexpected ' + m.type };
       },
@@ -457,10 +494,8 @@ test('Best Mix keeps going (2026-12-02), rules 9.1-9.6: blocks drawn from the wh
   const eight = make();
   await eight.ctx.bestMix();
   eight.fake.index = 45;
-  eight.fake.readFails = 0;
-  const pending = eight.ctx.bmCheck();   // (the first queue-now of the check is read normally)
-  eight.fake.readFails = 2;               // ... then both reads after the append fail
-  await pending;
+  eight.fake.failsAfterAppend = 2;        // both reads after the append fail
+  await eight.ctx.bmCheck();
   assert.equal(eight.fake.ids.length, 101, 'the block was appended');
   assert.equal(eight.ctx.state().queued, 100, 'and counts as written: none back in the pool');
   eight.fake.index = 95;
@@ -469,10 +504,57 @@ test('Best Mix keeps going (2026-12-02), rules 9.1-9.6: blocks drawn from the wh
   const nine = make();
   await nine.ctx.bestMix();
   nine.fake.index = 45;
-  const p9 = nine.ctx.bmCheck();
-  nine.fake.readFails = 1;               // one failed read: the retry reads the queue
-  await p9;
+  nine.fake.failsAfterAppend = 1;        // one failed read: the retry reads the queue
+  await nine.ctx.bmCheck();
   assert.equal(nine.ctx.state().queued, 100);
+
+  // audit 2026-12-16 (rule 9.4, 9.6): the block takes its time (Apple's lookups); what happened meanwhile counts
+  const ten = make();
+  await ten.ctx.bestMix();
+  ten.fake.index = 45;
+  ten.fake.duringDraw = () => { ten.ctx.live = {}; };   // a mix begins while the block is drawn
+  await ten.ctx.bmCheck();
+  assert.equal(ten.fake.ids.length, 51, 'nothing added under the mix');
+  assert.equal(ten.ctx.state().queued, 50, 'the block went back to the pool');
+  assert.equal(ten.ctx.state().active, true);
+  ten.ctx.live = null;
+  await ten.ctx.bmCheck();
+  assert.equal(ten.fake.ids.length, 101, 'added once the mix is over');
+  assert.equal(new Set(ten.fake.ids).size, 101, 'none twice');
+  const eleven = make();
+  await eleven.ctx.bestMix();
+  eleven.fake.index = 45;
+  eleven.fake.duringDraw = () => { eleven.fake.ids = ['new1', 'new2', 'new3']; eleven.fake.index = 0; };   // a new playlist picked meanwhile
+  await eleven.ctx.bmCheck();
+  assert.deepEqual([...eleven.fake.ids], ['new1', 'new2', 'new3'], "the new queue gets none of the old playlist's songs");
+  assert.match(eleven.ctx.state().note, /replaced/);
+  const twelve = make();
+  await twelve.ctx.bestMix();
+  twelve.fake.index = 45;
+  twelve.fake.duringDraw = () => { twelve.fake.shuffle = true; };
+  await twelve.ctx.bmCheck();
+  assert.equal(twelve.fake.ids.length, 51);
+  assert.match(twelve.ctx.state().note, /Shuffle/);
+
+  // Restore (rule 9.6, audit 2026-12-16): busy while it writes, and Best Mix ends only once the order is back
+  const thirteen = make();
+  await thirteen.ctx.bestMix();
+  thirteen.fake.index = 45;
+  let during = null;
+  thirteen.fake.duringOwn = () => { during = thirteen.ctx.state(); };
+  thirteen.fake.ownFails = true;
+  const failed = await thirteen.ctx.restoreOrder();
+  assert.equal(failed.ok, false);
+  assert.equal(during.busy, true, 'busy while the queue is written');
+  assert.equal(thirteen.ctx.state().active, true, 'a failed write leaves Best Mix running');
+  assert.equal(thirteen.ctx.state().busy, false, 'and Restore can be pressed again');
+  thirteen.fake.ownFails = false;
+  thirteen.fake.duringOwn = () => { void thirteen.ctx.bmCheck(); during = thirteen.fake.ids.length; };
+  const ok = await thirteen.ctx.restoreOrder();
+  assert.equal(ok.ok, true, ok.why);
+  assert.equal(during, 51, 'no block appended while Restore writes');
+  assert.equal(thirteen.ctx.state().active, false);
+  assert.equal((await thirteen.ctx.bestMix()).ok, true, 'Best Mix can be pressed again after it');
 });
 
 test("Volume (2026-12-02): the wheel moves YouTube Music's own volume, a lower one never unmutes, a mix follows the slider to its end", async () => {
@@ -840,4 +922,87 @@ test("Auto's tools (versions.md, 2026-12-15): a tail on Auto's own fader plays i
   assert.equal(js(auto.cuesIn.map((q) => q.map((v) => Math.round(v * 1e3) / 1e3))), '[[6,38.42]]');
   assert.equal(Math.round(auto.mixInTrackTime * 1e3) / 1e3, 10.02);
   assert.equal(js(kick({ style: 'blend', nextId: 'b', mixInTrackTime: 10, cuesIn: [[6, 38.4]] }).cuesIn), '[[6,38.4]]');
+});
+
+// ───────── the audit of 2026-12-16 ─────────
+test("Audit 2026-12-16: before Next, A's video runs on at its playlist speed: no seek read from it (spotify-mixes.md rule 10)", () => {
+  const run = (vRate, after) => {
+    const calls = [];
+    const live = { phase: 'asked', askedAt: 0, oldId: 'a', T: 10, aPos: 100, askAt: 1e9, t0: 14, vRate, mix: { style: 'blend', nextId: 'b', speedOut: vRate }, k: 1, volRef: 1, muted: false };
+    const v = { paused: false, currentTime: 100 + after * vRate, volume: 1, muted: false };   // the <video> at the song's speed
+    const ctx = vm.createContext({ live, st: { id: 'a', off: 0, rep: false, next: 'b' }, seconds: () => 6, clockStalled: () => false, CLOCK_STOPPED: 'x', AD_GRACE: 2,
+      abortLive: (why) => calls.push('abort ' + why), askNext: () => calls.push('next'), performance: { now: () => 0 }, window: { __viviAutomix: { isEnabled: () => true } },
+      g: { ctx: { currentTime: 10 + after }, video: v }, v });
+    vm.runInContext(between(xf, 'function mixLevel(', 'const remaining0') + '\ndriveLive(g, v);', ctx);
+    return calls;
+  };
+  assert.deepEqual(run(1.06, 55), [], 'x1.06, 55 s after the hand-over (counted at x1: 3.3 s off, "seeked before the mix")');
+  assert.deepEqual(run(1.2, 30), []);
+  assert.deepEqual(run(0.97, 120), []);
+  assert.match(between(xf, '    const me = {', '    };'), /vRate: sA,/);
+  // and the video's end, which Next must come before, at that speed too
+  assert.equal((between(xf, '    me.askAt = mix ?', '    live = me;').match(/const oldEnd = T \+ \(st\.dur - me\.aPos\) \/ sA;/g) || []).length, 2);
+});
+
+test("Audit 2026-12-16: Analyse the queue's download is answered when a run before left the song in its slot (analyse-queue.md rule 3)", async () => {
+  const page = readFileSync(new URL('../src/automix/crossfade-page.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const handler = between(page, "} else if (d.type === 'prefetch') {", "} else if (d.type === 'bytes') {");
+  const run = async (left) => {
+    const said = [];
+    const ctx = vm.createContext({
+      files: new Map(), spareFiles: new Map(left ? [['X', { id: 'X', state: left }]] : []), MAX_FILES: 3, CLIENTS: [{ name: 'c' }], capturing: true,
+      say: (m) => said.push(m), log() {}, performance, tryClient: async () => ({ itag: 251, size: 1048576, segs: [] }),
+    });
+    vm.runInContext(between(page, '  async function prefetchSong', '  // EBML variable-length') + '\nfunction handle(d) {' + handler.slice(handler.indexOf('{') + 1) + '}\nhandle({ spare: true, id: "X" });', ctx);
+    await new Promise((r) => setTimeout(r, 10));
+    return said.map((m) => `${m.state}${m.spare ? ' spare' : ''}`);
+  };
+  assert.deepEqual(await run('ready'), ['ready spare'], 'its copy from the run before');
+  assert.deepEqual(await run('failed'), ['ready spare'], 'failed in the run before: downloaded again');
+  assert.deepEqual(await run(null), ['ready spare']);
+});
+
+test('Audit 2026-12-16: Play these mixes queues every song of a long file, in parts of 100 (mix-file.md rule 7)', async () => {
+  const page = readFileSync(new URL('../src/automix/crossfade-page.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  assert.match(page, /queueSongs\(Array\.isArray\(d\.ids\) \? d\.ids\.map\(String\) : \[\]\)/, 'no cap at 601 songs');
+  const item = (id) => ({ playlistPanelVideoRenderer: { videoId: id } });
+  let state = { queue: { items: [item('old')], selectedItemIndex: 0, queueContextParams: 'OLD', nextQueueItemId: 5 } };
+  const store = {
+    getState: () => state,
+    dispatch: (a) => {
+      const q = state.queue;
+      if (a.type === 'CLEAR') state = { queue: { ...q, items: [] } };
+      if (a.type === 'SET_QUEUE_CONTEXT_PARAMS') state = { queue: { ...q, queueContextParams: a.payload } };
+      if (a.type === 'ADD_ITEMS') { const items = [...q.items]; items.splice(a.payload.index, 0, ...a.payload.items); state = { queue: { ...q, items } }; }
+      if (a.type === 'RESET_ITEMS') state = { queue: { ...q, items: [...a.payload] } };
+      if (a.type === 'SET_INDEX') state = { queue: { ...q, selectedItemIndex: a.payload } };
+    },
+  };
+  const sizes = [];
+  const document = { querySelector: (s) => (s === 'ytmusic-player-queue' ? { queue: { store: { store } } } : s === 'ytmusic-app'
+    ? { networkManager: { fetch: async (url, body) => { sizes.push(body.videoIds.length); return { queueContextParams: 'NEW', queueDatas: body.videoIds.map((id) => ({ content: item(id) })) }; } } } : null) };
+  const ctx = vm.createContext({ document, moviePlayer: () => ({ getVideoData: () => ({ video_id: 'x' }) }), log: () => {}, queueStore: () => store });
+  vm.runInContext(between(page, 'async function queueSongs', '\n})();') + '\nthis.queueSongs = queueSongs;', ctx);
+  const ids = Array.from({ length: 750 }, (_, i) => 's' + i);
+  assert.equal(await ctx.queueSongs(ids), 750);
+  assert.deepEqual(sizes, [100, 100, 100, 100, 100, 100, 100, 50]);
+  assert.deepEqual(state.queue.items.map((it) => it.playlistPanelVideoRenderer.videoId), ids, "every song, in the file's order");
+  assert.equal(state.queue.selectedItemIndex, 0);
+  assert.match(between(xf, '  function queueSongs(ids) {', '  function askPage'), /\}, 120000\);/, 'the extension waits for the long write');
+});
+
+test('Audit 2026-12-16: a song that came in paused gets its paused plan (editor.md §9 rule 5)', () => {
+  const gate = between(xf, '    const eligible = !v.paused', '    if (!eligible) {');
+  const run = (amx, { paused = true, on = true } = {}) => {
+    const planned = [];
+    const ctx = vm.createContext({ v: { paused, playbackRate: 1 }, want: 1, gliding: false, N: 6, failedId: '', userAutoAdvance: true, g: {},
+      st: { id: 'b', next: 'c', dur: 200, ad: false, rep: false }, amx, window: { __viviAutomix: { isEnabled: () => on } }, pausedPlan: () => planned.push(ctx.amx.id) });
+    vm.runInContext(gate, ctx);
+    return { planned, amx: ctx.amx };
+  };
+  assert.deepEqual(run({ id: '', state: 'idle', plan: null }).planned, ['b'], 'opened paused: planned (it said "Planning the mix…" until it played)');
+  assert.deepEqual(run({ id: 'a', state: 'done', plan: {} }).planned, ['b'], 'a new song while paused');
+  assert.deepEqual(run({ id: 'b', state: 'waiting', plan: { x: 1 } }).amx, { id: 'b', state: 'waiting', plan: { x: 1 } }, 'its own song: left as it is');
+  assert.deepEqual(run({ id: '', state: 'idle', plan: null }, { on: false }).planned, [], 'Automix off: nothing');
+  assert.deepEqual(run({ id: '', state: 'idle', plan: null }, { paused: false }).planned, [], 'playing: the tick plans it as before');
 });

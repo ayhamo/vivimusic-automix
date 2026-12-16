@@ -61,10 +61,16 @@
   // A fetch whose every redirect hop is checked before it is sent (protocol.md §1, §4): Firefox's blocking
   // webRequest (fx-headers.js __viviHopWatch) cancels a hop off https or to this machine before it
   // connects. Where there is none (the Chromium build) only the final URL is checked, by the callers.
+  // A cancelled hop rejects the fetch like a network failure; it is thrown as a refusal instead
+  // (`refused`, `redirected`: why), so the row is refused like a bad fit and the next one opens (8.1.4).
   function guarded(doFetch, base) {
     return async (url, opt) => {
       const release = globalThis.__viviHopWatch?.add?.(url, base, offLimits) || (() => {});
-      try { return await doFetch(url, opt); } finally { release(); }
+      try { return await doFetch(url, opt); } catch (e) {
+        const why = release.blocked?.();
+        if (why) throw Object.assign(new Error(`redirected: ${why}`), { refused: true, redirected: why });
+        throw e;
+      } finally { release(); }
     };
   }
   const scrub = (t) => text(t).replace(/https?:\/\/[^\s'"<>)]+/gi, (u) => redact(u));
@@ -213,6 +219,7 @@
           }
         } catch (e) {
           if (e instanceof AddonError) throw e;
+          if (e?.redirected) throw new AddonError('error', `redirected: ${e.redirected}`);
           throw new AddonError('down', ctl.signal.aborted ? 'timed out' : `network: ${e?.message || e}`);
         } finally { clearTimeout(timer); }
         if (r.status === 429) {
@@ -392,7 +399,10 @@
         if (r.status >= 500 || r.status === 408) return { ok: false, retry: true, why: `stream answered ${r.status}` };
         if (r.status >= 400) return { ok: false, why: `stream answered ${r.status}` };
         return Pick.probeVerdict({ status: r.status, contentRange: r.headers.get('content-range'), contentLength: r.headers.get('content-length') }, row, songSec, slackSec);
-      } catch { return { ok: true }; } finally { clearTimeout(timer); }   // unmeasurable: not refused
+      } catch (e) {
+        if (e?.redirected) return { ok: false, why: `stream redirected: ${e.redirected}` };   // a hop cancelled (guarded)
+        return { ok: true };   // unmeasurable: not refused
+      } finally { clearTimeout(timer); }
     }
 
     function note(base, ok, last, ms) {

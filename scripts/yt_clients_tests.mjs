@@ -13,14 +13,16 @@ const check = (name, ok, info = '') => {
 };
 
 // A fresh page with the module loaded; `answer(endpoint, body, headers)` plays YouTube.
-function page(answer, stored = {}) {
+function page(answer, stored = {}, blocked = false) {
   const store = new Map(Object.entries(stored));
   const calls = [];
   let now = 1_000_000;
   const ctx = {
     console, URL, AbortController, setTimeout, clearTimeout, JSON,
     Date: { now: () => now },
-    localStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) },
+    localStorage: blocked
+      ? { getItem: () => { throw new Error('blocked'); }, setItem: () => { throw new Error('blocked'); } }
+      : { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) },
     fetch: async (url, o) => {
       const endpoint = url.replace('/youtubei/v1/', '').split('?')[0], body = JSON.parse(o.body);
       calls.push({ endpoint, body, headers: o.headers, credentials: o.credentials });
@@ -125,6 +127,35 @@ const visitorAnswer = () => ({ responseContext: { visitorData: 'V' + ++seq } });
   check('forget leaves the other clients alone', pl[3] === pl[1], pl);
   p.Y.forget(a); p.Y.forget(a);
   check('forget twice is harmless', true);
+}
+
+// YouTube's own spelling (2026-12-16 audit): the visitor id's base64 padding percent-encoded, and the
+// player answer echoing the id it was asked with. The id asked and the echo are the same visitor, so a
+// pcm2=yes or bot-check answer still gets a new one, and the 60 s rule still holds
+{
+  let k = 0;
+  const encVisitor = () => ({ responseContext: { visitorData: `Cgt${++k}AAAA%3D%3D` } });
+  const echo = (h, rest) => ({ responseContext: { visitorData: encodeURIComponent(decodeURIComponent(h['X-Goog-Visitor-Id'])) }, ...rest });
+  const marked = { playabilityStatus: { status: 'OK' }, streamingData: { adaptiveFormats: [{ url: 'https://rr1.googlevideo.com/videoplayback?pcm2=yes' }] } };
+  const p = page((e, b, h) => (e === 'visitor_id' ? encVisitor() : echo(h, marked)));
+  await p.Y.player(p.Y.CLIENTS[0], 'aaa').catch(() => {});
+  const ids = p.calls.filter((x) => x.endpoint === 'player').map((x) => decodeURIComponent(x.headers['X-Goog-Visitor-Id']));
+  check('an encoded visitor id echoed back: pcm2=yes still asks with 3 different visitors', ids.length === 3 && new Set(ids).size === 3, ids);
+  const q = page((e, b, h) => (e === 'visitor_id' ? encVisitor() : echo(h, bot)));
+  await q.Y.player(q.Y.CLIENTS[0], 'aaa').catch(() => {});
+  check('an encoded visitor id echoed back: a bot check on a fresh id still fails at once', q.calls.filter((x) => x.endpoint === 'player').length === 1);
+  const r = page((e) => (e === 'visitor_id' ? { responseContext: { visitorData: 'Cgt%zzAA' } } : { responseContext: { visitorData: 'Cgt%zzAA' }, ...ok() }));
+  let threw = null;
+  await r.Y.player(r.Y.CLIENTS[0], 'aaa').catch((e) => { threw = e; });
+  check('a malformed % sequence in a visitor id does not throw', !threw && r.calls.filter((x) => x.endpoint === 'visitor_id').length === 1, threw?.message);
+}
+
+// storage that can't be read (blocked): the ids live for the page, one client's doesn't wipe another's
+{
+  const p = page((e) => (e === 'visitor_id' ? visitorAnswer() : ok()), {}, true);
+  const [a, b] = p.Y.CLIENTS;
+  await p.Y.player(a, 'aaa'); await p.Y.player(b, 'aaa'); await p.Y.player(a, 'bbb'); await p.Y.player(b, 'bbb');
+  check('blocked storage: each client keeps its visitor id for the page', p.calls.filter((x) => x.endpoint === 'visitor_id').length === 2);
 }
 
 console.log(`${n - failed} of ${n} passed`);

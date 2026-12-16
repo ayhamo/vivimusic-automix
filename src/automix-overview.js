@@ -581,8 +581,9 @@
     if (!c0 || m.style === 'loop' || s.x || !(s.D > 0)) return null;
     const c = drawCtx(s), r3 = (v) => Math.round(v * 1e3) / 1e3;
     // (Auto's faders carry the plan's loudness trim, which a custom plan puts on its faders again
-    // (crossfade.js presetGains): read back without it, as automix.js trimmed put it on)
-    const tr = m.trim, ss = (x) => x * x * (3 - 2 * x), gi = 10 ** ((tr?.inDb || 0) / 20), go = 10 ** ((tr?.outDb || 0) / 20);
+    // (crossfade.js presetGains): read back without it, as automix.js trimmed put it on. A lane move of
+    // Auto's tools (m.preset, automix.js applyTools) has the preset's faders, without it already: as they are)
+    const tr = m.preset ? null : m.trim, ss = (x) => x * x * (3 - 2 * x), gi = 10 ** ((tr?.inDb || 0) / 20), go = 10 ** ((tr?.outDb || 0) / 20);
     const untrim = (side, t, v) => { const x = Math.max(0, Math.min(1, t / s.D)); return v / (side === 'in' ? gi + (1 - gi) * ss(x) : 1 + (go - 1) * ss(x)); };
     const lanes = {};
     for (const lane of ['volume', 'eq', 'effect', 'fx']) {
@@ -809,7 +810,8 @@
     const m = s.mix;
     const beat = m.style !== 'crossfade' && m.barSec > 0;
     return {
-      beatSec: beat ? m.barSec / 4 : A().editorGrid(A().get(s.fromId), 'out')?.beatSec || 0.5,
+      // (without beat match the planner's own: a file's gridBpm, A's playlist speed; plan.drawBeatSec)
+      beatSec: beat ? m.barSec / 4 : m.drawBeatSec > 0 ? m.drawBeatSec : A().editorGrid(A().get(s.fromId), 'out')?.beatSec || 0.5,
       glide: beat ? m.glide || null : null,
       unit: m.style === 'crossfade' ? 'sec' : 'beat',
     };

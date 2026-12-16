@@ -675,6 +675,8 @@
         // that over the speed, as the length is)
         const sOut = planSpeed?.out || 1;
         const draw = p.style !== 'crossfade' && p.barSec > 0 ? { beatSec: p.barSec / 4, glide: p.glide } : { beatSec: ((ov.gridBpm > 0 ? 60 / ov.gridBpm : null) || editorGrid(from, 'out')?.beatSec || 0.5) / sOut, glide: null };
+        // (that beat on the plan: the overview places a drawing's points on it, as played; editor.md §10 rule 4)
+        if (p.style === 'crossfade' || !(p.barSec > 0)) p.drawBeatSec = draw.beatSec;
         const pc = !skipped && presetCurves(ov, p.durationSec, p.style === 'crossfade' ? null : p.beatSec, draw);
         if (pc) {
           // the preset's gain, shelves and filters; the planner's tempo stays (editor.md §9)
@@ -1301,7 +1303,8 @@
     // and never two 808 styles at once; either way it can't beatmatch, so it does nothing
     if (v3 && !asked && stretchOf(ratio) > V2_MAX_STRETCH) {
       const why = `tempos ${Math.round(stretchOf(ratio) * 100)}% apart (v2 stretches at most ${Math.round(V2_MAX_STRETCH * 100)}%)`;
-      if (!forced && !pick?.bars) return unmatchedMix(cur, next, fromGrid, toGrid, pos, earliest, why);
+      // (a length alone, "Auto, 8 bars": Auto's own move at that length, editor.md §6 "A length picked is kept")
+      if (!forced) return unmatchedMix(cur, next, fromGrid, toGrid, pos, earliest, why);
       warnings.push(`${why}: plays without beat match`);
       return overlap(cur, next, fromGrid, pick, earliest, why, warnings);
     }
@@ -1404,9 +1407,9 @@
     let dj = null;
     const wIn = resolveWindow(pick?.window?.in, toGrid);
     if (wIn) {
-      // (A's song seconds: a cue's mix seconds at A's speed)
+      // (B's song seconds: a cue's mix seconds at B's rate, as windowLimits counts them; mix-file.md rule 2)
       const run = outSpan * inPerOut, cue = firstCueRun(pick, Infinity);
-      mixIn = clampWindow(wIn.sec, 0, Math.max(0, next.durationSec - 0.3 - Math.min(run, cue * (planSpeed?.out || 1) * inPerOut)), 'the mix-in', warnings, toGrid);
+      mixIn = clampWindow(wIn.sec, 0, Math.max(0, next.durationSec - 0.3 - Math.min(run, cue * rate)), 'the mix-in', warnings, toGrid);
       if (wIn.moved) warnings.push('the mix-in moved with a new beat grid');
     }
     if (curator) {
@@ -2445,10 +2448,12 @@
     return { D, style: 'blend', gIn: mk(gIn), gOut: mk(gOut), inHp: mk(inHp), outHp: mk(outHp), outLp: mk(outLp) };
   }
 
-  // the incoming deck's glide back to x1.0 after a blend at [rate]: [seconds, steps]
-  function glideBack(rate) {
+  // the incoming deck's glide back to x1.0 after a blend at [rate]: [seconds, steps]; perSec: the plan's
+  // glideBackPerSec (Sync's 0.5% a second), else 1% (crossfade.js deckGlideBack, editor.md §3 "Rate")
+  function glideBack(rate, perSec = 0) {
     if (Math.abs(rate - 1) < 0.002) return null;
-    const n = Math.ceil(Math.abs(rate - 1) / DECK_GLIDE_STEP);
+    const step = perSec > 0 ? perSec * DECK_GLIDE_STEP_SEC : DECK_GLIDE_STEP;
+    const n = Math.ceil(Math.abs(rate - 1) / step);
     return { n, sec: n * DECK_GLIDE_STEP_SEC };
   }
 
@@ -2507,7 +2512,7 @@
       out.rate = [...steps(G.outRate), [D, G.outRate[G.outRate.length - 1]]];
       inn.rate = [...steps(G.inRate), [D, G.inRate[G.inRate.length - 1]], [D, sIn]];
     } else if (style === 'blend' && Math.abs(rate - sIn) > 1e-9) {
-      const g = glideBack(1 + rate - sIn);
+      const g = glideBack(1 + rate - sIn, m.glideBackPerSec);
       inn.rate = g ? [[0, rate], [D, rate], [D + g.sec, sIn]] : [[0, rate], [D, rate], [D, sIn]];
     } else if (Math.abs(sIn - 1) > 1e-4) inn.rate = [[0, sIn], [D, sIn]];   // (B at its own speed throughout)
     return { durationSec: D, out, in: inn };

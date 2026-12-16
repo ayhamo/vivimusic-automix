@@ -489,7 +489,9 @@ What the limits are, in words:
   stays wholly Automix's choice. The one move that can't take a length: a song with no tempo at all
   (no grid and no beat interval) has no bars to lay it out on; its fallback keeps its own length and
   shows "N bars not used: <reason> (no tempo for this song)". (Until then a length alone could be
-  replaced by a hand-over and showed "N bars not used:" with the reason.)
+  replaced by a hand-over and showed "N bars not used:" with the reason. Until 2026-12-16 the PC
+  played a length alone on a pair too far apart for Automix v2's stretch as a plain crossfade
+  without beat match, not Auto's own move there, a filter mix, echo out or hand-over, at that length.)
 - A pick from before the editor that forced the filter mix (`family: filter`) places the filter mix
   itself: a saved window shows "the saved window isn't used". Picking a preset uses it.
 - A saved mix-in isn't moved by Automix v2's kick lock (`kickLockAllowed`): the lock shifts B by
@@ -546,7 +548,10 @@ chose). While Auto plans the mix (no preset, or `preset: auto`, a migrated `fami
   (`fxTime`, as 1, ¾ or ½ beat); the Looping lane is the plan's loop (`loopSec` in A's beats, when
   that is 1, 2, 4, 8 or 16), else none. The lane that was changed takes the new choice.
   - The faders are read without the plan's loudness trim (`trim`), which a preset's plan puts on
-    its faders again.
+    its faders again. **[PC]** A lane move of Auto's tools (versions.md "Auto's tools" rule 9: the
+    plan has `preset`) has the preset's faders, with no trim on them yet: they are read as they are
+    (until 2026-12-16 the trim was taken off them too: a first change from the start bass swap,
+    Smooth crossfade's faders, with a 6 dB trim played A up to 4.7 dB louder).
   - Each curve keeps only the points that draw it within 0.5 % of its lane's height, at most 64 (the
     planner samples its fades 8 times a second). A shape's curves turned into points by Draw (§10
     rule 6) are thinned the same way, so a bass ramp of 17 points on one beat is its 2 ends.
@@ -578,7 +583,9 @@ the window.
    - It keeps the planner's tempo ramp before the mix and the rate curve for the beat-match mode.
 4. `family` (migrated picks only) forces the planner's own blend or filter mix, as today.
 5. **[PC]** An edit is planned at once, with the player paused too (`crossfade.js` `pausedPlan`,
-   2026-12-15): the overview's header, canvas, readout and lanes show it before the song plays on.
+   2026-12-15): the overview's header, canvas, readout and lanes show it before the song plays on,
+   also for a song that came in paused and hasn't played yet (opened paused, autoplay blocked; until
+   2026-12-16 that one said "Planning the mix…" until it played).
    Nothing is asked for or handed over while paused. (Until then the tick planned only while the song
    played: an edit made while paused, as editing usually is, showed nothing, and the nudges, presets
    and lanes looked broken.)
@@ -645,8 +652,13 @@ never clicks.
   `barSec / 4` (A's beat over its rate, so a sped-up A is counted right). Under Glide the beats
   differ: beat k starts at the glide's `at[k]` and lasts `dur[k]` (`glideSteps`), and t =
   at[floor(x)] + frac(x) · dur[floor(x)]. Past the last beat, its length goes on.
-- `beat` on a plan with no beat match (a fade, a hand-over, beat match Off): A's beat from its end
-  grid (`editorGrid(A, 'out')`), else 0.5 s (120 BPM).
+- `beat` on a plan with no beat match (a fade, a hand-over, beat match Off): the beat of a file's
+  `gridBpm` (§6 "A saved mix played without beat match"), else A's beat from its end grid
+  (`editorGrid(A, 'out')`), else 0.5 s (120 BPM); over A's playlist speed when it has one
+  (`spotify-mixes.md` rule 10). **[PC]** The plan carries that beat as `drawBeatSec`
+  (plan.schema.json), and the overview places a drawing's points on it, so its handles sit where the
+  curves play (until 2026-12-16 they stood on A's grid at x1, off the played curve for a file read at
+  another tempo or a song at a playlist speed).
 - A half- or double-time pair counts on A's grid: B's beats land on every other x, or two per x. The
   planner's folding (automix.js `foldRate`) keeps them locked.
 

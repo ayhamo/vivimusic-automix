@@ -120,6 +120,7 @@
             "fx": { "type": "string", "description": "The Effects shape of the tail (rule 4)." },
             "looping": { "enum": ["loop4", "loop8"], "description": "The Looping lane (rule 5)." },
             "cue": { "const": true, "description": "B cued to its hook (rule 6; the cue is cuesIn)." } } },
+        "drawBeatSec": { "type": "number", "exclusiveMinimum": 0, "description": "editor.md §10 rule 4 [PC]: with an override, on a plan without beat match (style crossfade, or no bar): the seconds of a beat a drawing's x counts in (the file's gridBpm, else A's grid, else 0.5 s, over A's playlist speed), which the overview places the drawing's points on. Absent: the mix's beat (barSec / 4)." },
         "windowIn": { "const": true, "description": "editor.md §6: B's place was set by the listener (window.in), so the kick lock leaves it. Absent: placed by the planner." },
         "warnings": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "With an override only: what of it could not be played as asked (a retired preset, a length not used, B's late start trimmed or not played, a half/double-time grid folded). Absent: nothing to say." },
         "subBassContrast": { "type": ["number", "null"], "description": "Version 3: |subBassRatio difference| of the two songs; 0.9 or more vetoes any overlap. null: not measured." },

@@ -2453,3 +2453,76 @@ test("Auto's tools rule 7: B's intro of 16 bars or more doubles Auto's length (1
   const calmEnd = (t) => (t > 170 ? 0.3 : 1), calmStart = (t) => (t < 30 ? 0.3 : 1);
   assert.equal(planOf(v3(), song(120, 200, { energy: calmEnd }), { ...song(120, 200, { energy: calmStart }), introEndSec: 40 }).bars, 16);
 });
+
+// ───────── the audit of 2026-12-16 ─────────
+// the overview's reading of a plan (automix-overview.js): drawCtx and Auto's lanes, on the real planner
+function overviewOf(A) {
+  const ov = srcOf('src/automix-overview.js').replace(/\r\n/g, '\n');
+  const ctx = vm.createContext({ A: () => A, Math, JSON, Object });
+  vm.runInContext([between(ov, '  const LANE_OPTIONS = {', '  // editor.md §14 rule 5'), between(ov, '  const LOG1K', '  // a new curve in an empty deck'),
+    between(ov, '  function drawCtx(s) {', '  const drawingOf'), between(ov, '  let autoSeed = null;', '  // every curve of a lane')].join('\n')
+    + '\nthis.drawCtx = drawCtx; this.autoLanes = autoLanes;', ctx);
+  return ctx;
+}
+const valueAt = (pts, x) => { for (let i = 1; i < pts.length; i++) if (pts[i][0] >= x) { const [x0, v0] = pts[i - 1], [x1, v1] = pts[i]; return v0 + ((v1 - v0) * (x - x0)) / (x1 - x0 || 1); } return pts[pts.length - 1][1]; };
+
+test("Audit 2026-12-16: a first change from Auto's start bass swap (Auto's tools) keeps its faders as they are (editor.md §7 \"Auto's lanes\")", () => {
+  const A = v3(), O = overviewOf(A);
+  // Auto's tools' bassStart: Smooth crossfade's faders (17 points a side), the plan's preset 'custom', its trim on top when played
+  const D = 8, faders = A.presetCurves({ preset: 'custom', lanes: { volume: 'smooth', eq: 'startBassSwap', effect: 'none' } }, D, 0.5);
+  const trim = { diffDb: 6, outDb: -6, inDb: 0 };
+  const lanes = (mix) => O.autoLanes({ mix, D, fromId: 'a' });
+  const at6 = faders.out.gain.find(([t]) => t === 6)[1];
+  const tools = lanes({ style: 'blend', barSec: 2, beatSec: 0.5, preset: 'custom', trim, curves: faders });
+  assert.ok(Math.abs(valueAt(tools.volume.out, 12) - at6) < 0.005, `A at 6 s of 8: ${at6} (it was read as 0.661, +4.7 dB once played)`);
+  // Auto's own blend: its faders carry the trim, read back without it (as before)
+  const ss = (x) => x * x * (3 - 2 * x), go = 10 ** (-6 / 20);
+  const own = { out: { gain: faders.out.gain.map(([t, v]) => [t, v * (1 + (go - 1) * ss(t / D))]) }, in: { gain: faders.in.gain } };
+  assert.ok(Math.abs(valueAt(lanes({ style: 'blend', barSec: 2, beatSec: 0.5, trim, curves: own }).volume.out, 12) - at6) < 0.005);
+});
+
+test('Audit 2026-12-16: a drawing on a mix without beat match counts the beat the planner plays it on (editor.md §10 rule 4)', () => {
+  const A = v3(), O = overviewOf(A);
+  const lanes = { volume: { unit: 'beat', out: [[0, 1], [16, 0]], in: [[0, 0], [16, 1]] }, eq: 'none', effect: 'none' };
+  const pick = { preset: 'custom', lanes, gridBpm: 128, beatMatch: 'off', bars: 8 };
+  const at = (speed) => A.plan({ fromId: 'a', toId: 'b', from: song(90, 200), to: song(91, 200), durationSec: 200, pos: 20, earliest: 24.5, pick, speed });
+  for (const [speed, beat] of [[null, 60 / 128], [{ out: 1.06 }, 60 / 128 / 1.06]]) {
+    const p = at(speed);
+    assert.equal(p.style, 'crossfade');
+    assert.ok(Math.abs(p.drawBeatSec - beat) < 1e-9, `the file's beat${speed ? ' at x1.06' : ''}`);
+    assert.ok(Math.abs(p.curves.out.gain.find(([, v]) => v === 0)[0] - 16 * beat) < 1e-3, 'played on it');
+    // the overview places the points there too (it took A's grid at 90 BPM, x1: 10.7 s for the 7.5 s played)
+    const c = O.drawCtx({ mix: p, fromId: 'a' });
+    assert.ok(Math.abs(c.beatSec - p.drawBeatSec) < 1e-12);
+  }
+  const blend = planPick(A, song(100, 200), song(103, 200), { preset: 'custom', lanes, bars: 8 });
+  assert.equal(blend.drawBeatSec, undefined, 'a beat-matched plan: its own beat (barSec / 4)');
+  assert.equal(O.drawCtx({ mix: blend, fromId: 'a' }).beatSec, blend.barSec / 4);
+});
+
+test("Audit 2026-12-16: Sync's glide back in plan.curves runs at its own 0.5% a second, as the engine plays it (editor.md §3 \"Rate\")", () => {
+  const p = planPick(v3(), song(100, 200), song(105, 200), { beatMatch: 'sync', bars: 8 });
+  assert.equal(p.glideBackPerSec, 0.005);
+  const r = p.curves.in.rate, back = r[r.length - 1][0] - p.durationSec;
+  // crossfade.js deckGlideBack: steps of 0.005 x 0.25 s
+  assert.ok(Math.abs(back - Math.ceil(Math.abs(p.rate - 1) / 0.00125) * 0.25) < 1e-9, `${back} s (1% a second gave half)`);
+  assert.equal(r[r.length - 1][1], 1);
+  const auto = planPick(v3(), song(100, 200), song(103, 200), { bars: 8 });
+  if (auto.curves.in.rate && auto.rate !== 1) assert.ok(Math.abs(auto.curves.in.rate.at(-1)[0] - auto.durationSec - Math.ceil(Math.abs(auto.rate - 1) / 0.0025) * 0.25) < 1e-9, "Auto's 1%");
+});
+
+test("Audit 2026-12-16: a length alone on a pair too far apart for v2's stretch plays Auto's move at that length (editor.md §6)", () => {
+  const A = v3();
+  const auto = planPick(A, song(100, 200), song(115, 200), null), len = planPick(A, song(100, 200), song(115, 200), { bars: 8 });
+  assert.equal(auto.style, 'filter');
+  assert.equal(len.style, 'filter', "Auto's filter mix (it played a plain crossfade)");
+  assert.ok(Math.abs(len.durationSec - 8 * barSec(100)) < 1e-9, '8 bars');
+});
+
+test("Audit 2026-12-16: B's mix-in leaves room for the run to its first cue at B's rate (mix-file.md rule 2)", () => {
+  // A at 100 BPM sped up to B's 103 (outRate 1.03, rate 1): 6 s of the mix before the cue are 6 s of B
+  const p = planPick(v3(), song(100, 200), song(103, 200), { bars: 16, window: { in: { sec: 199.5 } }, cues: { in: [[6, 10]] } });
+  assert.ok(p.outRate > 1 && p.rate === 1, `outRate ${p.outRate}, rate ${p.rate}`);
+  assert.deepEqual(p.cuesIn.map((q) => [...q]), [[6, 10]]);
+  assert.ok(p.mixInTrackTime + 6 * p.rate <= 200 - 0.3 + 1e-9, `B reaches its cue before its end (mix-in ${p.mixInTrackTime.toFixed(2)} s)`);
+});

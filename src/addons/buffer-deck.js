@@ -46,13 +46,15 @@
   const DRIFT_SEC = 0.008, DRIFT_N = 40, REALIGN_GAP_SEC = 10, TAP_EXACT_SEC = 0.003;
   const START_LEAD = 0.12;          // a start is scheduled this far ahead (the anchor's work, the worklet's hop)
   const ANCHOR_SEC = 0.25, SEARCH_SEC = 0.35, DECIM = 8;
-  // after YouTube (re)starts, this much of its new sound in the tap before a match is tried, and
-  // that many tries 0.25 s apart before its time is used (it plays meanwhile: nothing goes unheard)
-  const FRESH_SEC = ANCHOR_SEC + 0.15, TAP_TRIES = 4, RETRY_SEC = 0.25;
+  // after YouTube (re)starts, this much of its new sound in the tap before a match is tried, then a
+  // try every 0.25 s (YouTube plays meanwhile: nothing goes unheard)
+  const FRESH_SEC = ANCHOR_SEC + 0.15, RETRY_SEC = 0.25;
   // a take-over from YouTube's sound waits for its output to be matched: its time can be ~0.1 s off
   // what is heard, a jump the listener hears (a small cut or repeat) and nothing later puts right. A
   // quiet stretch is waited out; no match in TAKE_TRIES tries (5 s) leaves the song to YouTube. Only a
-  // muted YouTube (nothing heard, nothing on the tap) or no tap at all takes over by its time.
+  // muted YouTube (nothing heard, nothing on the tap) or no tap at all takes over by its time. The same
+  // after a pause, a seek or a stall: lose() gives the sound back to YouTube, so the deck takes over anew
+  // (protocol.md 8.6, 2026-12-16; the 4-try re-anchor by time it had before was never reached).
   const TAKE_TRIES = 20;
   // how far YouTube's output runs ahead of its element's currentTime (Firefox: ~150 ms), learnt
   // from each anchor on the tap: for the anchor by time (a muted YouTube) and for telling a seek
@@ -262,7 +264,7 @@
       try {
         const a = await this.findAnchor(c);
         if (this.state !== 'following') return;
-        if (first && a.by !== 'tap') {
+        if (a.by !== 'tap') {
           // a take-over from YouTube's sound: on its output only (TAKE_TRIES above); YouTube plays meanwhile
           const heard = this.level() > 0;
           if (a.missed && heard) {
@@ -270,10 +272,6 @@
             this.retryAt = this.ctx.currentTime + RETRY_SEC; return;
           }
           if (a.silent && heard) { this.retryAt = this.ctx.currentTime + RETRY_SEC; return; }   // a quiet stretch
-        } else if (a.missed && ++this.tapMisses < TAP_TRIES) {
-          // a re-anchor with no match yet: another try shortly (its time is only a last resort:
-          // after a seek it can be ~0.1 s off what is heard)
-          this.retryAt = this.ctx.currentTime + RETRY_SEC; return;
         }
         this.tapMisses = 0;
         const t = Math.max(this.ctx.currentTime + START_LEAD, a.t + START_LEAD);

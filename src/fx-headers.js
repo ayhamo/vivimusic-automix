@@ -76,28 +76,38 @@ try {
 // client.js guarded() registers the URL it fetches with its addon's base; a hop of that request off https
 // or to this machine (client.offLimits) is cancelled here, before its request goes out. The addon's own
 // headers go on with a hop that passes (an addon's CDN may need them), as on the phone.
-const viviHopUrls = new Map();   // url -> { base, off, n }
-const viviHopReqs = new Map();   // requestId -> { base, off, first }
+// add() answers its release function; release.blocked() is why a hop of it was cancelled (or null), so
+// guarded() refuses the row instead of reading the cancel as a network failure (protocol.md 8.1.4).
+// URLs are keyed without their #fragment, on both sides: it is never sent, and a browser's webRequest
+// may leave it out of details.url.
+const viviHopKey = (url) => { try { const u = new URL(String(url)); u.hash = ''; return u.href; } catch { return null; } };
+const viviHopUrls = new Map();   // url -> { base, off, n, blocked }
+const viviHopReqs = new Map();   // requestId -> { base, off, first, w }
 globalThis.__viviHopWatch = {
   add(url, base, off) {
-    let key;
-    try { key = new URL(String(url)).href; } catch { return () => {}; }
-    const w = viviHopUrls.get(key) || { base, off, n: 0 };
+    const key = viviHopKey(url);
+    if (!key) { const none = () => {}; none.blocked = () => null; return none; }
+    const w = viviHopUrls.get(key) || { base, off, n: 0, blocked: null };
     w.n++; viviHopUrls.set(key, w);
-    return () => { if (--w.n <= 0 && viviHopUrls.get(key) === w) viviHopUrls.delete(key); };
+    const release = () => { if (--w.n <= 0 && viviHopUrls.get(key) === w) viviHopUrls.delete(key); };
+    release.blocked = () => w.blocked;
+    return release;
   },
 };
 try {
   chrome.webRequest.onBeforeRequest.addListener((details) => {
-    const w = viviHopUrls.get(details.url);
+    const w = viviHopUrls.get(viviHopKey(details.url));
     if (!w || !viviIsFromExtension(details) || viviHopReqs.has(details.requestId)) return;
-    viviHopReqs.set(details.requestId, { base: w.base, off: w.off, first: details.url });
+    viviHopReqs.set(details.requestId, { base: w.base, off: w.off, first: details.url, w });
     if (viviHopReqs.size > 500) viviHopReqs.delete(viviHopReqs.keys().next().value);
   }, { urls: ['<all_urls>'] });
   chrome.webRequest.onBeforeSendHeaders.addListener((details) => {
     const h = viviHopReqs.get(details.requestId);
     if (!h || details.url === h.first) return {};
-    return h.off(h.base, details.url) ? { cancel: true } : {};
+    const why = h.off(h.base, details.url);
+    if (!why) return {};
+    h.w.blocked = why;
+    return { cancel: true };
   }, { urls: ['<all_urls>'] }, ['blocking']);
   const done = (details) => { viviHopReqs.delete(details.requestId); };
   chrome.webRequest.onCompleted.addListener(done, { urls: ['<all_urls>'] });

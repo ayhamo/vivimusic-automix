@@ -48,11 +48,17 @@
 
   // ── a visitor id per client (Morphe's VisitorIdRequester) ──
   const KEY = 'vivi-client-visitors', DAY = 864e5, KEEP_MS = 30 * DAY, MIN_AGE_TO_REPLACE_MS = 60e3;
-  const load = () => { try { return JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch { return {}; } };
+  // (null when storage can't be read: the ids in memory then stand, so one client's id doesn't wipe the others')
+  const load = () => { try { return JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch { return null; } };
   const save = (all) => { try { localStorage.setItem(KEY, JSON.stringify(all)); } catch { /* storage full or blocked: ids live for the page */ } };
-  let ids = load();
+  let ids = load() || {};
+  const fresh = () => load() || ids;   // the stored ids, else those of this page
   const keyOf = (c) => c.client.clientName + ' ' + c.client.clientVersion;
   const pending = new Map();
+  // a visitor id in one spelling: YouTube sends its base64 padding percent-encoded ("%3D%3D") and the
+  // player answer may echo it so; decoded, so the id asked and the one an answer hands out compare
+  // (a malformed % sequence is kept as it came)
+  const visitorOf = (s) => { const v = String(s || ''); try { return decodeURIComponent(v); } catch { return v; } };
   const cfg = (k) => { try { return window.ytcfg?.get?.(k); } catch { return undefined; } };
 
   async function post(endpoint, c, body, visitor, timeoutMs = 15000) {
@@ -84,13 +90,13 @@
 
   async function visitorFor(c) {
     const k = keyOf(c), v = ids[k];
-    if (v?.id && Date.now() - v.at < KEEP_MS) return v.id;
+    if (v?.id && Date.now() - v.at < KEEP_MS) return visitorOf(v.id);   // (one saved before 2026-12-16 may be encoded)
     if (pending.has(k)) return pending.get(k);
     const p = (async () => {
       try {
         const j = await post('visitor_id?prettyPrint=false&fields=responseContext.visitorData', c, { context: context(c, '') }, '', 5000);
-        const id = j?.responseContext?.visitorData || '';
-        if (id) { ids = { ...load(), [k]: { id, at: Date.now() } }; save(ids); }
+        const id = visitorOf(j?.responseContext?.visitorData);
+        if (id) { ids = { ...fresh(), [k]: { id, at: Date.now() } }; save(ids); }
         return id;
       } catch { return ''; } finally { pending.delete(k); }
     })();
@@ -100,17 +106,17 @@
   // A visitor id the server asked something of: dropped if at least `minAge` old (true: the next ask has
   // another one), else kept (false).
   function discard(c, id, minAge = 0) {
-    ids = load();
+    ids = fresh();
     const k = keyOf(c), v = ids[k];
-    if (!v || v.id !== id) return true;   // already replaced
+    if (!v || visitorOf(v.id) !== id) return true;   // already replaced
     if (Date.now() - v.at < minAge) return false;
     delete ids[k]; save(ids);
     return true;
   }
   // a new visitor id the answer hands out for this client (Morphe: updateVisitorIdIfNeed)
   function adopt(c, j, asked) {
-    const fresh = decodeURIComponent(j?.responseContext?.visitorData || '');
-    if (fresh && fresh !== asked) { ids = { ...load(), [keyOf(c)]: { id: fresh, at: Date.now() } }; save(ids); }
+    const id = visitorOf(j?.responseContext?.visitorData);
+    if (id && id !== asked) { ids = { ...fresh(), [keyOf(c)]: { id, at: Date.now() } }; save(ids); }
   }
 
   const botChecked = (ps) => ps?.status !== 'OK' && /not a bot/i.test(String(ps?.reason || '') + JSON.stringify(ps?.errorScreen || ''));
@@ -142,7 +148,7 @@
 
   // a client's visitor id whose links were refused partway (the 1 MB cap): the next ask gets a new one
   function forget(c) {
-    ids = load();
+    ids = fresh();
     if (!ids[keyOf(c)]) return;
     delete ids[keyOf(c)]; save(ids);
   }

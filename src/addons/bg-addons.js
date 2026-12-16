@@ -388,6 +388,8 @@
         if (key && tickets.get(ticket) === t) files.put(key, bytes, { mime, stream: outward(got).stream }).catch(() => {});
         return { bytes, mime };
       } catch (e) {
+        // (a redirect hop cancelled before it was sent, client.guarded: refused like a bad row, 8.1.4)
+        if (e?.redirected) return { none: `the file was redirected: ${e.redirected}`, refused: true };
         return { none: ctl.signal.aborted ? 'the file took too long' : C.scrub(`the file failed: ${e?.message || e}`) };
       } finally { clearTimeout(timer); }
     }

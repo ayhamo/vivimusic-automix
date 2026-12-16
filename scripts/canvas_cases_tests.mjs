@@ -213,6 +213,35 @@ await run('appleToken', async (c) => {
   report('appleToken', 'a 429: 5 min without Apple requests, doubling while they go on, normal after an answer', got,
     ['wait', 1, 'wait', 1, 'wait', 2, 'wait', 2, 'answer', 3, 'answer', 4, 'wait', 'answer']);
 }
+{
+  // (audit 2026-12-16) requests sent together that all come back 429 are one refusal: 5 min, not 40
+  const own = `${b64u({ alg: 'ES256', kid: 'WebPlayKid' })}.${b64u({ iss: 'AMPWebPlay', exp: 1863400000 })}.fakeSigOwn`;
+  let now = 1763400000000;
+  const ctx = appleTokenCtx(now, [own]);
+  ctx.__now = () => now;
+  vm.runInContext('Date.now = () => __now();', ctx);
+  await ctx.getOrFetchAmpToken();
+  let status = 429;
+  ctx.fetch = async () => { await new Promise((r) => setTimeout(r, 5)); return { status, ok: status === 200, headers: { get: () => null }, json: async () => ({}) }; };
+  const tryIt = async () => { try { await ctx.ampGet('/v1/test', {}); return 'answer'; } catch (e) { return /wait/.test(e.message) ? 'wait' : e.message; } };
+  const burst = await Promise.all([tryIt(), tryIt(), tryIt(), tryIt()]);
+  status = 200;
+  now += 5 * 60000 + 1;
+  report('appleToken', 'four 429s at once: one 5 min wait', [...burst, await tryIt()], ['wait', 'wait', 'wait', 'wait', 'answer']);
+}
+{
+  // (audit 2026-12-16, canvas.md §2 rule 1) a server error or an answer that can't be read is a failed
+  // lookup (it throws: not kept as a miss); a 404 or 403 is "nothing there" (null)
+  const own = `${b64u({ alg: 'ES256', kid: 'WebPlayKid' })}.${b64u({ iss: 'AMPWebPlay', exp: 1863400000 })}.fakeSigOwn`;
+  const ctx = appleTokenCtx(1763400000000, [own]);
+  await ctx.getOrFetchAmpToken();
+  const answer = (status, body) => { ctx.fetch = async () => new Response(body, { status, headers: { 'content-type': 'application/json' } }); };
+  const tryIt = async () => { try { return JSON.stringify(await ctx.ampGet('/v1/test', {})); } catch (e) { return 'throws: ' + e.message; } };
+  const got = [];
+  for (const [st, body] of [[503, ''], [500, '{}'], [200, '{"results":'], [404, ''], [403, ''], [200, '{"ok":1}']]) { answer(st, body); got.push(await tryIt()); }
+  report('appleToken', 'a 5xx or an unreadable answer throws, a 404 or 403 is null', got.map((g) => (g.startsWith('throws') ? 'throws' : g)),
+    ['throws', 'throws', 'throws', 'null', 'null', '{"ok":1}']);
+}
 await run('appleMotion', async (c) => {
   const primary = apCtx.extractEditorialVideoUrl(c.video, false);
   if (!primary) return null;

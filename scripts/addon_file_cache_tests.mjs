@@ -346,5 +346,24 @@ const cacheWith = (maxBytes, st = fakeStorage(), c = fakeCache()) => ({ st, c, F
   const got = await S.handle({ type: 'VIVI_ADDONS_FETCH', ticket: f.ticket });
   check('FETCH: redirected off https: refused, no bytes, nothing cached', [got.none, got.refused, got.bytes, (await files.stats()).files], ['the file was redirected: not https', true, undefined, 0]);
 }
+
+{
+  // (audit 2026-12-16) Firefox: a hop cancelled before it is sent rejects the fetch; that is the same
+  // refusal (the next row opens, 8.1.4), not "the file failed"
+  const st = fakeStorage({ addonsEnabled: true, addonsList: [{ id: 'idA', base: 'https://a.example/SECRET-A', name: 'A', host: 'a.example' }] });
+  const files = FC.create({ open: () => fakeCache(), storage: st, maxBytes: async () => 512e6, now: () => ++T });
+  const client = {
+    health: () => ({}),
+    find: async (song, addons) => ({ found: addons.map((a) => ({ addon: { ...a, name: a.id, host: 'a.example' }, rows: [{ id: 'r1' }] })), tried: [] }),
+    open: async (found) => ({ addon: { ...found[0].addon }, row: found[0].rows[0], stream: { url: 'https://cdn.example/f', transport: 'file', codec: 'flac' }, tried: [] }),
+  };
+  globalThis.__viviHopWatch = { add: () => { const r = () => {}; r.blocked = () => 'points at this machine'; return r; } };
+  const S = A.create({ storage: st, client, files, fetch: async () => { throw new TypeError('NetworkError when attempting to fetch resource.'); } });
+  const f = await S.handle({ type: 'VIVI_ADDONS_FIND', song: { title: 'Cancelled hop', artist: 'X', durationSec: 200 } });
+  await S.handle({ type: 'VIVI_ADDONS_OPEN', ticket: f.ticket });
+  const got = await S.handle({ type: 'VIVI_ADDONS_FETCH', ticket: f.ticket });
+  delete globalThis.__viviHopWatch;
+  check('FETCH: a redirect hop cancelled before it was sent: refused', [got.none, got.refused], ['the file was redirected: points at this machine', true]);
+}
 console.log(failed ? `\n${failed} failed` : '\nall passed');
 process.exit(failed ? 1 : 0);

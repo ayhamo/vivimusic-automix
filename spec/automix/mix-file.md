@@ -173,6 +173,10 @@ Test: `node --test scripts/test_automix_plan.mjs` (the "mix file" tests).
    stays in the Mix files row for the last imported file (while the app or page stays open). The
    readable mixes count, also those kept as saved or skipped by a refused lock; skipped mixes
    (rule 4) don't. With nothing playing, the PC asks to play any song first.
+   **[PC]** Every song of the file is queued, however many: the first 100 make the fresh queue, the
+   rest are added after them in parts of 100 (`music/get_queue` asked for 100 at a time, as Best
+   Mix's queue is written). Until 2026-12-16 the songs past the 601st were left out (the old cap of
+   300 mixes).
 
 8. **[all] Export.** "This pair" (the pair on screen, when it has an edit) or "all" (every saved
    override), written with `writeMixFile`: the override as saved without `engine` and `savedAt`, its
