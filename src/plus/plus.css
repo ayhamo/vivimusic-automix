@@ -572,22 +572,27 @@ ytmusic-player-bar .thumbnail-image-wrapper:has(> .vivi-addon-art-badge) { posit
 }
 /* lyrics-ui.js: YT Music's own tab content hidden under our lyrics panel (an attribute, never its inline display) */
 ytmusic-player-page #tab-renderer > [data-vivi-native-hidden] { display: none !important; }
-/* The player bar's volume slider (2026-12-14): YT Music's is 100 px (a 68 px track, 1.5% of the volume a
-   pixel) and gives way when the bar is short of room, down to about 30 px, too small to set a level. It
-   never shrinks now, and while it is shown (YT Music's .on-hover, or focus) it is 200 px, a 168 px track.
-   It grows to the left over the song's like, dislike and menu buttons, whose places don't move: they fade
-   out while it is shown and come back with it gone. Hidden, YT Music keeps it click-through
-   (pointer-events: none), so it covers nothing then. Its empty part shows faintly (the theme's
-   --paper-slider-container-color is transparent, so at 35% only a third of a line showed, apart from
-   the volume icon). */
+/* The player bar's volume slider (2026-12-14, revised 2026-12-15): YT Music's is 100 px (a 68 px track,
+   1.5% of the volume a pixel) and gives way when the bar is short of room, down to about 30 px, too small
+   to set a level. It never shrinks now, and keeps YT Music's 100 px while shown (.on-hover, or focus): a
+   200 px slider widened the right controls on hover, and YT Music's centerPlayerBar() (run at each new
+   song, resize and fullscreen) copies the wider of the two sides onto both as an inline width, so a song
+   that changed under a hovered slider left both sides 424 px wide until the next song: the title cut to
+   one letter, an empty gap where the slider had been, and the like, dislike and menu buttons under the
+   slider. Its empty part shows faintly (the theme's --paper-slider-container-color is transparent, so at
+   35% only a third of a line showed, apart from the volume icon). */
 ytmusic-player-bar .volume-slider.ytmusic-player-bar { flex-shrink: 0 !important; min-width: 100px; }
 ytmusic-player-bar .volume-slider.ytmusic-player-bar.on-hover,
 ytmusic-player-bar .volume-slider.ytmusic-player-bar:focus {
-  width: 200px !important;
   --paper-slider-container-color: rgba(255, 255, 255, 0.22) !important;
 }
-ytmusic-player-bar .middle-controls-buttons { transition: opacity 0.2s; }
-ytmusic-player-bar:has(.volume-slider.on-hover, .volume-slider:focus) .middle-controls-buttons {
-  opacity: 0;
-  pointer-events: none;
+/* The pill bar is at most 1120 px wide, so the sides are sized from what they hold, never from the
+   widths centerPlayerBar() froze (a snapshot that goes stale when a side changes after it, e.g. the
+   Automix button or a longer time): equal sides keep the song centred while there is room, and once
+   the title needs it the longer side keeps its own width and the shorter one gives way. The title takes
+   what is left and is cut only when the bar is full. */
+html.vivi-pill-player ytmusic-player-bar:not([hidden]) {
+  grid-template-columns: 1fr minmax(0, auto) 1fr !important;
 }
+html.vivi-pill-player ytmusic-player-bar .left-controls.ytmusic-player-bar,
+html.vivi-pill-player ytmusic-player-bar .right-controls.ytmusic-player-bar { width: auto !important; }
