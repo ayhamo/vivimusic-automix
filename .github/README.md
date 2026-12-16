@@ -24,6 +24,10 @@ Vivimusic Web is made by **[Archimetrix](https://github.com/Archimetrix/VIVIMUSI
 - **Blend length.** Auto picks 4 or 8 bars per pair by the phone player's rules (8 only when both sides are calm, never over 12-16 s); or "Up to 4 / 8 / 16 / 32 bars", the web player's setting.
 - **Analysis cache.** Each song is analysed once. The Audio playback card shows how many are saved and has a **Clear** button.
 - A toast shows each mix (bars, length, BPM) and "Blend finished". A pause, seek, skip or ad during a mix stops it cleanly.
+- **Automix v2.** Tempos up to 12% apart glide to meet. Pairs that can't blend get a bridge, a hand-over or an echo out, and Auto can use the editor's tools too, such as an echo on the exit or a loop under the next song's entry.
+- **Overview and transition editor.** Shows the coming mix with both songs' waveforms and lets you change it per pair: presets, lanes, drawn curves, beat match, length and window. Mix files (up to 5 MB) import and export your edits.
+- **Apple Music's analysis.** For songs Apple Music has, its own beat grid and key replace the models, so a song is ready in about 5 s.
+- **Best Mix order** reorders the coming songs for the best transitions, and **Analyse the queue** analyses a whole playlist ahead of time.
 
 ### Addons (from the third app)
 - **Your own addons as the source.** Add a compatible addon link (with your own token) in the popup's **Addons** card. When an addon has the playing song, its copy, lossless or Hi-Res when it has one, is lined up against YouTube's audio and takes over. YouTube's player still controls playback and the queue, and its sound comes back if the copy doesn't line up.
