@@ -790,3 +790,22 @@ test('a mix called off by a seek back is asked for again (reqId cleared; playbac
   assert.equal(ctx.failedId, '', 'and the song is not marked as failed');
 });
 
+
+test('the mix is over at its window\'s end: the bar\'s "Mixing" and the overview stop there, not at the take-over (editor.md §6, 2026-12-15)', () => {
+  // a blend of 18 s from t0 20; B glides on the incoming deck and the player takes over 3.3 s past the window (mixEnd)
+  const run = (expr, live, now) => vm.runInContext(between(xf, '  function mixBeat()', '\n  function stepPulse') + between(xf, '  function mixShown()', '\n  function overviewSnapshot') + expr,
+    vm.createContext({ live, graph: () => ({ ctx: { currentTime: now } }) }));
+  const L = { phase: 'mixing', mixStart: 20, mixEnd: 41.3, winEnd: 38, beatSec: 0.5 };
+  assert.ok(run('mixBeat()', L, 37.9), 'mixing inside the window');
+  assert.equal(run('mixBeat()', L, 38.1), null, 'no "Mixing" past the window while B waits for the player');
+  assert.equal(run('mixShown()', L, 37.9), L);
+  assert.equal(run('mixShown()', L, 38.1), null, 'the overview no longer shows the mix past its window');
+  // the player hasn't moved on yet (a late player): the mix stays the overview's, so the old pair isn't shown as editable
+  assert.equal(run('mixShown()', { ...L, phase: 'asked' }, 38.1)?.phase, 'asked');
+  // a plain crossfade (no window end of its own): as before, up to mixEnd
+  assert.ok(run('mixBeat()', { phase: 'mixing', mixStart: 20, mixEnd: 26, beatSec: 0 }, 25.9));
+  // set where the window is known: a blend's t0 + D, a loop mix's elementAt
+  assert.match(xf, /live\.mixEnd = t0 \+ D;\r?\n\s+live\.winEnd = t0 \+ D;/);
+  assert.match(xf, /live\.mixEnd = x\.elementAt \+ 0\.15;\r?\n\s+live\.winEnd = x\.elementAt;/);
+  assert.match(between(xf, '  function overviewSnapshot() {', 'if (!A?.isEnabled())'), /const live = mixShown\(\);/);
+});

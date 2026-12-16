@@ -311,10 +311,30 @@ speed after the window (§4 Sync); A is not heard meanwhile. Effect returns ring
 **[PC]** `closeOut` in `crossfade.js`. (Until 2026-12-09 A played on behind B until the player took
 over, about 5 s after an 8-bar Sync mix.)
 
+**[all] The mix is over at the window's end** for what the app shows too (ruled 2026-12-15, the user:
+"once its out of automix window, its done, no more mixing"). From there no "Mixing" on the player
+bar, no beat pulse, and the overview leaves the mix (its Automix button no longer "mixing now"). The
+app's own hand-back of B to the player (the take-over) is no part of the mix, wherever it falls after
+the window: the same song at the same spot and level (playback.md targets), unheard and unshown.
+**[PC]** `live.winEnd` (a blend's `t0 + D`, a loop mix's `elementAt`): `mixBeat` and `mixShown` in
+`crossfade.js` stop there; the incoming deck still hands B over behind it (`blendTakeOver`: B's
+glide back, then `GLIDE_EAR_SEC` matched by ear). Until then both ran on to the take-over: past
+the window by B's glide back plus 3 s (3.0 s on a Glide, live 2026-12-15; 13 s on a Sync mix 5%
+apart). `scripts/automix_engine_audit_tests.mjs` checks it.
+
 **Snapping:** each position snaps to its own song's grid.
 - A's mix-out snaps to A's end grid (`tailGrid`); B's mix-in snaps to B's opening grid.
-- Downbeats by default, beats on a long-press (phone) or with Shift (extension).
+- Downbeats by default (the phone; the PC's drag steps are below), beats on a long-press (phone) or
+  with Shift (extension).
 - With beat match Off, nothing snaps.
+- **[PC]** A drag moves in steps of about 1 s of song time from where the song was (the user's ruling
+  of 2026-12-15: the downbeat steps moved it 4 s at a time on a slow song). Beat-matched (beat match
+  not Off, a plan that isn't a crossfade, the song has a grid) a step is the whole number of that
+  song's beats nearest 1 s (at least one: 2 beats, 1.28 s, at 94 BPM; 1 beat at 60 BPM), so the two
+  songs stay in time and the offset of a nudge or an imported position is kept; otherwise exactly 1 s.
+  Shift snaps to the song's beats (free with beat match Off). A step past a limit moves one step back
+  inside; with no step inside, the song stays where the drag last had it. The position is saved as a
+  nudge is (bar, beat, `nudgeMs` and `sec`).
 - Nudges are 10 ms steps (`nudgeMs`, ±2000 ms at most). A nudge past that is refused with
   "Nudges reach 2 s at most: drag the song instead".
 - A nudge stops at the window's limits (below), as a drag does: one that would leave them is refused
@@ -329,9 +349,20 @@ over, about 5 s after an 8-bar Sync mix.)
     and the position is saved as `{bar: 0, sec}`.
   - A bar is 4 beats. Positions are `downbeatSec + j × beatSec`, with bar = floor(j / 4) and beat
     = j − 4 × bar.
+  - **[PC]** A position off the grid (a drag in seconds, a nudge, where the plan had an unsaved side)
+    is saved on its nearest beat j with the rest as `nudgeMs`, either way (−½ to +½ beat). (Until
+    2026-12-15 the beat before it: a 10 ms nudge back from a downbeat showed the bar before it.)
 
 **Readout while dragging:**
 "A mixes out at 3:12.4 (bar 81) · B enters at 0:32.4 (bar 17)".
+- **[PC]** After a 10 ms nudge, until the next edit, the readout shows where the plan now plays the
+  window, to the millisecond ("A mixes out at 3:12.410"), the plan's warnings after it ("· ⚠ the
+  mix-out moved to …" when the planner clamps the saved position): to a tenth of a second a nudge
+  showed no change, and the buttons looked dead (the user, 2026-12-15, "these buttons do not work?").
+- **[PC]** While the window can't be moved, its buttons say why in their tooltip and the note shows
+  it when nothing else is shown: "A loop mix places its own window: pick another preset (or Custom)
+  to move it", or "Mixing now: the window is for the next time these two play". (They were greyed
+  out with no reason.)
 
 **Stored as** a bar index on that song's grid, plus the nudge, plus the seconds it meant when saved
 (`sec`).
@@ -426,7 +457,9 @@ What the limits are, in words:
     isn't in hand within 5 s, the old jump: the 4 s hand lead + the 14 s tail copy lead + 3 s + the
     ramp (8 s instead of the tail lead for a loop), which leaves time to ask for it. A loop mix's copy
     is cut from its loop deck, ready before its plan: it seeks at once. Greyed out while the plan
-    isn't editable or under 25 s are left.
+    isn't editable or under 25 s are left. With the player paused far from the mix, as while
+    editing, it is still Preview and plays after the jump (2026-12-15; it resumed the player where it
+    stood, 2 minutes before the mix). Near the mix or during it, paused, ▶ resumes as before.
   - **[phone]** The same seek point, 10 s before the mix is heard (2026-12-08; it was the old jump).
     The phone plays the mix on its own decks, which must be built and armed before the takeover, 6 s
     after that point; the tick builds them only 14 s before the takeover. The decoded copies they are
@@ -498,6 +531,30 @@ With no override the preset row shows "Auto · <what the planner chose>":
 | `style: crossfade`, `handoff` | Auto · Hand-over |
 | `style: crossfade`, `bridge` | Auto · Bridge |
 
+**[PC] Auto's lanes** (ruled 2026-12-15: Auto uses all the tools, and the editor shows what it
+chose). While Auto plans the mix (no preset, or `preset: auto`, a migrated `family`):
+- Every lane's dropdown shows "Auto", an entry only Auto shows and that can't be picked. What the
+  plan plays is drawn in the canvas from `plan.curves` (§14 rule 5), as before. (Until 2026-12-15
+  the dropdowns showed Fade's lanes, Smooth crossfade and Center bass swap, which Auto doesn't play.)
+- The first change from Auto (Custom, a shape picked in a lane, Draw) starts from the plan's own
+  curves, not Fade's: each lane becomes a drawing (§10) of that lane's curves in `plan.curves`
+  (`gain`; `bassDb`, `midDb`, `highDb`; `lowpassHz`, `highpassHz`, `noise`; `echoSend`,
+  `reverbSend`, `delaySend`), on the drawing's x (§10 rule 4, the plan's beat or seconds), `none`
+  where the plan has none of a lane's curves; the Effects lane keeps the plan's echo and delay times
+  (`fxTime`, as 1, ¾ or ½ beat); the Looping lane is the plan's loop (`loopSec` in A's beats, when
+  that is 1, 2, 4, 8 or 16), else none. The lane that was changed takes the new choice.
+  - The faders are read without the plan's loudness trim (`trim`), which a preset's plan puts on
+    its faders again.
+  - Each curve keeps only the points that draw it within 0.5 % of its lane's height, at most 64 (the
+    planner samples its fades 8 times a second). A shape's curves turned into points by Draw (§10
+    rule 6) are thinned the same way, so a bass ramp of 17 points on one beat is its 2 ends.
+  - The length shown is kept when Length is Auto, as for a drawing edit (§10 rule 6).
+  - A lane still holding the drawing this first change gave it is replaced without "Replace the
+    drawing?" (§10 rule 6) while the dialog stays open.
+  - On a loop mix (`style: loop`, no curves of its own to read) the first change starts from Fade's
+    lanes, as before.
+  - Not carried over: the plan's window (it stays Auto) and B's cue jumps.
+
 ## 8. Editing during a mix (question 11)
 
 An edit made while the pair's mix is playing applies the next time the pair mixes, as today. The mix
@@ -518,6 +575,12 @@ the window.
      beatSec)` for gain, the shelves and the filters.
    - It keeps the planner's tempo ramp before the mix and the rate curve for the beat-match mode.
 4. `family` (migrated picks only) forces the planner's own blend or filter mix, as today.
+5. **[PC]** An edit is planned at once, with the player paused too (`crossfade.js` `pausedPlan`,
+   2026-12-15): the overview's header, canvas, readout and lanes show it before the song plays on.
+   Nothing is asked for or handed over while paused. (Until then the tick planned only while the song
+   played: an edit made while paused, as editing usually is, showed nothing, and the nudges, presets
+   and lanes looked broken.)
+6. **[PC]** Auto's lanes as the starting point of a first change: §7 "Auto's lanes".
 
 Both engines play `plan.curves`. The extension's engine plays gain, the low and high shelves (the
 bass on the shelf and its two peaks, §3 "The bass band"), HP, LP and rate on both decks. The phone's blend engine plays the same six.
@@ -624,6 +687,9 @@ drawing read-only first):
   on the PC an Undo button beside Reset to Auto while the drawing's tools are hidden. Custom keeps
   the drawings and doesn't ask; Reset to Auto is the explicit clear (§1) and doesn't ask either.
 - Each edit is saved at once, as any other edit, so the next plan (and Preview) plays it.
+- **[PC]** The Customize section (the lane dropdowns) stays open or closed as it was left, from one
+  opening of the overview to the next while the page is open (2026-12-15: it was closed at each
+  opening, one click more before every lane edit).
 
 **7. To plan.curves** (§9): a drawn lane replaces that lane's curves of the shape; the planner's
 tempo stays, as for any preset.

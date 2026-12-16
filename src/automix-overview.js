@@ -8,7 +8,7 @@
  *
  * Beyond BitChord, the transition editor (spec/automix/editor.md): a preset
  * or custom lanes, beat match, a length (Auto, 2 to 32 bars) and the window
- * (each song dragged under the mix, snapped to its grid, nudged in 10 ms) can
+ * (each song dragged under the mix in steps of about 1 s, beats with Shift, nudged in 10 ms) can
  * be set for each pair of songs, kept (or locked) for the next time the pair
  * plays, and Preview jumps to just before the mix. A lane can be drawn point by
  * point instead (editor.md §10): Draw in its dropdown, then the curve chips.
@@ -242,6 +242,7 @@
 
   // ───────── the dialog ─────────
   let ui = null;   // { root, card, canvas, ... } while open
+  let customOpen = false;   // the Customize section open, kept from one opening to the next
   let frame = 0, sig = '', staticLayer = null, songsSig = '', drawnShape = null;
 
   function open() {
@@ -278,7 +279,11 @@
         const btn = document.querySelector('#play-pause-button');
         const v = document.querySelector('video');
         if (btn) btn.click(); else if (v) { if (v.paused) v.play(); else v.pause(); }
-      } else if (st?.editable && st.previewAt > 0) { if (xf().previewMix) void xf().previewMix(); else xf().seekTo(st.previewAt); }
+      } else if (st?.editable && st.previewAt > 0) {
+        // (paused, as while editing: the jump plays too, one press to hear the edit)
+        const go = () => { const v = document.querySelector('video'); if (!v?.paused) return; const b = document.querySelector('#play-pause-button'); if (b) b.click(); else void v.play(); };
+        if (xf().previewMix) void xf().previewMix().then(go); else { xf().seekTo(st.previewAt); go(); }
+      }
     });
     // §14 rule 7: the length pill under the window (the choices of §6)
     const pill = el('select', 'vivi-amx-ov-pill');
@@ -307,9 +312,12 @@
     legend.append(clock);
     const controls = el('div', 'vivi-amx-ov-controls');
     // a shape or preset over a drawing asks first, and Undo brings the drawing back (editor.md §10 rule 7)
-    const presetRow = chipRow('Preset', PRESETS, (v) => { if (v !== 'custom' && !replaceDrawing(null)) { sig = ''; return; } pick(v === 'custom' ? { preset: 'custom', lanes: lanesNow() } : { preset: v }); });
+    const presetRow = chipRow('Preset', PRESETS, (v) => { if (v !== 'custom' && !replaceDrawing(null)) { sig = ''; return; } if (v === 'custom') pickLanes(lanesNow()); else pick({ preset: v }); });
     const custom = el('details', 'vivi-amx-ov-custom');
     custom.append(el('summary', '', 'Customize'));
+    // (open as it was left: the lanes were one click further away at each opening)
+    custom.open = customOpen;
+    custom.addEventListener('toggle', () => { customOpen = custom.open; });
     const laneSel = {};
     // Spotify's lane names: the `effect` lane is its Filter (editor.md §2)
     for (const [k, label] of [['volume', 'Volume'], ['eq', 'EQ'], ['effect', 'Filter'], ['fx', 'Effects'], ['looping', 'Looping']]) {
@@ -317,11 +325,16 @@
       const sw = el('i');
       sw.style.background = LANE_COLORS[k];
       const sel = el('select');
+      // (Auto: the plan's own curves, shown while Auto plans the mix; never picked, editor.md §7)
+      const auto = el('option', '', 'Auto');
+      auto.value = 'auto'; auto.disabled = true; auto.hidden = true;
+      sel.append(auto);
       for (const [v, t] of LANE_OPTIONS[k]) { const o = el('option', '', t); o.value = v; sel.append(o); }
       sel.addEventListener('change', () => {
         if (sel.value === 'draw') { startDraw(k); return; }
+        if (sel.value === 'auto') return;
         if (!replaceDrawing(k)) { sig = ''; return; }
-        pick({ preset: 'custom', lanes: { ...lanesNow(), [k]: sel.value } });
+        pickLanes({ ...lanesNow(), [k]: sel.value });
       });
       lab.append(sw, document.createTextNode(label), sel);
       custom.append(lab);
@@ -354,6 +367,7 @@
       const b = el('button', 'vivi-amx-ov-chip', text);
       b.type = 'button';
       b.title = `${side === 'out' ? 'The playing song' : 'The next song'} ${d < 0 ? 'earlier' : 'later'} by ${NUDGE_MS} ms`;
+      b.dataset.title = b.title;
       b.addEventListener('click', () => { if (!b.disabled) nudge(side, d); });
       nudges.append(b);
       return b;
@@ -361,13 +375,13 @@
     const nudgeBtns = [nudgeBtn('out', -1, 'A −10 ms'), nudgeBtn('out', 1, 'A +10 ms'), nudgeBtn('in', -1, 'B −10 ms'), nudgeBtn('in', 1, 'B +10 ms')];
     const winReset = el('button', 'vivi-amx-ov-chip', 'Auto');
     winReset.type = 'button';
-    winReset.title = 'The planner places the window';
+    winReset.title = winReset.dataset.title = 'The planner places the window';
     winReset.addEventListener('click', () => { if (!winReset.disabled) pick({ window: null }); });
     nudges.append(winReset);
     // B's late entry (mix-file.md rule 2): seconds into the mix before B starts at its mix-in
     const lateIn = el('input');
     lateIn.type = 'number'; lateIn.min = '0'; lateIn.max = '60'; lateIn.step = '0.1'; lateIn.value = '0';
-    lateIn.title = 'B comes in this long after the mix starts, silent until then (a late entry, as in a Spotify mix); 0: with the mix';
+    lateIn.title = lateIn.dataset.title = 'B comes in this long after the mix starts, silent until then (a late entry, as in a Spotify mix); 0: with the mix';
     // (an emptied or unreadable field is no number: nothing saved, the saved one shows again; Number('') was 0 and cleared it)
     lateIn.addEventListener('change', () => setLate(lateIn.value.trim() === '' ? NaN : Number(lateIn.value)));
     const late = el('label', 'vivi-amx-ov-repeat');
@@ -382,7 +396,7 @@
     lock.addEventListener('click', () => { if (!lock.disabled) pick({ lock: lock.getAttribute('aria-pressed') !== 'true' }); });
     const reset = el('button', 'vivi-amx-ov-btn', 'Reset to Auto');
     reset.type = 'button';
-    reset.addEventListener('click', () => { const s = xf()?.overview?.(); if (s?.pairKey && !reset.disabled) { xf().setPairPick(s.pairKey, null); refused = null; pendingDraw = null; sig = ''; } });   // (a Draw waiting on a loop mix goes with the edit)
+    reset.addEventListener('click', () => { const s = xf()?.overview?.(); if (s?.pairKey && !reset.disabled) { xf().setPairPick(s.pairKey, null); refused = null; nudged = ''; pendingDraw = null; sig = ''; } });   // (a Draw waiting on a loop mix goes with the edit)
     const note = el('span', 'vivi-amx-ov-note', '');
     const badge = el('span', 'vivi-amx-ov-badge', 'Custom');
     badge.hidden = true;
@@ -523,9 +537,11 @@
   // An edit of this pair's override (editor.md §1): merged into what is saved; a field set to its
   // Auto value goes; picking a preset drops a migrated pick's family. The planner gets it next tick.
   let refused = null;   // { pair, text }: a refused save, shown while that pair is on screen
+  let nudged = '';      // the pair a 10 ms nudge was saved for: its readout to the millisecond until the next edit
   function pick(change) {
     const s = xf()?.overview?.();
     if (!s?.pairKey || !s.toId) return;
+    nudged = '';
     const next = { ...(A().migratePick(s.pick) || {}), ...change };
     if ('preset' in change) delete next.family;
     if (next.preset !== 'custom') delete next.lanes;
@@ -536,12 +552,103 @@
     refused = r?.refused ? { pair: s.pairKey, text: r.refused } : null;
     sig = '';
   }
-  // the lanes on screen: the custom ones, else the preset's, else Smooth's
-  function lanesNow() {
-    const s = xf()?.overview?.();
-    const ov = A().migratePick(s?.pick);
-    return { ...(ov?.preset === 'custom' && ov.lanes ? ov.lanes : A().PRESET_LANES[ov?.preset] || A().PRESET_LANES.smooth) };
+  // Custom with these lanes; with a drawn lane (Auto's curves too) the length shown is kept when Length
+  // is Auto, as a drawing edit keeps it (§10 rule 6): Auto could otherwise shorten the window under it
+  function pickLanes(lanes) {
+    const s = xf()?.overview?.(), ov = A().migratePick(s?.pick) || {};
+    const drawn = Object.values(lanes).some((v) => v && typeof v === 'object');
+    const bars = !ov.bars && drawn && s?.mix && [2, 4, 8, 16, 32].includes(s.mix.bars) && s.mix.style !== 'crossfade' && s.mix.style !== 'loop' ? s.mix.bars : null;
+    pick({ preset: 'custom', lanes, ...(bars ? { bars } : {}) });
   }
+  // The lanes a change starts from: the custom ones, else the preset's; on Auto the plan's own curves,
+  // each lane as a drawing (editor.md §7, ruled 2026-12-15), and Fade's only where the plan has no
+  // curves to read (a loop mix)
+  function lanesNow(s = xf()?.overview?.()) {
+    const ov = A().migratePick(s?.pick);
+    if (ov?.preset === 'custom' && ov.lanes) return { ...ov.lanes };
+    if (A().PRESET_LANES[ov?.preset]) return { ...A().PRESET_LANES[ov.preset] };
+    const auto = !ov?.preset || ov.preset === 'auto' ? autoLanes(s) : null;
+    if (auto) autoSeed = { pair: s.pairKey, lanes: Object.fromEntries(Object.entries(auto).map(([k, v]) => [k, JSON.stringify(v)])) };
+    return { ...(auto || A().PRESET_LANES.smooth) };
+  }
+  // Auto's plan as lanes: each lane's curves of plan.curves read back to points on the drawing's x (the
+  // way the planner reads a drawing back, §10 rule 4), 'none' where the plan has none of that lane's
+  // curves, the Looping lane from the plan's loop. null: nothing to read (no plan, a loop mix).
+  let autoSeed = null;   // { pair, lanes: { lane: JSON } }: the lanes a first change from Auto saved, as saved
+  const AUTO_POINTS = 64;   // at most this many points a line (half of the 128 a line takes: room to add)
+  function autoLanes(s) {
+    const m = s?.mix, c0 = m?.curves;
+    if (!c0 || m.style === 'loop' || s.x || !(s.D > 0)) return null;
+    const c = drawCtx(s), r3 = (v) => Math.round(v * 1e3) / 1e3;
+    // (Auto's faders carry the plan's loudness trim, which a custom plan puts on its faders again
+    // (crossfade.js presetGains): read back without it, as automix.js trimmed put it on)
+    const tr = m.trim, ss = (x) => x * x * (3 - 2 * x), gi = 10 ** ((tr?.inDb || 0) / 20), go = 10 ** ((tr?.outDb || 0) / 20);
+    const untrim = (side, t, v) => { const x = Math.max(0, Math.min(1, t / s.D)); return v / (side === 'in' ? gi + (1 - gi) * ss(x) : 1 + (go - 1) * ss(x)); };
+    const lanes = {};
+    for (const lane of ['volume', 'eq', 'effect', 'fx']) {
+      const keys = Object.keys(CURVES).filter((k) => CURVES[k].lane === lane);
+      const d = { unit: c.unit, out: lane === 'volume' ? [] : {}, in: lane === 'volume' ? [] : {} };
+      for (const side of ['out', 'in']) {
+        for (const key of keys) {
+          const pts = (c0[side]?.[key] || []).filter(([t]) => t >= -1e-6 && t <= s.D + 1e-6);
+          if (!pts.length) continue;
+          const val = (t, v) => (key === 'gain' ? r3(Math.min(1, untrim(side, t, v))) : key.endsWith('Hz') ? Math.round(v) : r3(v));
+          const xs = thin(pts.map(([t, v]) => [r3(Math.max(0, A().drawX(Math.max(0, t), c.unit, c.beatSec, c.glide))), val(t, v)]), CURVES[key].norm);
+          if (CURVES[key].name) d[side][CURVES[key].name] = xs; else d[side] = xs;
+        }
+      }
+      if (lane === 'fx' && c0.fxTime) {
+        // the echo's and the delay's time as the plan has them, in A's beats (§12 rule 3: 1, ¾ or ½)
+        const near = (sec, opts) => { const b = sec / (m.beatSec > 0 ? m.beatSec : c.beatSec); return opts.reduce((a, o) => (Math.abs(o - b) < Math.abs(a - b) ? o : a)); };
+        if (c0.fxTime.echoSec > 0) d.echoBeats = near(c0.fxTime.echoSec, [1, 0.75, 0.5]);
+        if (c0.fxTime.delaySec > 0) d.delayBeats = near(c0.fxTime.delaySec, [0.75, 0.5]);
+      }
+      const n = A().normalizeDrawing(lane, d);
+      if (lane === 'volume' && (!n || n === 'none')) return null;   // (a plan always has its faders)
+      lanes[lane] = n || 'none';
+    }
+    // the Looping lane (§13): the loop the plan plays, in beats of A
+    const beats = m.loopSec > 0 && m.beatSec > 0 ? Math.round(m.loopSec / m.beatSec) : 0;
+    lanes.looping = LANE_OPTIONS.looping.some(([v]) => v === `loop${beats}`) ? `loop${beats}` : 'none';
+    return lanes;
+  }
+  // A curve's points, as few as draw it within half a percent of its lane's height (Ramer-Douglas-Peucker
+  // on the lane's own scale), at most AUTO_POINTS: the planner samples its fades 8 times a second, and a
+  // shape's bass ramp is 17 points on one beat (a straight line on the knob), too close to pick one out
+  function thin(pts, norm) {
+    if (pts.length <= 2) return pts;
+    const y = pts.map(([, v]) => norm(v)), x0 = pts[0][0], span = Math.max(1e-6, pts[pts.length - 1][0] - x0);
+    const X = pts.map(([x]) => (x - x0) / span);
+    for (let tol = 0.005; ; tol *= 1.5) {
+      const keep = new Uint8Array(pts.length);
+      keep[0] = keep[pts.length - 1] = 1;
+      const stack = [[0, pts.length - 1]];
+      while (stack.length) {
+        const [a, b] = stack.pop();
+        let best = -1, bd = tol;
+        for (let i = a + 1; i < b; i++) {
+          // (a step, two points at one x, is kept whole: its drop is off any line)
+          const f = X[b] - X[a] > 1e-9 ? (X[i] - X[a]) / (X[b] - X[a]) : 0;
+          const dist = X[i] === X[i - 1] || X[i] === X[i + 1] ? Infinity : Math.abs(y[i] - (y[a] + (y[b] - y[a]) * f));
+          if (dist > bd) { bd = dist; best = i; }
+        }
+        if (best > 0) { keep[best] = 1; stack.push([a, best], [best, b]); }
+      }
+      const out = pts.filter((_, i) => keep[i]);
+      if (out.length <= AUTO_POINTS || tol > 1) return out;   // (steps alone past it: kept)
+    }
+  }
+  // every curve of a lane's drawing thinned (thin)
+  function thinDrawing(lane, d) {
+    if (!d || typeof d !== 'object') return d;
+    const c = JSON.parse(JSON.stringify(d));
+    for (const key of Object.keys(CURVES).filter((k) => CURVES[k].lane === lane)) {
+      for (const side of ['out', 'in']) { const pts = pointsOf(c, key, side); if (pts.length > 2) Object.assign(c, withPoints(c, key, side, thin(pts, CURVES[key].norm))); }
+    }
+    return c;
+  }
+  // a lane as a first change from Auto saved it, untouched since (no "Replace the drawing?" for it)
+  const autoSeeded = (s, lane, v) => autoSeed?.pair === s?.pairKey && autoSeed.lanes[lane] === JSON.stringify(v);
   // "Auto · <what the planner chose>" (editor.md §7)
   function autoName(m) {
     if (!m) return 'Auto';
@@ -554,7 +661,7 @@
   // ───────── the window (editor.md §6) ─────────
   // Each song is dragged under the mix's frame: its lane (top: the playing song, A; bottom: the
   // next, B) moves, and the song second at the frame's start is that song's mix-out or mix-in.
-  // Snapped to that song's downbeats (beats with Shift), not at all with beat match Off.
+  // In steps of about 1 s, whole beats when beat-matched (beats with Shift; 1 s, free with Shift, with beat match Off).
   let drag = null;   // { side, x0, base, sec, pos, s, w, span, limit }
   const fmtSec = (t) => { t = Math.max(0, t); const m = Math.floor(t / 60); return `${m}:${(t - m * 60).toFixed(1).padStart(4, '0')}`; };
   function gridFor(s, side) { return A().editorGrid?.(A().get(side === 'out' ? s.fromId : s.toId), side) || null; }
@@ -567,16 +674,20 @@
       const bar = Math.floor(j / 4), beat = j - 4 * bar;
       return { bar, ...(beat ? { beat } : {}), sec: grid.downbeatSec + j * b };
     }
-    const j = Math.floor((sec - grid.downbeatSec) / b + 1e-9), bar = Math.floor(j / 4), beat = j - 4 * bar;
+    // (the nearest beat, the rest a nudge either way: a 10 ms nudge before a bar showed the bar before it)
+    const j = Math.round((sec - grid.downbeatSec) / b), bar = Math.floor(j / 4), beat = j - 4 * bar;
     const nudgeMs = Math.round((sec - grid.downbeatSec - j * b) * 100) * 10;
     return { bar, ...(beat ? { beat } : {}), ...(nudgeMs ? { nudgeMs } : {}), sec };
   }
   const barNo = (p) => p.bar + 1;   // on screen bars count from 1
-  function readout(s, out, inn) {
+  // (ms: to the millisecond, after a 10 ms nudge: to a tenth of a second one showed no change)
+  function readout(s, out, inn, ms = false) {
     // (a position in seconds only, from a mix file, has no bar until it is moved here)
     const bar = (p) => (Number.isInteger(p.bar) ? ` (bar ${barNo(p)})` : '');
-    return `A mixes out at ${fmtSec(out.sec)}${bar(out)} · B enters at ${fmtSec(inn.sec)}${bar(inn)}${inn.delaySec ? `, ${inn.delaySec} s into the mix` : ''}`;
+    const at = (p) => (ms ? fmtMs(p.sec) : fmtSec(p.sec));
+    return `A mixes out at ${at(out)}${bar(out)} · B enters at ${at(inn)}${bar(inn)}${inn.delaySec ? `, ${inn.delaySec} s into the mix` : ''}`;
   }
+  const fmtMs = (t) => { t = Math.max(0, Math.round(t * 1000) / 1000); const m = Math.floor(t / 60); return `${m}:${(t - m * 60).toFixed(3).padStart(6, '0')}`; };
   function windowEditable(s) {
     const ov = A().migratePick(s?.pick);
     return !!s && !s.why && s.editable && !!s.toId && s.mix.style !== 'loop' && ov?.preset !== 'loop';
@@ -612,12 +723,28 @@
     const [lo, hi] = limitsOf(s, drag.side);
     const sec = Math.max(lo, Math.min(want, hi));
     const grid = gridFor(s, drag.side), snap = ov?.beatMatch !== 'off';
-    let pos = positionOf(sec, grid, snap, e.shiftKey);
-    // a snap past a limit: the nearest step inside it
-    if (snap && grid && (pos.sec < lo - 1e-6 || pos.sec > hi + 1e-6)) {
-      const step = grid.beatSec * (e.shiftKey ? 1 : 4);
-      const inside = positionOf(pos.sec + (pos.sec < lo ? step : -step), grid, snap, e.shiftKey);
-      if (inside.sec >= lo - 1e-6 && inside.sec <= hi + 1e-6) pos = inside;
+    const out = (p) => p.sec < lo - 1e-6 || p.sec > hi + 1e-6;
+    let pos;
+    if (e.shiftKey && snap && grid) {
+      // Shift: the song's beats
+      pos = positionOf(sec, grid, true, true);
+      // a snap past a limit: the nearest step inside it
+      if (out(pos)) {
+        const inside = positionOf(pos.sec + (pos.sec < lo ? grid.beatSec : -grid.beatSec), grid, true, true);
+        if (!out(inside)) pos = inside;
+      }
+    } else if (e.shiftKey) pos = positionOf(sec, grid, false, false);   // (beat match Off: free)
+    else {
+      // steps of about 1 s from where the song was (the user's ruling of 2026-12-15; downbeats before, 4 s
+      // on a slow song). Beat-matched, a step is the whole number of the song's beats nearest 1 s (2 at
+      // 94 BPM, 1.28 s), so the two songs stay in time and a nudge's offset is kept; else 1 s.
+      const step = snap && grid && s.mix.style !== 'crossfade' ? Math.max(1, Math.round(1 / grid.beatSec)) * grid.beatSec : 1;
+      let t = drag.base + Math.round((sec - drag.base) / step) * step;
+      if (t < lo - 1e-6) t += step; else if (t > hi + 1e-6) t -= step;
+      t = Math.round(t * 1000) / 1000;
+      // (no step inside the limits: held where it was)
+      pos = t < lo - 1e-6 || t > hi + 1e-6 ? drag.pos || null : positionOf(t, grid, false, false);
+      if (!pos) return;
     }
     drag.pos = pos;
     drag.sec = pos.sec;
@@ -658,6 +785,7 @@
     if (r.refused === 'max') { refused = { pair: s.pairKey, text: `Nudges reach ${NUDGE_MAX_MS / 1000} s at most: drag the song instead` }; return; }
     if (r.refused) { refused = { pair: s.pairKey, text: `Held: ${LIMIT_WHY[side][r.refused === 'lo' ? 0 : 1]}` }; return; }
     pick({ window: windowWith(s, ov, side, r.pos) });
+    nudged = s.pairKey;
   }
 
   // B's late entry, in seconds (0 clears it): saved on the mix-in, placed where the plan has it if unsaved
@@ -704,7 +832,8 @@
     if (s.mix.style === 'loop') { pendingDraw = { pair: s.pairKey, lane }; pick({ preset: 'custom', lanes: lanesNow() }); return; }
     const cur = lanesNow()[lane];
     const c = drawCtx(s);
-    let d = typeof cur === 'object' ? cur : A().shapeDrawing(lane, cur, s.D, c.beatSec, c.glide, c.unit);
+    // (a shape's curves as few points as draw it: thinDrawing)
+    let d = typeof cur === 'object' ? cur : thinDrawing(lane, A().shapeDrawing(lane, cur, s.D, c.beatSec, c.glide, c.unit));
     if (!d || d === 'none') d = { unit: c.unit, out: {}, in: {} };
     // the lane's curves the shape didn't have start flat and open, so each can be drawn
     for (const key of Object.keys(CURVES).filter((k) => CURVES[k].lane === lane)) {
@@ -727,7 +856,8 @@
     const s = xf()?.overview?.();
     const ov = A().migratePick(s?.pick);
     if (!s?.pairKey || ov?.preset !== 'custom' || !ov.lanes) return true;
-    const drawn = Object.keys(ov.lanes).filter((k) => typeof ov.lanes[k] === 'object' && (lane == null || k === lane));
+    // (Auto's curves a first change saved as drawings, untouched since, go without asking: editor.md §7)
+    const drawn = Object.keys(ov.lanes).filter((k) => typeof ov.lanes[k] === 'object' && (lane == null || k === lane) && !autoSeeded(s, k, ov.lanes[k]));
     if (!drawn.length) return true;
     if (!window.confirm(drawn.length > 1 ? 'Replace the drawings?' : 'Replace the drawing?')) return false;
     undo.push({ pair: s.pairKey, whole: JSON.parse(JSON.stringify(ov)) });
@@ -1080,12 +1210,15 @@
       setIf(b, 'title', b.dataset.v === 'loop' && loopNone ? `No loop mix for these two: ${s.loop.why}` : '');
       if (b.dataset.v === 'auto') setIf(b, 'textContent', preset === 'auto' ? autoName(s?.mix) : 'Auto');
     }
-    // (Auto: Smooth's, the lanes a first change starts from: lanesNow)
-    const lanes = preset === 'loop' ? null : preset === 'custom' && ov.lanes ? ov.lanes : A()?.PRESET_LANES?.[preset] || A()?.PRESET_LANES?.smooth || null;
+    // (Auto: "Auto" in every lane, the plan's own curves drawn in the canvas; a first change starts from
+    // them, lanesNow, editor.md §7)
+    const onAuto = preset === 'auto' && !!s?.mix;
+    const lanes = preset === 'loop' || onAuto ? null : preset === 'custom' && ov.lanes ? ov.lanes : A()?.PRESET_LANES?.[preset] || A()?.PRESET_LANES?.smooth || null;
     for (const [k, sel] of Object.entries(laneSel)) {
       sel.disabled = !s?.toId || preset === 'loop' || preset === 'none';
+      sel.options[0].hidden = !onAuto;
       // (no Effects or Looping lane: none, editor.md §12 rule 1, §13)
-      const v = lanes?.[k] ? (typeof lanes[k] === 'object' ? 'draw' : lanes[k]) : lanes && (k === 'fx' || k === 'looping') ? 'none' : '';
+      const v = onAuto ? 'auto' : lanes?.[k] ? (typeof lanes[k] === 'object' ? 'draw' : lanes[k]) : lanes && (k === 'fx' || k === 'looping') ? 'none' : '';
       if (v && sel.value !== v) sel.value = v;
     }
     // the drawing's tools: shown while a lane is drawn; the chips of the drawn lanes' curves
@@ -1124,9 +1257,14 @@
     pill.disabled = !s?.toId || preset === 'none';
     setIf(pill, 'title', isLoop ? 'A loop mix sets its own length' : 'Length');
     const winOn = windowEditable(s);
-    for (const b of nudgeBtns) b.disabled = !winOn;
+    // (disabled, they say why: a disabled button that said nothing looked broken)
+    const winWhy = winOn || !s?.mix ? '' : !s.editable ? 'Mixing now: the window is for the next time these two play'
+      : 'A loop mix places its own window: pick another preset (or Custom) to move it';
+    for (const b of nudgeBtns) { b.disabled = !winOn; setIf(b, 'title', winWhy || b.dataset.title); }
     winReset.disabled = !winOn || !ov.window;
     lateIn.disabled = !winOn;
+    setIf(winReset, 'title', winWhy || winReset.dataset.title);
+    setIf(lateIn, 'title', winWhy || lateIn.dataset.title);
     if (document.activeElement !== lateIn) setIf(lateIn, 'value', String(ov.window?.in?.delaySec || 0));
     mark(winReset, !ov.window);
     lock.disabled = !has;
@@ -1142,12 +1280,13 @@
     const near = left != null && left > 0 && left < 25;
     // (a loop mix holds the player paused while it is heard: the engine says whether a mix plays)
     const paused = !xf()?.active?.() && !!document.querySelector('video')?.paused;
-    const mode = mixing || near ? (paused ? 'resume' : 'stop') : s?.editable && s.previewAt > 0 && left != null ? (paused ? 'resume' : 'preview') : '';
+    // (far from the mix and paused, as while editing, ▶ is still Preview: it jumps and plays; it resumed where the player stood)
+    const mode = mixing || near ? (paused ? 'resume' : 'stop') : s?.editable && s.previewAt > 0 && left != null ? 'preview' : '';
     ui.play.hidden = !mode || !s?.toId;
     if (ui.play.dataset.mode !== mode) {
       ui.play.dataset.mode = mode;
       ui.play.textContent = mode === 'stop' ? '■' : '▶';
-      ui.play.title = mode === 'stop' ? 'Pause' : mode === 'resume' ? 'Play' : 'Preview: jump to just before the mix';
+      ui.play.title = mode === 'stop' ? 'Pause' : mode === 'resume' ? 'Play' : 'Preview: jump to just before the mix and play';
       ui.play.setAttribute('aria-label', ui.play.title);
     }
     const m = s?.mix;
@@ -1157,6 +1296,12 @@
       const other = drag.side === 'out' ? positionOf(m.mixInTrackTime, gridFor(s, 'in'), false, false) : positionOf(m.mixOutTrackTime, gridFor(s, 'out'), false, false);
       n = (drag.side === 'out' ? readout(s, drag.pos, other) : readout(s, other, drag.pos)) + (drag.limit ? ` · held: ${drag.limit}` : '');
     } else if (refused?.pair === s.pairKey) n = refused.text;
+    // after a nudge: where the plan now plays the window, to the millisecond (to a tenth of a second a 10 ms
+    // nudge showed no change), its warnings after it (a saved position the planner moves says so)
+    else if (nudged === s.pairKey && ov.window) {
+      const inn = positionOf(m.mixInTrackTime, gridFor(s, 'in'), false, false);
+      n = readout(s, positionOf(m.mixOutTrackTime, gridFor(s, 'out'), false, false), m.inDelaySec ? { ...inn, delaySec: m.inDelaySec } : inn, true) + (m.warnings?.length ? ' · ⚠ ' + m.warnings.join('; ') : '');
+    }
     else if (!s.editable) n = 'Mixing now: an edit is for the next time these two play.';
     else if (preset === 'loop' && m.style !== 'loop') n = loopNone ? `No loop mix for these two: ${s.loop.why}` : 'Preparing the loop mix…';
     else if (m.warnings?.length) n = '⚠ ' + m.warnings.join('; ');
@@ -1164,7 +1309,8 @@
     else if (ov.window && m.style !== 'loop') n = readout(s, ov.window.out || positionOf(m.mixOutTrackTime, gridFor(s, 'out'), false, false), ov.window.in || positionOf(m.mixInTrackTime, gridFor(s, 'in'), false, false));
     else if (has) n = ov.lock ? 'Locked for these two songs.' : 'Kept for these two songs.';
     else if (m.reason) n = m.reason;
-    else if (windowEditable(s)) n = 'Drag a song under the mix to move the window (Shift: beats).';
+    else if (windowEditable(s)) n = 'Drag a song under the mix to move the window (steps of about 1 s; Shift: beats).';
+    else if (winWhy) n = winWhy + '.';
     if (note.textContent !== n) note.textContent = n;
   }
 
