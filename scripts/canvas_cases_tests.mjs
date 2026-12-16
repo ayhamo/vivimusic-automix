@@ -263,7 +263,43 @@ await run('appleMotion', async (c) => {
   report('appleLength', 'found only without the album in the term', { got: await find({ album: 'Album', duration: 199 }), asked: asked.length }, { got: 'noalb', asked: 2 });
   answer = (p) => (p.startsWith('/v1/catalog/us/search') ? { results: { songs: { data: [hit('usonly', 200000, { editorialVideo: sq('usonly') })] } } } : null);
   report('appleLength', 'found only in the us catalog', await find({ duration: 200 }), 'usonly');
+  // canvas.md §3 rule 12: YouTube's bracketed tags leave the term and the score; other brackets stay.
+  // The live case (2026-12-16): JYT "Which One (Audio)", album "Just Your Type", 194 s; Apple's song is
+  // "Which One", 193 873 ms, and answers nothing for a term with "(Audio)".
+  const terms = async (song, album = null) => { await find({ song, album, duration: 194 }, 'us'); return asked.filter((a) => !/^us \d+$/.test(a)); };
+  answer = () => null;
+  report('appleTitle', '"(Audio)" leaves the term', await terms('Which One (Audio)', 'Just Your Type'), ['us Artist Which One Just Your Type', 'us Artist Which One']);
+  report('appleTitle', 'tags of several words, square brackets, any case', await terms('Song [OFFICIAL Music Video] (Lyric Video) (Visualizer)'), ['us Artist Song']);
+  report('appleTitle', 'other brackets stay', await terms('Song (Remix) (feat. B) (Live Audio)'), ['us Artist Song (Remix) (feat. B) (Live Audio)']);
+  report('appleTitle', 'a title of tags only is searched as it is', await terms('(Official Audio)'), ['us Artist (Official Audio)']);
+  answer = (p, q) => (p.endsWith('/search') && !/audio/i.test(q.term) ? { results: { songs: { data: [hit('which', 193873, { name: 'Which One', albumName: 'Just Your Type', editorialVideo: sq('which') })] } } } : null);
+  report('appleTitle', 'the song is found and scored as "Which One" (equal title, equal album)', await find({ song: 'Which One (Audio)', album: 'Just Your Type', duration: 195 }, 'us'), 'which');   // (195: not the miss above, kept 24 h by its key)
   vm.runInContext('ampGet = async (path) => (path.endsWith("/search") ? __search : null);', apCtx);
+}
+{
+  // canvas.md §2 rule 1 on the PC's saved Apple answer (content-plus.js liveCacheEntry): a miss lasts 24 h
+  const src = readFileSync(new URL('src/plus/content-plus.js', root), 'utf8');
+  const a = src.indexOf('  const MISS_MS'), b = src.indexOf('\n', src.indexOf('P.liveCacheEntry ='));
+  if (a < 0 || b < 0) throw new Error("content-plus.js: liveCacheEntry's markers moved");
+  const P = {};
+  new Function('P', src.slice(a, b))(P);
+  const now = 1765880000000, day = 24 * 3600e3;
+  const miss = (age) => ({ notFound: true, videoUrl: null, cachedAt: now - age });
+  report('appleMissAge', 'a miss 1 ms under a day: still a miss', !!P.liveCacheEntry(miss(day - 1), now), true);
+  report('appleMissAge', 'a miss a day old: look up again', P.liveCacheEntry(miss(day), now), null);
+  report('appleMissAge', 'a miss with no cachedAt: look up again', P.liveCacheEntry({ notFound: true }, now), null);
+  report('appleMissAge', 'a found clip at any age', !!P.liveCacheEntry({ notFound: false, videoUrl: 'v', cachedAt: 0 }, now), true);
+  report('appleMissAge', 'nothing saved', P.liveCacheEntry(null, now), null);
+  // canvas.md §1 rule 7: an "(Audio)" upload is a song (content-plus.js isAudioTitle)
+  const c = src.indexOf('  const YT_TAG_WORDS'), d = src.indexOf('\n  };\n', src.indexOf('P.audioUpload =')) + 5;
+  if (c < 0 || d < 0) throw new Error("content-plus.js: isAudioTitle's markers moved");
+  new Function('P', 'document', src.slice(c, d))(P, { querySelector: (q) => (/title/.test(q) ? { textContent: 'Which One (Audio)' } : null) });
+  const audio = (t) => P.isAudioTitle(t);
+  report('audioUpload', 'the tags that make an audio upload',
+    ['Which One (Audio)', 'Song [Official Audio]', 'Song (OFFICIAL AUDIO)', 'Song (Official Music Video) (Audio)'].map(audio), [true, true, true, true]);
+  report('audioUpload', 'not an audio upload: other brackets, a bare word, no audio tag',
+    ['Song (Live Audio)', 'Audio Song', 'Song - Official Audio', 'Song (Official Video)', 'Song (Lyrics)', 'Song', ''].map(audio), [false, false, false, false, false, false, false]);
+  report('audioUpload', 'read from the player bar', P.audioUpload(), true);
 }
 
 // Spotify: bg-canvas.js matches(title, artist, album, duration, foundTitle, foundArtist, foundAlbum, foundDuration, primary, foundPrimary)

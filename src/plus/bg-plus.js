@@ -939,8 +939,22 @@ getSecretDict = async function getSecretDict() {
     return 'us';
   }
 
+  // canvas.md §3 rule 12: YouTube's own tags in brackets ("(Audio)", "[Official Music Video]",
+  // "(Lyric Video)") are not part of the song's name; Apple's search finds nothing for a term with
+  // them (JYT "Which One (Audio)", 2026-12-16). Other brackets ("(Remix)", "(feat. X)") stay.
+  const YT_TAG_WORDS = new Set(['official', 'audio', 'video', 'music', 'videoclip', 'clip', 'lyric', 'lyrics',
+    'visualizer', 'visualiser', 'hd', 'hq', '4k', 'mv', 'm/v']);
+  function appleTitle(title) {
+    const t = String(title || '').replace(/\s*[([]([^()[\]]*)[)\]]/g, (all, inner) => {
+      const words = inner.toLowerCase().split(/\s+/).filter(Boolean);
+      return words.length && words.every((w) => YT_TAG_WORDS.has(w)) ? '' : all;
+    }).replace(/\s+/g, ' ').trim();
+    return t || String(title || '').trim();
+  }
+
   resolveAppleCanvasDirect = async function resolveAppleCanvasDirect(track, storefront = defaultStorefront()) {
-    const { song, artist, album } = track || {};
+    const { artist, album } = track || {};
+    const song = appleTitle(track?.song);
     if (!song || !artist) return null;
     const lengthSec = Number(track.duration) > 0 ? Number(track.duration) : null;
 

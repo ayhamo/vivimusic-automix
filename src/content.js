@@ -456,12 +456,13 @@
   }
 
   function readCache(trackKey) {
-    if (trackKey in memCache) return Promise.resolve(memCache[trackKey]);
+    const live = (e) => (VP.liveCacheEntry ? VP.liveCacheEntry(e) : e); // vivi+ hook: a saved "no Canvas" lasts 24 h (canvas.md §2 rule 1)
+    if (trackKey in memCache) return Promise.resolve(live(memCache[trackKey]));
     return new Promise((resolve) => {
       chrome.storage.local.get(cacheKeyFor(trackKey), (stored) => {
         const entry = chrome.runtime.lastError ? null : (stored[cacheKeyFor(trackKey)] || null);
         memCache[trackKey] = entry;
-        resolve(entry);
+        resolve(live(entry));
       });
     });
   }
@@ -637,6 +638,7 @@
 
   function isRealMusicVideo() {
     if (VP.adIsShowing?.()) return false; // vivi+ hook: an ad says nothing about the song
+    if (VP.audioUpload?.()) return false; // vivi+ hook: an "(Audio)" upload is the cover held still: a song (canvas.md §1 rule 7)
     if (playerBarLooksLikeRealVideo()) return true;
     const widescreen = nativeVideoIsWidescreen();
     if (widescreen === true) return true;

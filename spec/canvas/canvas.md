@@ -24,8 +24,9 @@ Cases: `canvas-cases.json` (inputs and expected outputs, synthetic, no media). T
 4. **[both]** A listener's own order and set of sources may replace the default; sources left out of a custom order follow in the default order. `AnimatedCoverSelection.kt:30-33, 38-39`.
 5. **[phone only: the PC has no downloaded songs]** A downloaded song's saved Spotify canvas comes first, then its saved art clip, both by video id, so they play offline. `FEAT/AnimatedCover.java:454-466`. No original (Metrolist has no offline canvas).
 6. **[phone only: settle time for a touch UI]** A lookup starts 700 ms after the song shows, so skipping through songs looks nothing up. `FEAT/AnimatedCover.java:50, 428-437`.
+7. **[PC: YouTube Music's web page can hold such an upload on Video, its Song/Video toggle disabled (seen 2026-12-16); the phone plays the song itself in Song mode]** An audio upload is a song, not a music video: while the playing item's title (the player bar's) has a bracket, round or square, holding the word `audio` and otherwise only YouTube's tag words of §3 rule 12 ("(Audio)", "[Official Audio]"), its canvas is looked up and shown over it as for a song, even though YouTube calls it a video (views and likes in the player bar, a 16:9 picture). Its picture is the cover held still, so nothing is hidden: while the canvas is in the art, the page's art (`#song-image`, which it hides on Video) is shown in the still video's place, as for a song. Upstream's gate (`isRealMusicVideo` in `content.js`, via `audioUpload` in `src/plus/content-plus.js`) still keeps every other video free of a canvas. Why: JYT's "Which One (Audio)" (`NCZBswkhkNI`, in a playlist) played on the PC as that still video and showed no canvas, while the phone played its song `PfwBXQr4ktk` with Apple's motion art (2026-12-16).
 
-Cases: `sourceOrder`.
+Cases: `sourceOrder`; rule 7 in `scripts/canvas_cases_tests.mjs` (`audioUpload`, PC only).
 
 ## 2. Cache
 
@@ -59,7 +60,10 @@ Original: BitChord `BC/data/canvas/AppleMusicCanvas.kt`. Phone: `FEAT/AppleCanva
 10. **[both]** Length: a hit whose `durationInMillis` is more than 5000 ms off the playing song's length is skipped, like a rejected hit in rule 5 (a live take, remix or edit of the same title would win otherwise). An unknown length on either side never rejects. The playing length is the player's, by the song's id (not a `<video>` that may still hold the last song). Morphe 2.6.0 `ArtworkDuration.matches`, `TOLERANCE_MS` 5000.
 11. **[both]** Album retry: with an album, each storefront is searched with the album in the term first, then once without it (the album as a term can push the right song out of the top 10); the album still scores (rule 5). An album already read in this storefront is not read again. Order: device + album, device, `us` + album, `us`: up to 4 searches on a miss, so the miss cache (§2) matters more. Morphe 2.6.0 `findMotionArtwork` (`checkedAlbums`).
 
-Cases: `appleScore`, `appleRank`, `appleToken`, `appleMotion`; rules 9-11 in `scripts/canvas_cases_tests.mjs` (`appleLength`, PC only for now).
+12. **[all]** YouTube's tags are not part of the song's name: a bracket, round or square, holding only the words `official`, `audio`, `video`, `music`, `videoclip`, `clip`, `lyric`, `lyrics`, `visualizer`, `visualiser`, `hd`, `hq`, `4k`, `mv`, `m/v` (any case) is taken out of the title before the search and the score (rules 2, 5); every other bracket stays (rule 3: "(Remix)", "(feat. X)", "(Live)"). A title that would be left empty is searched as it is. Why: JYT's "Which One (Audio)" (an OMV upload, YouTube's title for the song in a playlist) found nothing on the PC: Apple's search answers no hit at all for a term with "(Audio)", while "Which One" finds the album "Just Your Type" and its motion art, which the phone showed (2026-12-16). Morphe 2.6.0 and BitChord search the title as given. PC: `appleTitle` in `src/plus/bg-plus.js`. Phone: not built yet (§12).
+   - **[PC]** The saved Apple answer (`vivi_cache_<artist>—<title>` in `chrome.storage.local`, upstream's `content.js`) kept a miss for good until 2026-12-16; it is now a miss for 24 h from its `cachedAt` (§2 rule 1, `liveCacheEntry` in `src/plus/content-plus.js`), so a miss saved before a fix is looked up again.
+
+Cases: `appleScore`, `appleRank`, `appleToken`, `appleMotion`; rules 9-12 in `scripts/canvas_cases_tests.mjs` (`appleLength`, `appleTitle`, `appleMissAge`; PC only for now).
 
 ## 4. Spotify Canvas
 
@@ -228,6 +232,7 @@ and `cropX` to the original. What is left (line numbers from before that commit;
 - Apple: at most 3 albums read per lookup. `FEAT/AppleCanvas.java:80`.
 - Apple: a fallback to the iTunes album page (Prism's). `FEAT/AppleCanvas.java:116-147`. Not in BitChord.
 - Apple: YouTube's player gives no album, so the album part of the term and score is null in use.
+- Apple: YouTube's tags in brackets (§3 rule 12, 2026-12-16) are not taken out yet; the title goes to Morphe's lookup (`FEAT/MorpheApple.java`) as YouTube gives it.
 - Spotify: the primary artist is cut from the artist line; Metrolist takes YouTube's first artist. `FEAT/SpotifyCanvas.java:100`.
 - Music video: no pairing, no official-type check, no second try with other videos. `FEAT/VideoCanvas.java:246-260` vs `ClipFinder.kt:104-136`.
 - No chorus source: `choose` takes the chorus as a parameter, null on the phone today.
