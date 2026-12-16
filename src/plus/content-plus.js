@@ -9,6 +9,8 @@
  *        before handleTrackChange, where these features used to live);
  *        starts the timers and the Shift+D listener below
  *   purgeNotFound(all, prefix) one-time drop of saved "no Canvas" results
+ *   liveCacheEntry(entry)     a saved "no Canvas" older than 24 h reads as unknown
+ *   audioUpload()             the playing item is an "(Audio)" upload: a song for the Canvas
  *   adIsShowing()             an ad is playing (says nothing about the song)
  *   fetchCanvasData(track, artworkFn)  Apple lookup that tells "failed"
  *        apart from "no Canvas" and carries Apple's second rendition
@@ -54,6 +56,40 @@
       if (stale.length) log('cleared', stale.length, 'saved "no Canvas" results so they are looked up again');
     });
     return kept;
+  };
+
+  // A saved "no Canvas" (content.js's vivi_cache_ entry with notFound) is a miss for 24 h from its
+  // cachedAt, then reads as unknown so the song is looked up again (canvas.md §2 rule 1). Until
+  // 2026-12-16 it was kept forever: a miss saved before Apple's lookup could find the song stayed.
+  const MISS_MS = 24 * 3600e3;
+  P.liveCacheEntry = (e, now = Date.now()) => (e && e.notFound && !(now - (Number(e.cachedAt) || 0) < MISS_MS) ? null : e);
+
+  // An audio upload is a song (canvas.md §1 rule 7): a title with a bracket holding "audio" and
+  // otherwise only YouTube's tag words (§3 rule 12: "(Audio)", "[Official Audio]"). Its picture is
+  // the cover held still, so the canvas goes over it; YouTube's page may hold it on Video.
+  const YT_TAG_WORDS = new Set(['official', 'audio', 'video', 'music', 'videoclip', 'clip', 'lyric', 'lyrics',
+    'visualizer', 'visualiser', 'hd', 'hq', '4k', 'mv', 'm/v']);
+  P.isAudioTitle = (title) => [...String(title || '').matchAll(/[([]([^()[\]]*)[)\]]/g)].some(([, inner]) => {
+    const words = inner.toLowerCase().split(/\s+/).filter(Boolean);
+    return words.includes('audio') && words.every((w) => YT_TAG_WORDS.has(w));
+  });
+  // On Video the page hides the art (#song-image, where the Apple overlay sits) and shows the still
+  // video: while the canvas is in the art, the art is shown in the video's place, as for a song.
+  const AUDIO_UPLOAD_CSS = 'ytmusic-player[video-mode][vivi-audio-upload]:has(#song-image .vivi-canvas-media) #song-image { display: block !important; }'
+    + ' ytmusic-player[video-mode][vivi-audio-upload]:has(#song-image .vivi-canvas-media) #song-video { display: none !important; }';
+  P.audioUpload = () => {
+    const on = P.isAudioTitle(document.querySelector('ytmusic-player-bar .title')?.textContent);
+    const player = document.querySelector('ytmusic-player#player');
+    if (player && player.hasAttribute('vivi-audio-upload') !== on) {
+      if (on && !document.getElementById('vivi-audio-upload-css')) {
+        const s = document.createElement('style');
+        s.id = 'vivi-audio-upload-css';
+        s.textContent = AUDIO_UPLOAD_CSS;
+        (document.head || document.documentElement).appendChild(s);
+      }
+      player.toggleAttribute('vivi-audio-upload', on);
+    }
+    return on;
   };
 
   // ───────────────────────── Ads are not music videos ─────────────────────────
