@@ -96,7 +96,12 @@
       if (keys.length > 2000) keys.slice(0, keys.length - 2000).forEach((k) => delete all[k]);
       choices = all;
       none.delete(id);
-      await chrome.storage.local.set({ [CHOICES]: all });
+      await window.__viviMapWrite(CHOICES, (map) => {
+        delete map[id];
+        if (Object.keys(keep).length) map[id] = keep;
+        const ids = Object.keys(map);
+        if (ids.length > 2000) ids.slice(0, ids.length - 2000).forEach((k) => delete map[k]);
+      });
     },
     /** A picked video tried on its own (§15 rule 6): the page's answer, nothing saved when it fails. */
     tryPick: (track, videoId) => ask({ op: 'find', id: track.videoId, title: track.song, artist: track.artist || '', album: track.album || '', quality, mode,

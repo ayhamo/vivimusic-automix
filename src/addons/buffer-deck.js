@@ -356,7 +356,10 @@
       if (this.state !== 'following') { if (this.state !== 'empty') this.state = 'handed-back'; return; }
       const was = this.started;
       this.stop('handed-back');
-      this.fade(0, was ? 1 : null, this.ctx.currentTime);
+      const now = this.ctx.currentTime;
+      this.fade(0, null, now);
+      // (scheduled for a mix's end and not there yet: the mix's own deck still plays the song until then)
+      if (was) this.fade(null, 1, this.scheduled ? Math.max(now, this.takeAt) : now);
       this.stopVoices(this.ctx.currentTime + FADE_SEC);
       log(`handed back to YouTube: ${why}`);
       this.onHandback?.(why);

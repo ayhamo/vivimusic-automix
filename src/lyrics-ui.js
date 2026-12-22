@@ -793,11 +793,13 @@
     contentDirty = true;
     syncPanelVisibility();
     VP.recheckDuration(currentTrack); // vivi+ hook
+    const track = currentTrack, key = currentTrackKey; // vivi+: the song may change while it looks
 
     try {
-      const alreadyExcluded = await loadExcludedProviders(currentTrack);
+      const alreadyExcluded = await loadExcludedProviders(track);
       const excludeKeys = [...new Set([...alreadyExcluded, currentKey])];
-      const result = await window.__viviLyrics.fetchBestLyrics(currentTrack, { excludeKeys });
+      const result = await window.__viviLyrics.fetchBestLyrics(track, { excludeKeys });
+      if (key !== currentTrackKey || track !== currentTrack) return; // vivi+
 
       if (!result) {
         // Nothing else out there — leave the current lyrics as-is and
@@ -806,10 +808,12 @@
         return false; // vivi+ the tab-bar refresh button flashes red
       }
 
-      addExcludedProvider(currentTrack, currentKey);
+      addExcludedProvider(track, currentKey);
       currentResult = result;
       contentDirty = true;
-      manualOffsetMs = await loadOffset(currentTrack, result.provider);
+      const offset = await loadOffset(track, result.provider);
+      if (key !== currentTrackKey) return; // vivi+
+      manualOffsetMs = offset;
       savedOffsetMs = manualOffsetMs;
       // offsetPanelOpen = true; // vivi+ the info panel stays as it was
       syncPanelVisibility();
@@ -1487,7 +1491,7 @@
         if (w.classList.contains('vivi-lyrics-syl')) {
           const held = we - ws;
           if (state === 'active' && held >= 900 && settings.lyricsAnimationStyle !== 'bounce' && !isFluidStyle()) {
-            w.style.setProperty('--vivi-dur', held + 'ms');
+            w.style.setProperty('--vivi-dur', held / (video.playbackRate || 1) + 'ms'); // vivi+
             w.classList.remove('vivi-lyrics-syl-swell');
             void w.offsetWidth;
             w.classList.add('vivi-lyrics-syl-swell');
@@ -1504,7 +1508,7 @@
           if (state === 'active') {
             w.style.transitionDuration = '0s';
             void w.offsetWidth;
-            const dur = Math.max(150, we - ws);
+            const dur = Math.max(150, (we - ws) / (video.playbackRate || 1)); // vivi+
             w.style.transitionDuration = dur + 'ms';
           } else {
             w.style.transitionDuration = '150ms';
@@ -1534,7 +1538,7 @@
           w.style.transitionDuration = '0s';
           w.style.backgroundPosition = VP.fillPos(w, false); // vivi+ hook: RTL
           void w.offsetWidth;
-          const dur = Math.max(0, we - ws);
+          const dur = Math.max(0, we - ws) / (video.playbackRate || 1); // vivi+: at the song's speed
           w.style.transitionDuration = dur + 'ms';
           w.style.transitionTimingFunction = 'linear';
           w.style.backgroundPosition = VP.fillPos(w, true); // vivi+ hook: RTL
@@ -1669,9 +1673,10 @@
 
     // Restore any previously saved manual correction for this exact
     // song + artist + provider combination.
-    manualOffsetMs = result ? await loadOffset(trackWithDuration, result.provider) : 0;
+    const offset = result ? await loadOffset(trackWithDuration, result.provider) : 0;
+    if (key !== currentTrackKey) return; // track changed again while awaiting the offset lookup // vivi+: before it is set
+    manualOffsetMs = offset;
     savedOffsetMs = manualOffsetMs;
-    if (key !== currentTrackKey) return; // track changed again while awaiting the offset lookup
 
     updateOffsetPanelValue();
   }
@@ -1730,6 +1735,6 @@
   document.addEventListener('timeupdate', requestLyricsTick, true);
   document.addEventListener('visibilitychange', requestLyricsTick);
 
-  window.__viviLyricsUI = { handleTrack, setSponsorOffset };
+  window.__viviLyricsUI = { handleTrack, setSponsorOffset, forget: () => { currentTrackKey = null; currentResult = null; contentDirty = true; } }; // vivi+ forget: the same title is looked up anew
   VP.bind({ getVideoEl, currentTrack: () => currentTrack, currentTrackKey: () => currentTrackKey, loadExcludedProviders }); // vivi+ hook
 })();

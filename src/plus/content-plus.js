@@ -376,7 +376,7 @@
 
     const lastfmSettings = C.lastfm();
     const duration = video.duration;
-    const elapsed = video.currentTime || 0;
+    const elapsed = C.heardSec();   // (heard, not the position)
     if (duration < (lastfmSettings.lastfmMinDurationSec || 30)) return;
 
     const percentThreshold = duration * ((lastfmSettings.lastfmDelayPercent || 50) / 100);

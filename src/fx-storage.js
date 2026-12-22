@@ -32,5 +32,26 @@
     return undefined;
   }
 
+  // A saved map (song or pair -> something) changed by `change(map)`: read afresh, changed, written, one after the
+  // other, in every tab. Writing this page's own copy back lost another tab's entries, and after a read that failed
+  // at page load (get above answers with the defaults) the whole map. Rejects when it can't be read: nothing is written.
+  // (Firefox's locks are the page's: they can't read a promise of ours ("Permission denied to access property then")
+  // and every save failed, so there only this tab's own writes wait for each other)
+  const locks = window.wrappedJSObject ? null : navigator.locks;
+  const chains = new Map();
+  window.__viviMapWrite = (key, change) => {
+    const run = async () => {
+      const s = await read({ [key]: {} }, 4);
+      if (!s) throw new Error('the saved data could not be read');
+      const map = { ...(s[key] || {}) };
+      change(map);
+      await area.set({ [key]: map });
+    };
+    const p = (chains.get(key) || Promise.resolve()).catch(() => {})
+      .then(() => (locks?.request ? locks.request('vivi-map-' + key, run) : run()));
+    chains.set(key, p);
+    return p;
+  };
+
   try { area.get = get; } catch { /* read-only in this browser: keep the native one */ }
 })();

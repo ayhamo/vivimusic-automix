@@ -251,6 +251,18 @@
   const globalOffset = () => globalOffsetMs;
   /** The playing song's own offset, or null when none was set for its video id (the older per-provider one then). */
   const songOffset = () => { const v = byId[videoId()]; return Number.isFinite(v) ? v : null; };
+  let saveFor = '', saveMs = 0;
+  function saveOffsets() {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    const id = saveFor, ms = saveMs;
+    window.__viviMapWrite('viviLyricsOffsetById', (map) => {
+      delete map[id];
+      if (ms) map[id] = ms;
+      const all = Object.keys(map);
+      if (all.length > OFFSET_MAX_SONGS) all.slice(0, all.length - OFFSET_MAX_SONGS).forEach((k) => delete map[k]);
+    }).catch(() => { /* kept for this page */ });
+  }
   function offsetChanged(ms) {
     const id = videoId();
     if (!id) return;
@@ -260,8 +272,10 @@
     const keys = Object.keys(next);
     if (keys.length > OFFSET_MAX_SONGS) keys.slice(0, keys.length - OFFSET_MAX_SONGS).forEach((k) => delete next[k]);
     byId = next;
+    if (saveTimer && saveFor !== id) saveOffsets();   // (another song's, still waiting: written now, not lost)
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => { try { chrome.storage.local.set({ viviLyricsOffsetById: byId }); } catch { /* kept for this page */ } }, 400);
+    saveFor = id; saveMs = ms;
+    saveTimer = setTimeout(saveOffsets, 400);
   }
   function offsetRow(label, get, set) {
     const row = document.createElement('div');

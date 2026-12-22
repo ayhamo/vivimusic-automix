@@ -187,7 +187,12 @@
       const keys = Object.keys(next);
       if (keys.length > MINE_MAX) keys.slice(0, keys.length - MINE_MAX).forEach((k) => delete next[k]);   // oldest set first out
       mine = next;
-      chrome.storage.local.set({ [MINE]: next }).catch(() => {});
+      window.__viviMapWrite(MINE, (map) => {
+        delete map[id];
+        if (ms != null) map[id] = ms;
+        const all = Object.keys(map);
+        if (all.length > MINE_MAX) all.slice(0, all.length - MINE_MAX).forEach((k) => delete map[k]);
+      }).catch(() => {});
       closeEditor();
     };
     editor.querySelector('[data-save]').addEventListener('click', () => store(at));

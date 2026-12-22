@@ -1,0 +1,242 @@
+// Features working together (audit 2026-12-22): each test runs the real functions of the sources with just enough of
+// their world, for a bug that only showed when two of them met.
+// Run: node scripts/combination_tests.mjs (exits 1 on a failure)
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+const src = (f) => readFileSync(new URL('../src/' + f, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+const between = (s, from, to) => { const a = s.indexOf(from), b = s.indexOf(to, a + from.length); assert.ok(a >= 0 && b > a, `${from} .. ${to}`); return s.slice(a, b); };
+const run = (ctx, code) => vm.runInContext(code, vm.isContext(ctx) ? ctx : vm.createContext(ctx));
+const xf = src('automix/crossfade.js'), page = src('automix/crossfade-page.js'), content = src('content.js');
+const plain = (x) => JSON.parse(JSON.stringify(x));
+
+// ── storage: two tabs, and a read that fails ──
+function storage(initial, { fail = 0 } = {}) {
+  const data = plain(initial);
+  let left = fail;
+  const area = {
+    async get(q) { if (left > 0) { left--; throw new Error('An unexpected error occurred'); } const out = plain(q || {}); for (const k in out) if (k in data) out[k] = plain(data[k]); return out; },
+    async set(o) { Object.assign(data, plain(o)); },
+  };
+  const tab = (over) => { const ctx = { window: {}, chrome: { storage: { local: { get: area.get, set: area.set } } }, navigator: {}, setTimeout: (f) => setImmediate(f), console: { warn() {} }, ...over }; run(ctx, src('fx-storage.js')); return ctx.window.__viviMapWrite; };
+  return { data, tab };
+}
+test('Saved mixes: an edit in one tab keeps the other tab\'s, and two quick edits both land', async () => {
+  const s = storage({ m: { 'a>b': 1 } }), t1 = s.tab(), t2 = s.tab();
+  await t1('m', (m) => { m['c>d'] = 2; });
+  await t2('m', (m) => { m['e>f'] = 3; });
+  await Promise.all([t1('m', (m) => { m.x = 1; }), t1('m', (m) => { m.y = 1; })]);
+  assert.deepEqual(s.data.m, { 'a>b': 1, 'c>d': 2, 'e>f': 3, x: 1, y: 1 });
+});
+test('Saved mixes in Firefox: its page-side locks, which refuse our promises, are left alone (nothing was saved, live 2026-12-22)', async () => {
+  const s = storage({ m: {} }), refuse = { request: async () => { throw new Error('Permission denied to access property "then"'); } };
+  await s.tab({ window: { wrappedJSObject: {} }, navigator: { locks: refuse } })('m', (m) => { m.x = 1; });
+  assert.deepEqual(s.data.m, { x: 1 });
+});
+test('Saved mixes: when they can\'t be read nothing is written over them', async () => {
+  const s = storage({ m: { 'a>b': 1 } }, { fail: 99 });
+  await assert.rejects(s.tab()('m', (m) => { m.x = 1; }));
+  assert.deepEqual(s.data.m, { 'a>b': 1 });
+  const s2 = storage({ m: { 'a>b': 1 } }, { fail: 2 });   // a read that works the third time
+  await s2.tab()('m', (m) => { m.x = 1; });
+  assert.deepEqual(s2.data.m, { 'a>b': 1, x: 1 });
+});
+test('An older write\'s event does not take back a newer edit', async () => {
+  let done = [];
+  const ctx = vm.createContext({ pairPicks: {}, window: { __viviMapWrite: () => new Promise((r) => done.push(r)) }, PICKS_KEY: 'k', log() {}, unsaved: new Map() });
+  run(ctx, between(xf, '  function writePicks(', '\n  // spotify-mixes.md rule 10') + ';this.writePicks = writePicks');
+  const a = ctx.writePicks([['p', 1]]), b = ctx.writePicks([['p', 2]]);
+  done[0](); assert.equal((await a).ok, true);
+  assert.equal(ctx.unsaved.get('p'), 2, 'the first write done: the second still counts as unsaved');
+  done[1](); await b;
+  assert.equal(ctx.unsaved.size, 0);
+});
+
+// ── the queue ──
+const item = (id, extra = {}) => ({ playlistPanelVideoRenderer: { videoId: id, ...extra } });
+function next(items, playing, repeatMode = 'NONE', current = null) {
+  const ctx = vm.createContext({
+    document: { querySelector: () => ({ getState: () => ({ queue: { items, repeatMode, automixItems: [] } }) }) }, playingAt: () => playing,
+  });
+  run(ctx, between(page, '  function nextQueued(current) {', '\n  // ') + ';this.r = nextQueued(' + JSON.stringify(current ?? items[playing].playlistPanelVideoRenderer.videoId) + ')');
+  return ctx.r;
+}
+test('The same song twice in the queue: the next song is the one after the entry that plays', () => {
+  const q = ['a', 'b', 'a', 'c'].map((id) => item(id));
+  assert.equal(next(q, 0), 'b');
+  assert.equal(next(q, 2), 'c');
+});
+test('A song that can\'t play here is passed over, as YouTube Music does', () => {
+  const no = { unplayableText: {} };
+  assert.equal(next([item('a'), item('x', no), item('c')], 0), 'c');
+  assert.equal(next([item('x', no), item('b'), item('a')], 2, 'ALL'), 'b');
+});
+test('Best Mix: when YouTube Music gives no songs the queue is left as it was', async () => {
+  const dispatched = [];
+  const queue = { items: [item('a'), item('b')], selectedItemIndex: 0, queueContextParams: 'c', nextQueueItemId: 9 };
+  const ctx = vm.createContext({
+    queueStore: () => ({ getState: () => ({ queue }), dispatch: (x) => dispatched.push(x) }), playingAt: () => 0, itemVideoId: (i) => i.playlistPanelVideoRenderer.videoId,
+    document: { querySelector: () => ({ networkManager: { fetch: async () => ({}) } }) }, stopTopUps() {}, log() {}, appendSongs: async () => 0,
+  });
+  run(ctx, between(page, '  async function ownQueue(ids) {', '\n  // best-mix.md rule 9.4, 9.6') + ';this.ownQueue = ownQueue');
+  await assert.rejects(ctx.ownQueue(['a', 'c']), /no songs/);
+  assert.equal(dispatched.length, 0);
+});
+test('Analysing other songs never throws out the playing song\'s analysis or the next one\'s', () => {
+  const am = src('automix/automix.js');
+  const ctx = vm.createContext({ results: new Map(), status: new Map(), peeked: new Set(), KEEP_RESULTS: 3, withBarPhase: (a) => a });
+  run(ctx, between(am, '  let held = new Set();', '\n  // A saved analysis is read') + ';this.keep = keep; this.hold = hold');
+  ctx.hold(['now', 'next']);
+  for (const id of ['now', 'next', 'q1', 'q2', 'q3', 'q4']) ctx.keep(id, {});
+  assert.deepEqual([...ctx.results.keys()].sort(), ['next', 'now', 'q4']);
+});
+
+// ── SponsorBlock with a mix, a repeat, the lyrics ──
+function sponsor(segments, { active = false } = {}) {
+  const seeks = [], offsets = [];
+  const video = { currentTime: 0, paused: false, duration: 200 };
+  const world = { active, id: 'v', ad: false, off: 0 };
+  const ctx = vm.createContext({
+    sponsorVideoId: '', sponsorSegments: [], sponsorSkippedIdx: new Set(), sponsorSegmentsToken: 0, sponsorBlockEnabled: true,
+    window: { __viviSponsorBlock: { getSegments: async () => segments }, __viviCrossfade: { active: () => world.active, nowPlaying: () => ({ ...world }) }, postMessage: (m) => seeks.push(m.t), location: {}, __viviLyricsUI: { setSponsorOffset: (x) => offsets.push(x) } },
+    getVideoEl: () => video, warn() {}, console: { log() {} }, setInterval() {}, Set,
+  });
+  run(ctx, between(content, '  const SPONSOR_TICK_MS = 200;', "  // Upsizes iTunes'") + ';this.tick = sponsorTick');
+  const at = (t) => { video.currentTime = t; ctx.tick(); };
+  const play = (t) => { for (let k = 0; k < 7; k++) at(t + k * 0.2); };   // 1.2 s of play from t
+  return { ctx, world, video, seeks, offsets, at, play, load: async () => { ctx.tick(); await new Promise((r) => setImmediate(r)); } };
+}
+test('SponsorBlock skips an intro once, again when the song starts over, and the lyrics follow the position', async () => {
+  const s = sponsor([{ start: 0, end: 20000 }]);
+  await s.load(); s.play(0.1);
+  assert.deepEqual(s.seeks, [20]);
+  s.at(30); assert.equal(s.offsets.at(-1), 20000);
+  s.play(10); assert.deepEqual(s.seeks, [20], 'a seek back into it is the listener\'s');
+  assert.equal(s.offsets.at(-1), 0);
+  s.at(150); s.play(0.4); assert.deepEqual(s.seeks, [20, 20], 'started over');
+});
+test('SponsorBlock never jumps inside a mix, nor right after one that came in there', async () => {
+  const s = sponsor([{ start: 0, end: 20000 }, { start: 100000, end: 110000 }]);
+  s.world.active = true; s.play(5); assert.deepEqual(s.seeks, []);
+  s.world.active = false; await s.load(); s.play(12);
+  assert.deepEqual(s.seeks, [], 'the mix brought it in there');
+  s.play(101); assert.deepEqual(s.seeks, [110], 'a later part is skipped as usual');
+});
+test('SponsorBlock leaves a link that starts later alone: 0:00 is only passed through', async () => {
+  const s = sponsor([{ start: 0, end: 20000 }]);
+  await s.load(); s.at(0); s.at(0.2); s.at(0.4); s.play(150);
+  assert.deepEqual(s.seeks, []);
+});
+test('A non-music end is where the song ends for the mix; a saved mix that goes out later stays', async () => {
+  const s = sponsor([{ start: 170000, end: 200000 }]);
+  await s.load();
+  assert.equal(s.ctx.window.__viviNonMusicEnd('v', 200), 170);
+  assert.equal(s.ctx.window.__viviNonMusicEnd('other', 200), null);
+  const cut = (picks) => {
+    const log = [];
+    const ctx = vm.createContext({ live: null, window: s.ctx.window, st: { id: 'v', next: 'w', dur: 200 }, pairPicks: picks, nonMusic: '', seenId: 'v', reqId: 'x', dropPlan: () => log.push('drop'), replanPair: () => log.push('replan') });
+    run(ctx, between(xf, '  function cutNonMusicEnd() {', '\n  let plan = null') + ';cutNonMusicEnd()');
+    return [ctx.st.dur, ctx.st.fileDur, log.length];
+  };
+  assert.deepEqual(cut({}), [170, 200, 2], 'planned anew, the file length kept for the other sources');
+  assert.deepEqual(cut({ 'v>w': { window: { out: { sec: 180 } } } }), [200, undefined, 0]);
+});
+
+// ── scrobbles ──
+test('A scrobble counts what was heard: a jump to the end doesn\'t, a song that repeats is a new play', () => {
+  const video = { currentTime: 0, duration: 200, playbackRate: 1 };
+  let now = 0, resets = 0;
+  const ctx = vm.createContext({ getVideoEl: () => video, window: {}, performance: { now: () => now }, setInterval() {}, lastfmCurrentKey: 'k', resetLastfmForNewTrack: () => { resets++; }, VP: {} });
+  run(ctx, between(content, '  let heardSec = 0, heardAt', '\n  function sendLastfmNowPlaying') + ';this.t = heardTick; this.h = () => heardSec');
+  const at = (t) => { now += 1000; video.currentTime = t; ctx.t(); };
+  for (let t = 0; t <= 10; t++) at(t);
+  assert.equal(ctx.h(), 10);
+  at(195); assert.equal(ctx.h(), 10, 'the jump is not heard');
+  at(196); at(0.5); assert.equal(resets, 1);
+  at(150); at(1); assert.equal(resets, 1, 'back to the start in the middle is the same play');
+});
+test('The same title, another recording: seen once, never while a song change settles', () => {
+  const ctx = vm.createContext({});
+  run(ctx, between(content, '  let settledKey = null', '\n  function poll()') + ';this.o = otherRecording');
+  assert.equal(ctx.o('A', 'old', 0), false); assert.equal(ctx.o('A', 'old', 1000), false);
+  assert.equal(ctx.o('A', 'a1', 1200), false, 'the id catches up with the title');
+  assert.equal(ctx.o('A', 'a1', 4300), false, 'settled');
+  assert.equal(ctx.o('A', 'a2', 9000), false); assert.equal(ctx.o('A', 'a2', 10100), true); assert.equal(ctx.o('A', 'a2', 12000), false);
+  assert.equal(ctx.o('B', 'a2', 13000), false);
+});
+
+// ── whose lyrics ──
+test('Lyrics of another artist\'s song of the same name are not shown', () => {
+  const ctx = vm.createContext({});
+  run(ctx, between(src('plus/bg-plus.js'), '// Two names: true', 'function cleanArtistForLyrics') + ';this.same = sameSong');
+  const want = { title: 'Hello', artist: 'Adele', sec: 295 };
+  assert.ok(ctx.same(want, { title: 'Hello', artist: 'Adele', sec: 296 }));
+  assert.ok(!ctx.same(want, { title: 'Hello', artist: 'Lionel Richie', sec: 295 }));
+  assert.ok(!ctx.same(want, { title: 'Hello', artist: 'Adele', sec: 250 }));
+  assert.ok(ctx.same({ title: 'Beyoncé Song', artist: 'Beyoncé & Jay-Z', sec: 0 }, { title: 'Beyonce Song', artist: 'Beyoncé' }));
+  // Arabic against Latin: the length tells
+  const amr = { title: 'تملي معاك', artist: 'عمرو دياب', sec: 270 };
+  assert.ok(ctx.same(amr, { title: 'Tamally Maak', artist: 'Amr Diab', sec: 271 }));
+  assert.ok(!ctx.same(amr, { title: 'Tamally Maak', artist: 'Amr Diab', sec: 262 }));
+  assert.ok(!ctx.same({ ...amr, sec: 0 }, { title: 'Tamally Maak', artist: 'Amr Diab' }), 'nothing to tell by');
+});
+
+// ── the editor before the song is analysed ──
+test('A position saved before the song\'s beats are known is its second, not bar 1', () => {
+  const ctx = vm.createContext({});
+  run(ctx, between(src('automix-overview.js'), '  function positionOf(sec, grid, snap, beats) {', '  const barNo') + ';this.p = positionOf');
+  assert.deepEqual(plain(ctx.p(61.3, null, true, false)), { sec: 61.3 });
+  assert.deepEqual(plain(ctx.p(2.1, { beatSec: 0.5, downbeatSec: 0 }, true, false)), { bar: 1, sec: 2 });
+});
+
+// ── sound ──
+test('A muted player: the mix starts muted (it let 0.2 s out); the slider at 0 counts from full', () => {
+  const ctx = vm.createContext({});
+  run(ctx, between(xf, '  function mixLevel(v, s, l) {', '  function driveLive') + ';this.m = mixLevel');
+  assert.equal(ctx.m({ muted: false, volume: 0.5 }, { uvol: 50, umute: true }, { k: 1, uvolRef: 0, askedAt: 1 }).muted, true);
+  assert.equal(ctx.m({ muted: false, volume: 0 }, { uvol: 0 }, { k: 1, uvolRef: 0, askedAt: 1 }).muted, true);
+  assert.equal(ctx.m({ muted: false, volume: 0.5 }, { uvol: 50 }, { k: 1, uvolRef: 100, askedAt: 1 }).k, 0.5, 'raised from 0 to 50 in the mix');
+  assert.match(between(xf, 'const muted = mixLevel(v, st', 'hold(g.gate.gain'), /muted \? 0 : base/);
+});
+test('3D audio switched off: new pan gains take over at the same level and ramp to full (Firefox can\'t stop a curve)', () => {
+  const calls = [];
+  const gain = (name, value) => ({ name, gain: { value, setValueAtTime: (v, t) => calls.push([name, 'set', v, t]), linearRampToValueAtTime: (v, t) => calls.push([name, 'ramp', v, t]) }, connect: (to, o, i) => calls.push([name, 'on', i]), disconnect: () => calls.push([name, 'off']) });
+  let n = 0;
+  const ctx = vm.createContext({ audioCtx: { currentTime: 5, createGain: () => gain('new' + n++, 1) }, spatialGainL: gain('L', 1), spatialGainR: gain('R', 0.4), spatialMerger: {},
+    spatialSplitter: { connect: () => {}, disconnect: () => {} }, spatialTopupTimer: null, spatialScheduledUntil: 9, scheduleSpatialAhead() {}, clearInterval() {}, setInterval() {}, SPATIAL_TOPUP_INTERVAL_MS: 1 });
+  run(ctx, between(src('equalizer.js'), '  function freshPan() {', '  function saveSettings()') + ';stopSpatial()');
+  assert.deepEqual(calls.filter((c) => c[1] !== 'on'), [['L', 'off'], ['R', 'off'], ['new0', 'set', 1, 5], ['new0', 'ramp', 1, 5.3], ['new1', 'set', 0.4, 5], ['new1', 'ramp', 1, 5.3]]);
+});
+
+// ── Discord with two tabs ──
+test('Discord: a paused or closing tab doesn\'t take the playing tab\'s presence', async () => {
+  const dc = src('discord-rpc.js');
+  const own = async (tabId, from, quiet) => { const ctx = vm.createContext({ sget: async () => ({ tabId }) }); run(ctx, between(dc, '  async function ownsPresence', '\n\n  /*') + ';this.o = ownsPresence'); return ctx.o({ tab: { id: from } }, quiet); };
+  assert.equal(await own(1, 2, true), false); assert.equal(await own(1, 1, true), true);
+  assert.equal(await own(null, 2, true), true); assert.equal(await own(1, 2, false), true, 'the tab that plays takes over');
+});
+
+// ── drawing in the overview (editor.md §10) ──
+function drawing() {
+  const ov = src('automix-overview.js'), ctx = vm.createContext({ AUTO_POINTS: 32 });
+  run(ctx, between(ov, '  function movePoint(', '  function pointMove(e) {') + between(ov, '  function thin(pts, norm', '  // every curve of a lane') + ';this.f = { movePoint, penPoints }');
+  return { move: (b, i, p) => plain(ctx.f.movePoint(b, i, p)), pen: (b, q) => plain(ctx.f.penPoints(b, q, (v) => v)) };
+}
+test('Drawing: a point passes its neighbours, which come back when it does; a step keeps its other point', () => {
+  const d = drawing(), line = [[0, 1], [4, 0.8], [8, 0.5], [16, 0]];
+  assert.deepEqual(d.move(line, 1, [10, 0.2]), { pts: [[0, 1], [10, 0.2], [16, 0]], i: 1 });
+  assert.deepEqual(d.move(line, 1, [5, 0.2]).pts, [[0, 1], [5, 0.2], [8, 0.5], [16, 0]]);
+  const step = [[0, 1], [8, 1], [8, 0], [16, 0]];
+  assert.deepEqual(d.move(step, 2, [6, 0.3]).pts, [[0, 1], [8, 1], [8, 0.3], [16, 0]], 'held at the step');
+  for (const x of [0, 4, 8, 12, 16]) for (const i of [0, 1, 2, 3]) {
+    const { pts } = d.move(step, i, [x, 0.5]);
+    for (let k = 1; k < pts.length; k++) assert.ok(pts[k][0] >= pts[k - 1][0], 'in order');
+    for (let k = 2; k < pts.length; k++) assert.ok(pts[k][0] > pts[k - 2][0], 'never three at one x');
+  }
+});
+test('Drawing: freehand takes the place of the points under it, in few points', () => {
+  const d = drawing(), pen = Array.from({ length: 81 }, (_, k) => [4 + k / 10, k / 80]);
+  assert.deepEqual(d.pen([[0, 1], [6, 0.9], [9, 0.1], [16, 0]], pen), [[0, 1], [4, 0], [12, 1], [16, 0]]);
+});

@@ -311,11 +311,10 @@
   );
 
   
+  // vivi+: every YouTube Music tab, not only the one in front (the music often plays behind another site)
   function relay(patch) {
-    chrome.tabs.query({ active: true, currentWindow: true }, ([tab]) => {
-      if (tab?.url?.includes('music.youtube.com')) {
-        chrome.tabs.sendMessage(tab.id, { type: 'VIVI_SETTINGS', ...patch }).catch(() => {});
-      }
+    chrome.tabs.query({ url: 'https://music.youtube.com/*' }, (tabs) => {
+      for (const tab of tabs || []) chrome.tabs.sendMessage(tab.id, { type: 'VIVI_SETTINGS', ...patch }).catch(() => {});
     });
   }
 

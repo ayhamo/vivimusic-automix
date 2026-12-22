@@ -234,7 +234,7 @@
   async function applyArtwork(url) {
     if (!url || !webglOk) return;
     const key = artKey(url);
-    if (key === lastUrl) return;
+    if (key === lastUrl) { pendingUrl = key; return; } // vivi+: back to the shown cover: one still loading must not win
     try {
       const u = new URL(url, location.href);
       if (!/^https?:$/.test(u.protocol) || u.href === location.href || u.pathname === '/') return;
@@ -344,7 +344,7 @@
     barSyncScheduled = false;
     const url = readBarThumbUrl();
     if (url && window.__viviLayoutCompat && !window.__viviLayoutCompat.shouldApplyCover(artKey(url))) return;
-    if (url && artKey(url) !== lastUrl) applyArtwork(url);
+    if (url) applyArtwork(url); // vivi+: it knows the cover already shown
   }
 
   function scheduleBarSync() {

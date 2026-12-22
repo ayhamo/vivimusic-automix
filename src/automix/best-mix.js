@@ -148,8 +148,9 @@
     if (!p) return PLANNED.failed;
     if (p.fallback || p.handoff) return PLANNED.handoff;
     if (p.bridge) return PLANNED.bridge;
-    if (p.style === 'crossfade') return PLANNED.fade;
-    if (p.style === 'blend' || p.style === 'filter') return p.warnings?.length ? PLANNED.warned : PLANNED.clean;
+    // (a filter mix and an echo out play each song at its own tempo, on no shared beat)
+    if (p.style === 'crossfade' || p.style === 'filter' || p.shape === 'echo') return PLANNED.fade;
+    if (p.style === 'blend') return p.warnings?.length ? PLANNED.warned : PLANNED.clean;
     return PLANNED.handoff;
   }
 

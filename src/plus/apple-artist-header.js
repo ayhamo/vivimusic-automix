@@ -28,6 +28,10 @@
     chrome.storage.local.get(KEYS).then((s) => { opts = read(s); shownFor = ''; check(); }).catch(() => {});
   });
 
+  // a lookup that failed is asked again after a while, not on every check (it was every 1.5 s)
+  const RETRY_MS = 5 * 60000;
+  let failedFor = '', failedAt = 0;
+
   // the artist page's header: its picture box and the artist's name
   function header() {
     if (!/^\/(channel|browse)\/UC/.test(location.pathname)) return null;
@@ -47,7 +51,7 @@
   async function check() {
     const h = header();
     const want = h && (opts.image || opts.video) ? [location.pathname, h.name, opts.image, opts.video, opts.quality].join('|') : '';
-    if (want === shownFor) {
+    if (want === shownFor && !(failedFor === want && Date.now() - failedAt > RETRY_MS)) {
       if (layerEl && !layerEl.isConnected) {   // the header was drawn again
         if (getComputedStyle(h.box).position === 'static') h.box.style.position = 'relative';
         h.box.append(layerEl);
@@ -55,13 +59,14 @@
       return;   // shown, nothing to show, or still looking it up
     }
     shownFor = want;
+    failedFor = '';
     clear();
     if (!want) return;
     const my = ++seq;
     let r = null;
     try { r = await chrome.runtime.sendMessage({ type: 'VIVI_APPLE_ARTIST_HEADER', artist: h.name, ...opts }); } catch { /* context gone */ }
     if (my !== seq || shownFor !== want) return;
-    if (!r?.ok) { shownFor = ''; console.info('[ViVi artist header]', `'${h.name}': lookup failed (${r?.error || 'no answer'})`); return; }
+    if (!r?.ok) { failedFor = want; failedAt = Date.now(); console.info('[ViVi artist header]', `'${h.name}': lookup failed (${r?.error || 'no answer'})`); return; }
     console.info('[ViVi artist header]', `'${h.name}':`, r.imageUrl ? 'image' : 'no image', r.videoUrl ? '+ video' : '', `(${r.from})`);
     if (!r.imageUrl && !r.videoUrl) return;
     const layer = document.createElement('div');

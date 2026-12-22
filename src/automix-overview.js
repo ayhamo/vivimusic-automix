@@ -8,7 +8,7 @@
  *
  * Beyond the third app, the transition editor (spec/automix/editor.md): a preset
  * or custom lanes, beat match, a length (Auto, 2 to 32 bars) and the window
- * (each song dragged under the mix in steps of about 1 s, beats with Shift, nudged in 10 ms) can
+ * (each song dragged under the mix, onto its beats, free with Shift, nudged in 10 ms) can
  * be set for each pair of songs, kept (or locked) for the next time the pair
  * plays, and Preview jumps to just before the mix. A lane can be drawn point by
  * point instead (editor.md §10): Draw in its dropdown, then the curve chips.
@@ -89,7 +89,7 @@
   };
   // a new curve in an empty deck: open (0 dB, the filter open, no noise, nothing sent)
   const OPEN = { bassDb: 0, midDb: 0, highDb: 0, lowpassHz: 20000, highpassHz: 20, noise: 0, echoSend: 0, reverbSend: 0, delaySend: 0 };
-  const MAX_POINTS = 128, UNDO_MAX = 50, HIT_PX = 7;
+  const MAX_POINTS = 128, UNDO_MAX = 50, HIT_PX = 14, PEN_PX = 5;
 
   const xf = () => window.__viviCrossfade;
   const A = () => window.__viviAutomix;
@@ -207,10 +207,15 @@
     const outRate = m.outRate || 1, rate = m.rate || 1;
     // (each song's playlist speed, spotify-mixes.md rule 10: A at its own before the mix, B at its own after it)
     const sOut = m.speedOut > 0 ? m.speedOut : 1, sIn = m.speedIn > 0 ? m.speedIn : 1;
+    // each song through its loop and its cue jumps, as heard (editor.md §14 rule 3; crossfade.js outJumps, cueTrackAt)
+    const cued = (jumps, start, r) => (t) => A().cuedAt(jumps, start, r, t);
+    const late = m.inDelaySec || 0;
+    const outAt = cued([...(m.loopSec > 0 ? [[0, m.mixOutTrackTime, m.loopSec]] : []), ...(m.cuesOut || [])], m.mixOutTrackTime, outRate);
+    const inAt = cued(m.cuesIn || [], m.mixInTrackTime - late * rate, rate);
     return {
-      out: (t) => (t < 0 ? m.mixOutTrackTime + t * sOut : t <= D ? m.mixOutTrackTime + t * outRate : null),
+      out: (t) => (t < 0 ? m.mixOutTrackTime + t * sOut : t <= D ? outAt(t) : null),
       // (a late entry: B is silent, and not drawn, until inDelaySec into the mix)
-      in: (t) => (t < (m.inDelaySec || 0) ? null : t <= D ? m.mixInTrackTime + (t - (m.inDelaySec || 0)) * rate : m.mixInTrackTime + (D - (m.inDelaySec || 0)) * rate + (t - D) * sIn),
+      in: (t) => (t < late ? null : t <= D ? inAt(t) : inAt(D) + (t - D) * sIn),
       gOut: (t) => (t < 0 ? 1 : t > D ? 0 : sample(s.gOut, t / D)),
       gIn: (t) => (t < 0 ? 0 : t > D ? 1 : sample(s.gIn, t / D)),
     };
@@ -392,18 +397,18 @@
     const lock = el('button', 'vivi-amx-ov-btn', 'Lock');
     lock.type = 'button';
     lock.setAttribute('aria-pressed', 'false');
-    lock.title = 'Keep this edit past the 500 kept pairs';
+    lock.title = 'Mark this edit as one to keep';
     lock.addEventListener('click', () => { if (!lock.disabled) pick({ lock: lock.getAttribute('aria-pressed') !== 'true' }); });
     const reset = el('button', 'vivi-amx-ov-btn', 'Reset to Auto');
     reset.type = 'button';
-    reset.addEventListener('click', () => { const s = xf()?.overview?.(); if (s?.pairKey && !reset.disabled) { xf().setPairPick(s.pairKey, null); refused = null; nudged = ''; pendingDraw = null; sig = ''; } });   // (a Draw waiting on a loop mix goes with the edit)
+    reset.addEventListener('click', () => { const s = xf()?.overview?.(); if (s?.pairKey && !reset.disabled) { undoWhole(s); savePick(s.pairKey, null); refused = null; nudged = ''; pendingDraw = null; sig = ''; } });   // (a Draw waiting on a loop mix goes with the edit)
     const note = el('span', 'vivi-amx-ov-note', '');
     const badge = el('span', 'vivi-amx-ov-badge', 'Custom');
     badge.hidden = true;
     // Undo outside the drawing's tools: a drawing replaced by a shape or preset comes back
     const undoReplace = el('button', 'vivi-amx-ov-btn', 'Undo');
     undoReplace.type = 'button';
-    undoReplace.title = 'Bring the drawing back (Ctrl+Z)';
+    undoReplace.title = 'Bring the edit back (Ctrl+Z)';
     undoReplace.hidden = true;
     undoReplace.addEventListener('click', undoDraw);
     actions.append(lock, reset, undoReplace, badge, note);
@@ -542,15 +547,28 @@
     const s = xf()?.overview?.();
     if (!s?.pairKey || !s.toId) return;
     nudged = '';
-    const next = { ...(A().migratePick(s.pick) || {}), ...change };
+    const was = A().migratePick(s.pick) || {};
+    let next = { ...was, ...change };
     if ('preset' in change) delete next.family;
+    const kept = next;
+    next = A().rollEdit(was, next, change, s.mix, () => ({
+      lanes: lanesNow(s),
+      window: { out: positionOf(s.mix.mixOutTrackTime, gridFor(s, 'out'), false, false), in: positionOf(s.mix.mixInTrackTime, gridFor(s, 'in'), false, false) },
+    }));
+    // (a build-up's own drawings go with its roll: asked first, unless the preset row did)
+    if (kept.lanes && !next.lanes && !('preset' in change) && !replaceDrawing(null)) { ui.pill.value = String(was.bars || 0); sig = ''; return; }   // (the pill has the focus: setControls leaves it)
     if (next.preset !== 'custom') delete next.lanes;
     if (next.preset === 'loop') { delete next.bars; delete next.window; delete next.beatMatch; }
     if (!next.bars) delete next.bars;
     if (!next.window) delete next.window;
-    const r = xf().setPairPick(s.pairKey, next);
-    refused = r?.refused ? { pair: s.pairKey, text: r.refused } : null;
+    savePick(s.pairKey, next);
     sig = '';
+  }
+  // saved, and said when it could not be (the storage failed, or the extension was updated under this page)
+  function savePick(pair, ov) {
+    const r = xf().setPairPick(pair, ov);
+    refused = r?.refused ? { pair, text: r.refused } : null;
+    r?.done?.then((d) => { if (!d.ok) { refused = { pair, text: `Not saved (${d.why}): reload the page and try again` }; sig = ''; } });
   }
   // Custom with these lanes; with a drawn lane (Auto's curves too) the length shown is kept when Length
   // is Auto, as a drawing edit keeps it (§10 rule 6): Auto could otherwise shorten the window under it
@@ -591,7 +609,9 @@
       const d = { unit: c.unit, out: lane === 'volume' ? [] : {}, in: lane === 'volume' ? [] : {} };
       for (const side of ['out', 'in']) {
         for (const key of keys) {
-          const pts = (c0[side]?.[key] || []).filter(([t]) => t >= -1e-6 && t <= s.D + 1e-6);
+          // (a build-up's times are rounded to 0.1 ms: its last point can lie just past the end, and without it
+          // the first edit lost the drop)
+          const pts = (c0[side]?.[key] || []).filter(([t]) => t >= -1e-6 && t <= s.D + 1e-3).map(([t, v]) => [Math.min(t, s.D), v]);
           if (!pts.length) continue;
           const val = (t, v) => (key === 'gain' ? r3(Math.min(1, untrim(side, t, v))) : key.endsWith('Hz') ? Math.round(v) : r3(v));
           const xs = thin(pts.map(([t, v]) => [r3(Math.max(0, A().drawX(Math.max(0, t), c.unit, c.beatSec, c.glide))), val(t, v)]), CURVES[key].norm);
@@ -616,11 +636,11 @@
   // A curve's points, as few as draw it within half a percent of its lane's height (Ramer-Douglas-Peucker
   // on the lane's own scale), at most AUTO_POINTS: the planner samples its fades 8 times a second, and a
   // shape's bass ramp is 17 points on one beat (a straight line on the knob), too close to pick one out
-  function thin(pts, norm) {
+  function thin(pts, norm, from = 0.005) {
     if (pts.length <= 2) return pts;
     const y = pts.map(([, v]) => norm(v)), x0 = pts[0][0], span = Math.max(1e-6, pts[pts.length - 1][0] - x0);
     const X = pts.map(([x]) => (x - x0) / span);
-    for (let tol = 0.005; ; tol *= 1.5) {
+    for (let tol = from; ; tol *= 1.5) {
       const keep = new Uint8Array(pts.length);
       keep[0] = keep[pts.length - 1] = 1;
       const stack = [[0, pts.length - 1]];
@@ -662,13 +682,13 @@
   // ───────── the window (editor.md §6) ─────────
   // Each song is dragged under the mix's frame: its lane (top: the playing song, A; bottom: the
   // next, B) moves, and the song second at the frame's start is that song's mix-out or mix-in.
-  // In steps of about 1 s, whole beats when beat-matched (beats with Shift; 1 s, free with Shift, with beat match Off).
+  // It follows the pointer and lands on whole beats when beat-matched (free with Shift, or with beat match Off).
   let drag = null;   // { side, x0, base, sec, pos, s, w, span, limit }
   const fmtSec = (t) => { t = Math.max(0, t); const m = Math.floor(t / 60); return `${m}:${(t - m * 60).toFixed(1).padStart(4, '0')}`; };
   function gridFor(s, side) { return A().editorGrid?.(A().get(side === 'out' ? s.fromId : s.toId), side) || null; }
   // a song second as a saved position: { bar, beat?, nudgeMs?, sec } on that song's grid
   function positionOf(sec, grid, snap, beats) {
-    if (!grid) return { bar: 0, sec };
+    if (!grid) return { sec };   // (not analysed yet: bar 0 moved it to the nearest bar once it was)
     const b = grid.beatSec;
     if (snap) {
       const j = beats ? Math.round((sec - grid.downbeatSec) / b) : 4 * Math.round((sec - grid.downbeatSec) / (4 * b));
@@ -714,41 +734,35 @@
     out: ['A has already played up to there', "the window has to end before A does"],
     in: ["that is B's start", "the window has to end before B does"],
   };
+  // what a press here would take: the pointer's shape, and the point under it lit
+  let hover = null;              // { side, i }
+  function hoverAt(e) {
+    const s = xf()?.overview?.();
+    const h = drawOn(s) ? hitOf(e, s) : null, was = hover;
+    hover = h && h.i != null ? { side: h.side, i: h.i } : null;
+    const cur = h ? (hover ? 'grab' : 'crosshair') : windowEditable(s) ? 'grab' : '';
+    if (ui.canvas.style.cursor !== cur) ui.canvas.style.cursor = cur;
+    if (was?.side !== hover?.side || was?.i !== hover?.i) sig = '';
+  }
   function dragMove(e) {
     if (pdrag) { pointMove(e); return; }
-    if (!drag) return;
+    if (!drag) { hoverAt(e); return; }
     if (!(e.buttons & 1)) { drag = null; sig = ''; return; }   // released where we didn't hear it
     const s = drag.s, ov = A().migratePick(s.pick);
     // the song moves with the pointer: what was left of the frame comes under it
     const want = drag.base - ((e.clientX - drag.x0) / drag.w) * drag.span;
     const [lo, hi] = limitsOf(s, drag.side);
     const sec = Math.max(lo, Math.min(want, hi));
-    const grid = gridFor(s, drag.side), snap = ov?.beatMatch !== 'off';
-    const out = (p) => p.sec < lo - 1e-6 || p.sec > hi + 1e-6;
-    let pos;
-    if (e.shiftKey && snap && grid) {
-      // Shift: the song's beats
-      pos = positionOf(sec, grid, true, true);
-      // a snap past a limit: the nearest step inside it
-      if (out(pos)) {
-        const inside = positionOf(pos.sec + (pos.sec < lo ? grid.beatSec : -grid.beatSec), grid, true, true);
-        if (!out(inside)) pos = inside;
-      }
-    } else if (e.shiftKey) pos = positionOf(sec, grid, false, false);   // (beat match Off: free)
-    else {
-      // steps of about 1 s from where the song was (the user's ruling of 2026-12-15; downbeats before, 4 s
-      // on a slow song). Beat-matched, a step is the whole number of the song's beats nearest 1 s (2 at
-      // 94 BPM, 1.28 s), so the two songs stay in time and a nudge's offset is kept; else 1 s.
-      const step = snap && grid && s.mix.style !== 'crossfade' ? Math.max(1, Math.round(1 / grid.beatSec)) * grid.beatSec : 1;
-      let t = drag.base + Math.round((sec - drag.base) / step) * step;
-      if (t < lo - 1e-6) t += step; else if (t > hi + 1e-6) t -= step;
-      t = Math.round(t * 1000) / 1000;
-      // (no step inside the limits: held where it was)
-      pos = t < lo - 1e-6 || t > hi + 1e-6 ? drag.pos || null : positionOf(t, grid, false, false);
-      if (!pos) return;
-    }
-    drag.pos = pos;
-    drag.sec = pos.sec;
+    // The song follows the pointer; let go, a beat-matched mix settles on the nearest whole beat from where the
+    // song was (the two stay in time, a nudge's offset is kept). Shift, or no beat match: exactly there, to 10 ms.
+    const grid = gridFor(s, drag.side);
+    const step = !e.shiftKey && ov?.beatMatch !== 'off' && grid && s.mix.style !== 'crossfade' ? grid.beatSec : 0.01;
+    let t = drag.base + Math.round((sec - drag.base) / step) * step;
+    if (t < lo - 1e-6) t += step; else if (t > hi + 1e-6) t -= step;
+    t = Math.round(t * 1000) / 1000;
+    // (no step inside the limits: held where it was)
+    if (t >= lo - 1e-6 && t <= hi + 1e-6) drag.pos = positionOf(t, grid, false, false);
+    drag.sec = sec;
     drag.limit = want < lo - 0.01 ? LIMIT_WHY[drag.side][0] : want > hi + 0.01 ? LIMIT_WHY[drag.side][1] : null;
     sig = '';
   }
@@ -866,12 +880,19 @@
     if (undo.length > UNDO_MAX) undo.shift();
     return true;
   }
+  // the whole edit of this pair on the undo list, before Reset or an import takes it away
+  function undoWhole(s) {
+    const ov = A().migratePick(s?.pick);
+    if (!s?.pairKey || !ov) return;
+    undo.push({ pair: s.pairKey, whole: JSON.parse(JSON.stringify(ov)) });
+    if (undo.length > UNDO_MAX) undo.shift();
+  }
   function undoDraw() {
     const s = xf()?.overview?.();
     while (undo.length && undo[undo.length - 1].pair !== s?.pairKey) undo.pop();   // another pair's edits are gone with it
     const u = undo.pop();
     if (!u) return;
-    if (u.whole) { const r = xf().setPairPick(u.pair, u.whole); refused = r?.refused ? { pair: u.pair, text: r.refused } : null; sig = ''; return; }
+    if (u.whole) { savePick(u.pair, u.whole); sig = ''; return; }
     // the length goes back only if this edit set it (one picked by hand since stays)
     const now = A().migratePick(s.pick)?.bars || null;
     pick({ ...(u.lanes && u.preset === 'custom' ? { preset: 'custom', lanes: u.lanes } : { preset: u.preset || 'auto' }), bars: now === u.barsAfter ? u.bars : now });
@@ -895,42 +916,93 @@
     const t = Math.max(0, Math.min(h.L.T(h.px), pdrag?.s?.D ?? Infinity));
     let x = Math.max(0, A().drawX(t, h.d.unit, h.c.beatSec, h.c.glide));
     x = e.shiftKey ? Math.round(x * 1000) / 1000 : h.d.unit === 'sec' ? Math.round(x * 100) / 100 : Math.round(x * 4) / 4;
-    const v = CURVES[drawKey].value(h.L.N(drawKey, h.k, h.py));
+    let n = h.L.N(drawKey, h.k, h.py);
+    if (!e.shiftKey) n = n < 0.04 ? 0 : n > 0.96 ? 1 : n;   // the very top and bottom are easy to hit
+    const v = CURVES[drawKey].value(n);
     return [x, drawKey.endsWith('Hz') ? Math.round(v) : Math.round(v * 1000) / 1000];
   }
+  // A press on a point takes it, on the line makes a point there and takes it; anywhere else it draws freehand
+  // (a click without a move: one point there)
   function pointStart(e, s) {
     const h = hitOf(e, s);
     let pts = h.pts.map((p) => [...p]), i = h.i;
     if (i == null) {
       const t = h.L.T(h.px);
       if (t < 0 || t > s.D) return;   // points go inside the frame
-      if (pts.length >= MAX_POINTS) { refused = { pair: s.pairKey, text: `${MAX_POINTS} points is the most for one line` }; return; }
       pdrag = { s };
       const p = pointAt(h, e);
-      if (pts.filter((q) => q[0] === p[0]).length >= 2) return void (pdrag = null);   // never a third at one x
+      const added = pts.length < MAX_POINTS && pts.filter((q) => q[0] === p[0]).length < 2;   // never a third at one x
       i = pts.findIndex((q) => q[0] > p[0]);
       if (i < 0) i = pts.length;
-      pts.splice(i, 0, p);
+      const pen = Math.abs(lineY(h) - h.py) > HIT_PX;
+      if (!added && !pen) { pdrag = null; if (pts.length >= MAX_POINTS) refused = { pair: s.pairKey, text: `${MAX_POINTS} points is the most for one line` }; return; }
+      if (pen) pdrag = { s, key: drawKey, side: h.side, k: h.k, d: h.d, base: pts, pen: [], px: h.px, py: h.py, click: added ? [i, p] : null, moved: false };
+      else pts.splice(i, 0, p);
     }
-    pdrag = { s, key: drawKey, side: h.side, k: h.k, i, d: withPoints(h.d, drawKey, h.side, pts), added: h.i == null, moved: h.i == null };
+    if (!pdrag?.pen) pdrag = { s, key: drawKey, side: h.side, k: h.k, i, at: i, base: pts, d: withPoints(h.d, drawKey, h.side, pts), moved: h.i == null };
     ui.canvas.setPointerCapture(e.pointerId);
+    ui.canvas.style.cursor = pdrag.pen ? 'crosshair' : 'grabbing';
     e.preventDefault();
     sig = '';
+  }
+  // the chosen line's height under the pointer, in px
+  function lineY(h) {
+    const xy = h.pts.map(([x, v]) => [h.L.X(A().drawSec(x, h.d.unit, h.c.beatSec, h.c.glide)), h.L.Y(drawKey, h.k, CURVES[drawKey].norm(v))]);
+    if (!xy.length) return Infinity;
+    const j = xy.findIndex(([x]) => x >= h.px);
+    if (j < 0) return xy[xy.length - 1][1];
+    if (j === 0) return xy[0][1];
+    const [x0, y0] = xy[j - 1], [x1, y1] = xy[j];
+    return y0 + ((y1 - y0) * (h.px - x0)) / Math.max(1e-6, x1 - x0);
+  }
+  // A point moved to p: the points it passes give way, and are back when it comes back. One at its own x (a step)
+  // holds it on its side.
+  function movePoint(base, i, p) {
+    const x0 = base[i][0];
+    let x = p[0];
+    if (x < x0 && base[i - 1]?.[0] === x0) x = x0;
+    if (x > x0 && base[i + 1]?.[0] === x0) x = x0;
+    const left = base.slice(0, i).filter((q) => q[0] <= x), right = base.slice(i + 1).filter((q) => q[0] >= x);
+    // (never a third point at one x)
+    while (left.length > 1 && left[left.length - 2][0] === x) left.pop();
+    while (right.length > 1 && right[1][0] === x) right.shift();
+    if (left.length && right.length && left[left.length - 1][0] === x && right[0][0] === x) { if (x < x0) left.pop(); else right.shift(); }
+    return { pts: [...left, [x, p[1]], ...right], i: left.length };
+  }
+  // The freehand path takes the place of the points under it, in as few points as draw it
+  function penPoints(base, pen, norm) {
+    const a = pen[0][0], b = pen[pen.length - 1][0];
+    return [...base.filter(([x]) => x < a), ...thin(pen, norm, 0.025), ...base.filter(([x]) => x > b)];
   }
   function pointMove(e) {
     if (!(e.buttons & 1)) { pdrag = null; sig = ''; return; }
     const r = ui.canvas.getBoundingClientRect(), s = pdrag.s;
     const h = { px: e.clientX - r.left, py: e.clientY - r.top, k: pdrag.k, L: layout(s.D, r.width, r.height), c: drawCtx(s), d: pdrag.d };
-    const pts = pointsOf(pdrag.d, pdrag.key, pdrag.side).map((p) => [...p]), i = pdrag.i;
-    const p = pointAt(h, e);
-    // held between its neighbours: onto one makes a step, but never a third point at one x
-    const prev = pts[i - 1], next = pts[i + 1];
-    let lo = prev ? prev[0] : 0, hi = next ? next[0] : Infinity;
-    if (prev && pts[i - 2] && pts[i - 2][0] === prev[0]) lo += 0.001;
-    if (next && pts[i + 2] && pts[i + 2][0] === next[0]) hi -= 0.001;
-    p[0] = Math.max(lo, Math.min(hi, p[0]));
-    pts[i] = p;
-    pdrag.d = withPoints(pdrag.d, pdrag.key, pdrag.side, pts);
+    if (pdrag.pen) {
+      if (!pdrag.moved && Math.hypot(h.px - pdrag.px, h.py - pdrag.py) < PEN_PX) return;
+      const add = (px, py) => {
+        const t = Math.max(0, Math.min(h.L.T(px), s.D)), n = h.L.N(pdrag.key, h.k, py), v = CURVES[pdrag.key].value(n < 0.04 ? 0 : n > 0.96 ? 1 : n);
+        const x = Math.round(Math.max(0, A().drawX(t, h.d.unit, h.c.beatSec, h.c.glide)) * 1000) / 1000;
+        const last = pdrag.last ?? x, lo = Math.min(last, x), hi = Math.max(last, x);
+        // (back over what was just drawn: the newest pass counts)
+        pdrag.pen = pdrag.pen.filter(([q]) => q < lo || q > hi || (q === last && q !== x));
+        pdrag.pen.push([x, pdrag.key.endsWith('Hz') ? Math.round(v) : Math.round(v * 1000) / 1000]);
+        pdrag.pen.sort((p, q) => p[0] - q[0]);
+        pdrag.last = x;
+      };
+      if (!pdrag.moved) add(pdrag.px, pdrag.py);
+      add(h.px, h.py);
+      const pts = penPoints(pdrag.base, pdrag.pen, CURVES[pdrag.key].norm);
+      if (pts.length <= MAX_POINTS) pdrag.d = withPoints(pdrag.d, pdrag.key, pdrag.side, pts);
+      else refused = { pair: s.pairKey, text: `${MAX_POINTS} points is the most for one line` };
+    } else {
+      const p = pointAt(h, e), x0 = pdrag.base[pdrag.at][0];
+      // (the line's ends stay at the mix's: pulled inside, they swept every point on the way off; Shift moves them)
+      if (!e.shiftKey && (x0 === 0 || A().drawSec(x0, h.d.unit, h.c.beatSec, h.c.glide) >= s.D - 0.01)) p[0] = x0;
+      const m = movePoint(pdrag.base, pdrag.at, p);
+      pdrag.i = m.i;
+      pdrag.d = withPoints(pdrag.d, pdrag.key, pdrag.side, m.pts);
+    }
     pdrag.moved = true;
     sig = '';
   }
@@ -939,6 +1011,11 @@
     pdrag = null;
     try { ui.canvas.releasePointerCapture(e.pointerId); } catch { /* gone */ }
     sig = '';
+    if (d.pen && !d.moved && d.click) {
+      const pts = d.base.map((p) => [...p]);
+      pts.splice(d.click[0], 0, d.click[1]);
+      d.d = withPoints(d.d, d.key, d.side, pts); d.moved = true;
+    }
     if (!d.moved || xf()?.overview?.()?.pairKey !== d.s.pairKey) return;
     saveDrawing(d.s, CURVES[d.key].lane, d.d);
   }
@@ -998,8 +1075,9 @@
       g.lineTo(x1, xy[xy.length - 1][1]);
       g.stroke();
       xy.forEach(([x, y], i) => {
-        g.fillStyle = pdrag && pdrag.side === side && pdrag.i === i ? '#fff' : '#121212';
-        g.beginPath(); g.arc(x, y, 3.75, 0, Math.PI * 2); g.fill();   // 10 px across with its 2.5 px ring (§14 rule 5)
+        const lit = pdrag ? pdrag.side === side && pdrag.i === i : hover?.side === side && hover.i === i;
+        g.fillStyle = lit ? '#fff' : '#121212';
+        g.beginPath(); g.arc(x, y, lit ? 5.5 : 3.75, 0, Math.PI * 2); g.fill();   // 10 px across with its 2.5 px ring (§14 rule 5)
         g.strokeStyle = LANE_COLORS[lane]; g.lineWidth = 2.5; g.stroke();
       });
     }
@@ -1106,7 +1184,11 @@
         + (plan.add.length ? `\n\n(${plan.add.length} new pair${plan.add.length === 1 ? '' : 's'} are added either way.)` : '');
       if (!window.confirm(ask)) plan.replace.length = 0;
     }
+    const on = xf()?.overview?.();
+    if (on?.pairKey && plan.replace.some((m) => m.key === on.pairKey)) undoWhole(on);
     const r2 = xf().importPairPicks([...plan.add, ...plan.replace]);
+    const wrote = await r2.done;
+    if (wrote && !wrote.ok) { fileSay(`Not saved (${wrote.why}): reload the page and import again.`); return; }
     const parts = [];
     parts.push(`Imported ${r2.saved.length} mix${r2.saved.length === 1 ? '' : 'es'}`);
     if (plan.same.length) parts.push(`${plan.same.length} already saved as they are`);
@@ -1186,7 +1268,9 @@
     ui.canvas.hidden = false;
     ui.sub.textContent = describe(s.mix, s);
     // while a song is dragged, it is drawn where it would mix
-    if (drag?.sec != null) s = { ...s, mix: { ...s.mix, [drag.side === 'out' ? 'mixOutTrackTime' : 'mixInTrackTime']: drag.sec } };
+    if (drag?.sec != null) s = { ...s, mix: { ...s.mix, [drag.side === 'out' ? 'mixOutTrackTime' : 'mixInTrackTime']: drag.sec,
+      // (a build-up's roll moves with its song, as the drag will save it)
+      ...(drag.side === 'out' && A().isRoll(s.mix.cuesOut) ? { cuesOut: s.mix.cuesOut.map((q) => [q[0], q[1] + drag.sec - drag.base, q[2]]) } : {}) } };
     // the cards again once an analysis lands (their BPM and key)
     const ss = s.pairKey + '|' + [s.fromId, s.toId].map((id) => (id && A()?.get(id)?.bpm ? 1 : 0)).join('');
     if (songsSig !== ss) { songsSig = ss; drawSongs(s); }
@@ -1239,7 +1323,7 @@
       ui.repBtn.disabled = !drawKey;
       ui.undoBtn.disabled = !undo.some((u) => u.pair === s.pairKey);
       setIf(ui.drawHint, 'textContent', drawKey
-        ? `Click in the frame to add a point to ${CURVES[drawKey].chip.toLowerCase()}, drag to move it, double-click or right-click to delete (Shift: free). Done moves the window again.`
+        ? `Draw ${CURVES[drawKey].chip.toLowerCase()} with the mouse held down, or click to add a point. Drag a point or the line to move it, double-click or right-click a point to delete it (Shift: no snapping). Done moves the songs again.`
         : 'Pick a line to draw on.');
     }
     custom.classList.toggle('vivi-off', preset === 'loop');
@@ -1305,13 +1389,13 @@
       n = readout(s, positionOf(m.mixOutTrackTime, gridFor(s, 'out'), false, false), m.inDelaySec ? { ...inn, delaySec: m.inDelaySec } : inn, true) + (m.warnings?.length ? ' · ⚠ ' + m.warnings.join('; ') : '');
     }
     else if (!s.editable) n = 'Mixing now: an edit is for the next time these two play.';
-    else if (preset === 'loop' && m.style !== 'loop') n = loopNone ? `No loop mix for these two: ${s.loop.why}` : 'Preparing the loop mix…';
+    else if (preset === 'loop' && m.style !== 'loop') n = loopNone ? `No loop mix for these two: ${s.loop.why}` : m.speedOut || m.speedIn ? 'No loop mix at a playlist speed: Auto plays instead.' : 'Preparing the loop mix…';
     else if (m.warnings?.length) n = '⚠ ' + m.warnings.join('; ');
     else if (ov.bars && m.bars && ov.bars !== m.bars && m.style !== 'loop' && m.style !== 'crossfade') n = `${ov.bars} bars asked; ${m.bars} fit here.`;
     else if (ov.window && m.style !== 'loop') n = readout(s, ov.window.out || positionOf(m.mixOutTrackTime, gridFor(s, 'out'), false, false), ov.window.in || positionOf(m.mixInTrackTime, gridFor(s, 'in'), false, false));
     else if (has) n = ov.lock ? 'Locked for these two songs.' : 'Kept for these two songs.';
     else if (m.reason) n = m.reason;
-    else if (windowEditable(s)) n = 'Drag a song under the mix to move the window (steps of about 1 s; Shift: beats).';
+    else if (windowEditable(s)) n = 'Drag a song left or right to move it. It lands on the nearest beat (Shift: exactly where you let go).';
     else if (winWhy) n = winWhy + '.';
     if (note.textContent !== n) note.textContent = n;
   }

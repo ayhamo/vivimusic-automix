@@ -237,8 +237,10 @@
     activity.buttons.push({ label: CFG.REPO_LABEL, url: CFG.REPO_URL });
     activity.metadata = { button_urls: activity.buttons.map((b) => b.url) };
     if (playing && track.duration > 0 && isFinite(track.duration)) {
-      const startMs = Math.floor(now - Math.max(track.position || 0, 0) * 1000);
-      activity.timestamps = { start: String(startMs), end: String(Math.floor(startMs + track.duration * 1000)) };
+      // vivi+: the position as it was read (track.at), not when the write's turn came; at the song's speed
+      const rate = track.rate > 0 ? track.rate : 1;
+      const startMs = Math.floor((track.at > 0 ? track.at : now) - Math.max(track.position || 0, 0) * 1000 / rate);
+      activity.timestamps = { start: String(startMs), end: String(Math.floor(startMs + track.duration * 1000 / rate)) };
     }
     return activity;
   }
@@ -361,6 +363,12 @@
     await setError('');
   }
 
+  // vivi+: with two YouTube Music tabs, a paused or closing one doesn't take the playing one's presence away
+  async function ownsPresence(sender, quiet) {
+    const owner = (await sget()).tabId;
+    return !quiet || owner == null || owner === sender?.tab?.id;
+  }
+
   /* ------------------------------------------------------------ messages */
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (!msg || typeof msg.type !== 'string' || !msg.type.startsWith('VIVI_DISCORD_')) return false;
@@ -371,10 +379,10 @@
       case 'VIVI_DISCORD_PRESENCE':
         if (sender.id !== chrome.runtime.id || !msg.track?.song) { sendResponse({ ok: false }); return false; }
         lset({ [SEEN_KEY]: Date.now() });
-        done(updatePresence(msg.track, sender).then(() => ({})));
+        done(ownsPresence(sender, !!msg.track.paused).then((own) => (own ? updatePresence(msg.track, sender) : null)).then(() => ({}))); // vivi+
         return true;
       case 'VIVI_DISCORD_CLEAR':
-        done(clearPresence().then(() => ({})));
+        done(ownsPresence(sender, true).then((own) => (own ? clearPresence() : null)).then(() => ({}))); // vivi+
         return true;
       case 'VIVI_DISCORD_STATUS':
         done(status());

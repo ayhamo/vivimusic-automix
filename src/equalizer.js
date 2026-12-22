@@ -269,8 +269,25 @@
     }
   }
 
+  // vivi+: new pan gains at the level the old ones have, nothing scheduled on them. Firefox can't stop a running curve
+  // (no cancelAndHoldAtTime, any other event inside it is refused): switched off, the pan went on for up to a
+  // whole period and the settings weren't saved.
+  function freshPan() {
+    const swap = (old, side) => {
+      const g = audioCtx.createGain();
+      g.gain.value = old.gain.value;
+      spatialSplitter.connect(g, side);
+      g.connect(spatialMerger, 0, side);
+      try { spatialSplitter.disconnect(old); old.disconnect(); } catch { /* not connected */ }
+      return g;
+    };
+    spatialGainL = swap(spatialGainL, 0);
+    spatialGainR = swap(spatialGainR, 1);
+  }
+
   function startSpatial() {
     if (spatialTopupTimer || !audioCtx) return;
+    if (spatialGainL && spatialGainR) freshPan(); // vivi+
     spatialScheduledUntil = audioCtx.currentTime;
     scheduleSpatialAhead();
     spatialTopupTimer = setInterval(scheduleSpatialAhead, SPATIAL_TOPUP_INTERVAL_MS);
@@ -283,10 +300,11 @@
     }
     if (audioCtx && spatialGainL && spatialGainR) {
       const now = audioCtx.currentTime;
-      spatialGainL.gain.cancelScheduledValues(now);
-      spatialGainR.gain.cancelScheduledValues(now);
-      spatialGainL.gain.setTargetAtTime(1, now, 0.1);
-      spatialGainR.gain.setTargetAtTime(1, now, 0.1);
+      freshPan(); // vivi+
+      for (const p of [spatialGainL.gain, spatialGainR.gain]) {
+        p.setValueAtTime(p.value, now);
+        p.linearRampToValueAtTime(1, now + 0.3);
+      }
     }
     spatialScheduledUntil = 0;
   }

@@ -461,13 +461,18 @@ async function resolveSpotifyTrackId(track) {
 
   const wantedSong = normalizeText(track.song);
   const wantedArtist = normalizeText(track.artist);
-  const exact = candidates.find(c => {
-    const title = normalizeText(c.name);
-    const artists = c.artists.map(normalizeText);
-    return title === wantedSong && artists.some(a => a === wantedArtist || a.includes(wantedArtist) || wantedArtist.includes(a));
+  // vivi+: the artist has to fit (Spotify names them under artists.items[].profile), and the length to 10 s when both
+  // are known; before, any song with the title, or just the first result, gave its lyrics and Canvas
+  const byArtist = candidates.filter(c => {
+    const names = c.artists.length ? c.artists : (c.raw.artists?.items || []).map(a => a?.profile?.name).filter(Boolean);
+    const ms = Number(c.raw.duration?.totalMilliseconds ?? c.raw.trackDuration?.totalMilliseconds);
+    if (track.duration > 0 && ms > 0 && Math.abs(ms / 1000 - track.duration) > 10) return false;
+    return names.map(normalizeText).some(a => a && (a.includes(wantedArtist) || wantedArtist.includes(a)));
   });
-  const titleMatch = candidates.find(c => normalizeText(c.name) === wantedSong);
-  const selected = exact || titleMatch || candidates[0];
+  const title = c => normalizeText(c.name);
+  const selected = byArtist.find(c => title(c) === wantedSong)
+    || byArtist.find(c => title(c) && (title(c).includes(wantedSong) || wantedSong.includes(title(c))));
+  if (!selected) { console.info('[Vivi Spotify] No match for', q); return null; }
   console.info('[Vivi Spotify] Matched track:', selected.id);
   return selected.id;
 }

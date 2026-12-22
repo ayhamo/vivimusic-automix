@@ -82,6 +82,7 @@
       duration,
       position: video ? video.currentTime || 0 : 0,
       paused: video ? video.paused : true,
+      rate: video?.playbackRate || 1, at: Date.now(), // vivi+
       thumb: upsizeArt(img?.src),
     };
   }
@@ -127,7 +128,7 @@
       if (candidate.ticks >= 2) reason = 'track';
     } else {
       candidate = null;
-      const expected = last.paused ? last.pos : last.pos + (now - last.at) / 1000;
+      const expected = last.paused ? last.pos : last.pos + (now - last.at) / 1000 * t.rate; // vivi+
       if (t.paused !== last.paused) reason = 'pause';
       else if (!t.paused && Math.abs(t.position - expected) > SEEK_TOLERANCE_S) reason = 'seek';
       else if (now - last.at >= HEARTBEAT_MS) reason = 'heartbeat';

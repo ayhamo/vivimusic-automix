@@ -243,7 +243,7 @@
   let sponsorBlockEnabled = true;
   let sponsorSegments = [];          // [{start, end}] ms, for the current video
   let sponsorSkippedIdx = new Set(); // indices already skipped this track, so we only skip once
-  let sponsorSkipOffsetMs = 0;       // cumulative ms skipped so far — fed to the lyrics panel
+  let sponsorVideoId = '';           // vivi+: the video they belong to
   let sponsorSegmentsToken = 0;      // guards against a late fetch applying to a track that's since changed
     let retryTimer      = null;
   let pollTimer       = null;
@@ -814,54 +814,73 @@
   }
 
   // ── SponsorBlock: fetch + auto-skip "non-music" segments ──
-  async function loadSponsorSegmentsForTrack(track) {
+  // vivi+: rewritten (audit 2026-12-22): the loop that skips was never started, here or upstream. It follows the song
+  // the player really plays (by its id), leaves an automix mix alone, and the lyrics' offset comes from
+  // the position, so a canvas re-check, a seek back or a repeat can't leave it wrong.
+  const SPONSOR_TICK_MS = 200;
+  const SPONSOR_STEADY_TICKS = 5;   // 1 s of steady play before a skip: a link's start time (&t=150s) lands ~0.5 s after 0:00
+  let sponsorSteady = 0;
+  let sponsorPos = 0, sponsorMixed = false, sponsorCameByMix = false;
+  async function loadSponsorSegments(videoId) {
+    sponsorVideoId = videoId;
     sponsorSegments = [];
     sponsorSkippedIdx = new Set();
-    sponsorSkipOffsetMs = 0;
-    window.__viviLyricsUI?.setSponsorOffset(0);
-
-    if (!sponsorBlockEnabled) return;
-    if (!window.__viviSponsorBlock) return;
-
-    const videoId = track.videoId || getRobustVideoId();
-    if (!videoId) { warn('SponsorBlock: could not resolve a video ID for', track.song); return; }
-
+    sponsorPos = 0;
+    sponsorSteady = 0;
     const token = ++sponsorSegmentsToken;
+    if (!sponsorBlockEnabled || !window.__viviSponsorBlock) return;
     const segments = await window.__viviSponsorBlock.getSegments(videoId);
     if (token !== sponsorSegmentsToken) return; // track changed while we were fetching
-    sponsorSegments = segments;
-    console.log('[Vivi:SponsorBlock]', `${segments.length} non-music segment(s) for "${track.song}"`, segments);
+    sponsorSegments = segments || [];
+    if (sponsorSegments.length) console.log('[Vivi:SponsorBlock]', `${segments.length} non-music segment(s) for ${videoId}`, segments);
   }
+  const reloadSponsorSegments = () => { sponsorVideoId = ''; sponsorSegments = []; sponsorSegmentsToken++; };
 
-  // Runs every animation frame (same technique the lyrics panel uses to
-  // track playback position) rather than depending on a 'timeupdate' event —
-  // more reliable than an event listener given how deep YouTube Music nests
-  // its player DOM.
-  function sponsorSkipLoop() {
-    if (!sponsorSegments.length) { setTimeout(sponsorSkipLoop, 250); return; }
-    requestAnimationFrame(sponsorSkipLoop);
-    checkSponsorSkip();
-  }
+  // ms of the song's own time to take off for the lyrics: every non-music part before `ms`
+  const sponsorOffsetAt = (ms, segments) => segments.reduce((sum, s) => sum + (s.end <= ms + 500 ? s.end - s.start : 0), 0);
+  // the segment to skip at `ms`: its index, or -1
+  const sponsorDue = (ms, segments, done) => segments.findIndex((s, i) => !done.has(i) && ms >= s.start && ms < s.end - 300);
 
-  function checkSponsorSkip() {
-    if (!sponsorSegments.length) return;
-    const video = getVideoEl();
-    if (!video || video.paused) return;
-    const nowMs = video.currentTime * 1000;
-
-    for (let i = 0; i < sponsorSegments.length; i++) {
-      if (sponsorSkippedIdx.has(i)) continue;
-      const seg = sponsorSegments[i];
-      if (nowMs >= seg.start && nowMs < seg.end) {
-        sponsorSkippedIdx.add(i);
-        sponsorSkipOffsetMs += (seg.end - seg.start);
-        video.currentTime = seg.end / 1000;
-        window.__viviLyricsUI?.setSponsorOffset(sponsorSkipOffsetMs);
-        console.log('[Vivi:SponsorBlock] skipped non-music section', seg);
-        break;
-      }
+  function sponsorTick() {
+    const cf = window.__viviCrossfade, playing = cf?.nowPlaying?.();
+    if (cf?.active?.()) { sponsorMixed = true; return; }   // a mix has its own timeline: nothing is skipped in it
+    if (!playing || playing.ad) return;
+    if (playing.id !== sponsorVideoId) {
+      sponsorCameByMix = sponsorMixed;
+      sponsorMixed = false;
+      loadSponsorSegments(playing.id).catch((e) => warn('SponsorBlock: track load failed', e?.message));
+      return;
     }
+    sponsorMixed = false;
+    const video = getVideoEl();
+    if (!video) return;
+    const ms = (video.currentTime - (playing.off || 0)) * 1000;
+    if (ms < 1500 && sponsorPos > 5000) { sponsorSkippedIdx = new Set(); sponsorCameByMix = false; }   // started over (repeat, Previous)
+    sponsorSteady = ms > sponsorPos && ms - sponsorPos < 1500 ? sponsorSteady + 1 : 0;
+    sponsorPos = ms;
+    // a mix brought the song in inside such a part: it is playing by the mix's choice, a jump now would be a jolt
+    if (sponsorCameByMix && sponsorSegments.length) {
+      sponsorSegments.forEach((s, i) => { if (ms >= s.start && ms < s.end) sponsorSkippedIdx.add(i); });
+      sponsorCameByMix = false;
+    }
+    window.__viviLyricsUI?.setSponsorOffset(sponsorOffsetAt(ms, sponsorSegments));
+    if (video.paused || sponsorSteady < SPONSOR_STEADY_TICKS) return;
+    const i = sponsorDue(ms, sponsorSegments, sponsorSkippedIdx);
+    if (i < 0) return;
+    const seg = sponsorSegments[i];
+    sponsorSkippedIdx.add(i);
+    const to = Math.min(seg.end / 1000, video.duration > 0 ? video.duration - (playing.off || 0) - 0.2 : Infinity);   // (the end: the song ends by itself)
+    try { window.postMessage({ ch: 'vivi-seek', t: to }, window.location.origin); } catch { /* the element below */ }
+    video.currentTime = to + (playing.off || 0);
+    console.log('[Vivi:SponsorBlock] skipped non-music section', seg);
   }
+  setInterval(() => { try { sponsorTick(); } catch (e) { warn('SponsorBlock:', e?.message); } }, SPONSOR_TICK_MS);
+  // where the song's music ends (s), when a non-music part runs to the end of video `id` (crossfade.js), else null
+  window.__viviNonMusicEnd = (id, dur) => {
+    if (!sponsorBlockEnabled || id !== sponsorVideoId || !(dur > 0)) return null;
+    const s = sponsorSegments.find((x) => x.end / 1000 >= dur - 2 && x.start / 1000 > dur / 2);
+    return s ? s.start / 1000 : null;
+  };
 
 
   // Upsizes iTunes' default thumbnail ("...100x100bb.jpg") to a much larger
@@ -2160,19 +2179,35 @@
   }
 
   function getLikeButtonState() {
-    const btn = document.querySelector(
-      'ytmusic-like-button-renderer button[aria-label="Like"], ' +
-      'ytmusic-like-button-renderer button[aria-pressed]'
-    );
-    if (!btn) return null;
-    return btn.getAttribute('aria-pressed') === 'true';
+    // vivi+: the player bar's own, and Like, not the first button (that one is Dislike)
+    const el = document.querySelector('ytmusic-player-bar ytmusic-like-button-renderer') || document.querySelector('ytmusic-like-button-renderer');
+    const status = el?.getAttribute('like-status');
+    if (status) return status === 'LIKE';
+    const btn = el?.querySelector('#button-shape-like button, button[aria-label="Like"]');
+    return btn ? btn.getAttribute('aria-pressed') === 'true' : null;
   }
 
   function resetLastfmForNewTrack() {
     lastfmStartedAt = Math.floor(Date.now() / 1000);
     lastfmScrobbled = false;
     lastfmSentNowPlaying = false;
+    heardSec = 0; heardAt = null; // vivi+
   }
+
+  // vivi+: the seconds of this play really heard (a jump to the end is no scrobble), and a song that starts over
+  // after its end is a new play. Last.fm and ListenBrainz both count with it.
+  let heardSec = 0, heardAt = null, heardWall = 0;
+  function heardTick() {
+    const video = getVideoEl();
+    if (!video || !(video.duration > 0) || window.__viviCrossfade?.nowPlaying?.()?.ad) { heardAt = null; return; }
+    const at = video.currentTime, wall = performance.now(), was = heardAt, gone = (wall - heardWall) / 1000;
+    heardAt = at; heardWall = wall;
+    if (was == null) return;
+    const step = at - was;
+    if (step > 0 && step <= gone * (video.playbackRate || 1) + 1.5) heardSec += step;
+    else if (step < 0 && at < 5 && was > video.duration - 8 && lastfmCurrentKey) { resetLastfmForNewTrack(); VP.listenbrainz?.reset?.(); }
+  }
+  setInterval(heardTick, 1000);
 
   function sendLastfmNowPlaying(track) {
     if (!lastfmSettings.lastfmEnabled || !lastfmSettings.lastfmSendNowPlaying) return;
@@ -2191,7 +2226,7 @@
     if (!video || !video.duration || Number.isNaN(video.duration)) return;
 
     const duration = video.duration;
-    const elapsed = video.currentTime || 0;
+    const elapsed = heardSec; // vivi+: heard, not the position
     if (duration < lastfmSettings.lastfmMinDurationSec) return; // too short to count
 
     const percentThreshold = duration * (lastfmSettings.lastfmDelayPercent / 100);
@@ -2213,20 +2248,22 @@
     if (!lastfmSettings.lastfmEnabled || !lastfmSettings.lastfmSendLikes) return;
 
     let lastState = getLikeButtonState();
-    const target = document.querySelector('ytmusic-like-button-renderer');
+    const target = document.querySelector('ytmusic-player-bar ytmusic-like-button-renderer') || document.querySelector('ytmusic-like-button-renderer'); // vivi+
+    const since = Date.now();
     if (!target) return;
 
     lastfmLikeObserver = new MutationObserver(() => {
       const state = getLikeButtonState();
       if (state === null || state === lastState) return;
       lastState = state;
+      if (Date.now() - since < 2500) return; // vivi+: the button catching up with the new song, not a click
       chrome.runtime.sendMessage({
         type: 'VIVI_LASTFM_LOVE',
         track: { artist: track.artist, song: track.song },
         loved: state,
       }).catch(() => {});
     });
-    lastfmLikeObserver.observe(target, { attributes: true, subtree: true, attributeFilter: ['aria-pressed'] });
+    lastfmLikeObserver.observe(target, { attributes: true, subtree: true, attributeFilter: ['aria-pressed', 'like-status'] });
   }
 
 
@@ -3000,7 +3037,7 @@
     }, true);
   }
 
-  VP.bind?.({ log, warn, getVideoEl, getCurrentTrack, isMainPlayerPageActive, trackKey: () => currentTrackKey, lastfm: () => lastfmSettings, lastfmStartedAt: () => lastfmStartedAt }); // vivi+ hook: internals for src/plus/content-plus.js, starts its timers
+  VP.bind?.({ log, warn, getVideoEl, getCurrentTrack, isMainPlayerPageActive, trackKey: () => currentTrackKey, lastfm: () => lastfmSettings, lastfmStartedAt: () => lastfmStartedAt, heardSec: () => heardSec }); // vivi+ hook: internals for src/plus/content-plus.js, starts its timers
 
   VP.reCheckCanvas = () => { const t = getCurrentTrack(); fadeOutCurrentOverlay(); ensureNativeArtworkVisible(); currentTrackKey = null; spotifyCanvasRequestKey = null; currentSpotifyCanvasUrl = null; if (t) handleTrackChange(t); }; // vivi+ hook: §15 song canvas menu
   async function handleTrackChange(track, { recover = false } = {}) {
@@ -3009,11 +3046,11 @@
     // without redoing lyrics / SponsorBlock / title work for it.
     if (key !== currentTrackKey && !recover) {
       window.__viviLyricsUI?.handleTrack(track);
-      loadSponsorSegmentsForTrack(track).catch((e) => warn('SponsorBlock: track load failed', e?.message));
       VP.newTrack?.(track); // vivi+ hook: Apple artist art
     }
     if (key === currentTrackKey && !recover) return;
     currentTrackKey = key;
+    deferredCanvasTrack = null; // vivi+: an older song's, set while the tab was hidden
     canvasRenderToken++;
     const trackCanvasToken = canvasRenderToken;
     prefetchedForKey = null;
@@ -3064,7 +3101,7 @@
     // or 'miss' if there was nothing to show and the other source should be tried.
     async function attemptSpotify(which) { // vivi+ hook (which)
       const spotifyCanvas = await fetchSpotifyCanvas(track, which);
-      if (key !== currentTrackKey) return 'stop'; // track moved on again while we were waiting
+      if (key !== currentTrackKey || trackCanvasToken !== canvasRenderToken) return 'stop'; // track moved on again while we were waiting // vivi+: or this lookup was replaced
       // Re-check here, not just at the top of this function: when the track
       // first changes, YT Music's player-bar stats line (views/likes vs.
       // plays) often hasn't rendered yet, so the earlier check can miss a
@@ -3092,7 +3129,7 @@
       if (isRealMusicVideo()) return 'stop';
 
       const cached = await readCache(key);
-      if (key !== currentTrackKey) return 'stop';
+      if (key !== currentTrackKey || trackCanvasToken !== canvasRenderToken) return 'stop'; // vivi+
       if (isRealMusicVideo()) return 'stop';
       if (cached) {
         const playable = resolvePlayableSource(cached);
@@ -3109,7 +3146,7 @@
       // resolves, whether it's still worth *displaying* (still the current
       // track) or was only ever going to end up cached for next time.
       const data = await ensureAppleCached(track, key);
-      if (key !== currentTrackKey) return 'stop';
+      if (key !== currentTrackKey || trackCanvasToken !== canvasRenderToken) return 'stop'; // vivi+
       if (data) {
         currentVideoUrl = data.videoUrl; currentImageUrl = data.imageUrl;
         injectAppleArtwork(data, 0, trackCanvasToken, key);
@@ -3146,7 +3183,7 @@
     }
     if (!VP.canvasOrder && canvasPriority === 'apple' && appleCanvasEnabled && spotifyCanvasEnabled) { // vivi+ hook: the §13 order is strict
       const cached = await readCache(key);
-      if (key !== currentTrackKey) return;
+      if (key !== currentTrackKey || trackCanvasToken !== canvasRenderToken) return; // vivi+
       if (isAppleCacheReady(cached)) {
         const result = await attemptApple(); // cache hit path — instant
         if (result === 'stop') return;
@@ -3189,8 +3226,9 @@
       if (currentTrackKey !== key) return; // track moved on, this retry is stale
       if (document.hidden) { deferredCanvasTrack = track; return; }
       if (!appleCanvasEnabled || currentSpotifyCanvasUrl) return; // source turned off / Spotify Canvas took over meanwhile
+      const token = canvasRenderToken; // vivi+
       const retry = await ensureAppleCached(track, key);
-      if (currentTrackKey !== key) return;
+      if (currentTrackKey !== key || token !== canvasRenderToken || !appleCanvasEnabled || currentSpotifyCanvasUrl) return; // vivi+: the sources may have changed meanwhile
       if (retry) {
         currentVideoUrl = retry.videoUrl; currentImageUrl = retry.imageUrl;
         injectAppleArtwork(retry, 0, canvasRenderToken, key);
@@ -3244,7 +3282,11 @@
     const song = titleEl?.textContent?.trim();
     const artist = bylineArtistText(artistEl); // same extraction getCurrentTrack() uses — keeps trackKeys identical
     if (!song || !artist) return null;
-    return { song, artist };
+    // vivi+: its length, for the match (canvas.md §3 rule 10): an answer saved without that check could be another
+    // song's, for good
+    const t = (next.querySelector('yt-formatted-string.duration, .duration')?.textContent || '').trim();
+    if (!/^\d+(:\d\d){1,2}$/.test(t)) return null;
+    return { song, artist, lengthSec: t.split(':').reduce((n, x) => n * 60 + Number(x), 0) };
   }
 
   async function prefetchNextTrack() {
@@ -3277,13 +3319,34 @@
     ensureAppleCached(next, key); // fire-and-forget — shares dedupe with the live path, survives track changes
   }
 
+  // vivi+: the same title and artist, but another recording (YouTube Music's Song/Video switch, or the next one
+  // in the queue is named alike): looked up anew. The id the player settled on, 3 s after the song changed.
+  let settledKey = null, settledId = '', newId = '', newIdAt = 0;
+  function otherRecording(key, id, now) {
+    if (!id) return false;
+    if (key !== settledKey) { settledKey = key; settledId = ''; newId = ''; }
+    if (id === settledId) { newId = ''; return false; }
+    if (id !== newId) { newId = id; newIdAt = now; return false; }
+    if (now - newIdAt < (settledId ? 1000 : 3000)) return false;
+    const other = !!settledId;
+    settledId = id; newId = '';
+    return other;
+  }
+
   function poll() {
     syncMainCanvasToRoute();
     const track = getCurrentTrack();
     if (track) handleTrackChange(track);
+    if (track && !window.__viviCrossfade?.active?.() && otherRecording(currentTrackKey, window.__viviCrossfade?.nowPlaying?.()?.id, Date.now())) { // vivi+
+      log('the same title, another recording: looked up anew');
+      resetLastfmForNewTrack();
+      VP.listenbrainz?.reset?.();
+      window.__viviLyricsUI?.forget?.();
+      VP.reCheckCanvas();
+    }
     if (isMainPlayerPageActive() &&
         (currentVideoUrl || currentImageUrl || currentSpotifyCanvasUrl) &&
-        !document.querySelector(`.${MAIN_PLAYER_CLASS}`)) {
+        !document.querySelector(`.${MAIN_PLAYER_CLASS} .vivi-canvas-player-media`)) { // vivi+: an empty shell isn't a Canvas
       if (currentSpotifyCanvasUrl) injectSpotifyCanvas(currentSpotifyCanvasUrl);
       else if (appleCanvasEnabled) injectAppleArtwork({ videoUrl: currentVideoUrl, imageUrl: currentImageUrl });
     }
@@ -3830,8 +3893,7 @@
         resourceSaver = msg.resourceSaverEnabled === true;
         applyResourceSaverState();
         reCheckCanvas = true; // re-run artwork selection under the new rules
-        const sbTrack = getCurrentTrack();
-        if (sbTrack) loadSponsorSegmentsForTrack(sbTrack).catch((e) => warn('SponsorBlock: track load failed', e?.message));
+        reloadSponsorSegments(); // vivi+
       }
       if (reCheckCanvas) {
         const track = getCurrentTrack();
@@ -3843,12 +3905,13 @@
         if (track) handleTrackChange(track);
         if (!pollTimer) startPolling();
       }
+      // vivi+: lyrics switched on again: the song playing now, not the one from when they were switched off
+      if (msg.lyricsEnabled === true) setTimeout(() => { const t = getCurrentTrack(); window.__viviLyricsUI?.forget?.(); if (t) window.__viviLyricsUI?.handleTrack(t); }, 0);
       VP.settings?.(msg); // vivi+ hook: wheel volume, Apple artist art, nerd stats
       if ('sponsorBlockEnabled' in msg) {
         sponsorUserEnabled = msg.sponsorBlockEnabled !== false;
         sponsorBlockEnabled = sponsorUserEnabled && !resourceSaver;
-        const track = getCurrentTrack();
-        if (track) loadSponsorSegmentsForTrack(track).catch((e) => warn('SponsorBlock: track load failed', e?.message));
+        reloadSponsorSegments(); // vivi+
       }
       if ('imageOnlyMode' in msg) {
         imageOnlyMode = msg.imageOnlyMode;

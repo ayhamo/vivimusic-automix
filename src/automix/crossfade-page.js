@@ -331,7 +331,16 @@
     const me = { id, state: 'loading' };
     map.delete(id);
     map.set(id, me);
-    while (map.size > cap) map.delete(map.keys().next().value);
+    while (map.size > cap) {
+      // (never the playing song's: its outro is still to come. A finished one is said too, so it is asked for again)
+      let playing = '';
+      try { playing = moviePlayer()?.getVideoData?.()?.video_id || ''; } catch { /* no player */ }
+      const out = [...map.keys()].find((k) => k !== id && (spare || k !== playing));
+      if (out === undefined) break;
+      const ready = map.get(out).state === 'ready';
+      map.delete(out);
+      if (ready && !spare) say({ type: 'prefetch', id: out, state: 'dropped', why: 'evicted', spare });
+    }
     const t0 = performance.now();
     const wanted = () => map.get(id) === me;
     // Pushed out by newer downloads before it finished (not replaced by a new
@@ -467,14 +476,18 @@
         const other = w?.counterpart?.[0]?.counterpartRenderer?.playlistPanelVideoRenderer;
         return [main?.videoId || '', other?.videoId || ''];
       };
-      let at = q.items.findIndex((it) => variants(it).includes(current));
+      // (a song twice in the queue: the entry that plays, not the first one)
+      let at = playingAt(q);
+      if (!variants(q.items[at]).includes(current)) at = q.items.findIndex((it) => variants(it).includes(current));
       if (at < 0) at = Number(q.selectedItemIndex);
       if (!(at >= 0)) return '';
       // a song/video pair: the next one plays in the variant this one is in
       const side = variants(q.items[at])[1] === current ? 1 : 0;
       const pick = (it) => { const v = variants(it); return v[side] || v[0]; };
-      if (at + 1 < q.items.length) return pick(q.items[at + 1]);
-      if (q.repeatMode === 'ALL') return pick(q.items[0]);
+      // (one YouTube Music can't play here is skipped by it, allQueueSongs)
+      const plays = (it) => !it?.playlistPanelVideoRenderer?.unplayableText;
+      const next = q.items.slice(at + 1).find(plays) || (q.repeatMode === 'ALL' ? q.items.find(plays) : null);
+      if (next) return pick(next);
       if (q.autoplay && q.automixItems?.length) return pick(q.automixItems[0]);
       return '';
     } catch { return ''; }
@@ -515,6 +528,14 @@
     const s = snapshot();
     if (s) say({ type: 'state', ...s });
   }, 250);
+  // crossfade and automix off: only which song plays, for SponsorBlock and the scrobbles (content.js)
+  setInterval(() => {
+    if (capturing) return;
+    try {
+      const p = moviePlayer(), v = videoEl(), id = p?.getVideoData?.()?.video_id || '';
+      if (id && v) say({ type: 'playing', id, off: v.currentTime - (Number(p.getCurrentTime?.()) || 0), ad: p.classList.contains('ad-showing') });
+    } catch { /* no player */ }
+  }, 500);
 
   // The audio format YouTube's player decodes now, for the quality badge (src/addons/page-addons.js):
   // its itag from stats for nerds ("vp09… (248) / opus (774)"), its bitrate and codec from the
@@ -787,7 +808,7 @@
     } else if (d.type === 'queue-all') {
       allQueueSongs().then((r) => say({ type: 'upcoming', rid: d.rid, ok: true, ...r }), (err) => say({ type: 'upcoming', rid: d.rid, ok: false, why: String(err?.message || err) }));
     } else if (d.type === 'queue-own' || d.type === 'queue-append') {
-      const ids = Array.isArray(d.ids) ? d.ids.map(String).slice(0, 2000) : [];
+      const ids = Array.isArray(d.ids) ? d.ids.map(String).slice(0, 10000) : [];
       (d.type === 'queue-own' ? ownQueue(ids) : appendSongs(ids))
         .then((n) => say({ type: 'queued', rid: d.rid, ok: true, n }), (e) => say({ type: 'queued', rid: d.rid, ok: false, why: String(e?.message || e) }));
     } else if (d.type === 'queue-now') {
@@ -858,7 +879,10 @@
     const blocked = (it) => !!(it?.playlistPanelVideoRenderer?.unplayableText);
     let ids = [...new Set(q.items.slice(at).filter((it, k) => k === 0 || !blocked(it)).map(itemVideoId).filter(Boolean))];
     let list = '', fromPlaylist = 0;
-    try { list = new URL(location.href).searchParams.get('list') || ''; } catch { /* no list */ }
+    // (the playing entry's own playlist: the page may show another one, or none; its address only on the player page)
+    const now = q.items[at], row = now?.playlistPanelVideoRenderer || now?.playlistPanelVideoWrapperRenderer?.primaryRenderer?.playlistPanelVideoRenderer;
+    list = row?.navigationEndpoint?.watchEndpoint?.playlistId || '';
+    if (!list) try { const u = new URL(location.href); if (u.pathname === '/watch') list = u.searchParams.get('list') || ''; } catch { /* no list */ }
     // (radios and mixes, RD…, have no end: only their loaded part)
     const nm = document.querySelector('ytmusic-app')?.networkManager;
     if (list && !list.startsWith('RD') && nm?.fetch) {
@@ -991,8 +1015,12 @@
     let items = [];
     let res = null;
     if (first.length) {
-      res = await app.networkManager.fetch('/music/get_queue', { queueContextParams: q.queueContextParams, queueInsertPosition: 'INSERT_AFTER_CURRENT_VIDEO', videoIds: first });
-      items = (res?.queueDatas || []).map((x) => x?.content).filter(Boolean);
+      for (const body of [{ queueContextParams: q.queueContextParams, queueInsertPosition: 'INSERT_AFTER_CURRENT_VIDEO' }, { queueInsertPosition: 'INSERT_AFTER_CURRENT_VIDEO' }, { queueInsertPosition: 'INSERT_AT_END' }]) {
+        res = await app.networkManager.fetch('/music/get_queue', { ...body, videoIds: first });
+        items = (res?.queueDatas || []).map((x) => x?.content).filter(Boolean);
+        if (items.length) break;
+      }
+      if (!items.length) throw new Error('YouTube Music gave no songs');   // (before anything is taken out: the queue stays)
     }
     stopTopUps();
     const now = store.getState().queue, sel = playingAt(now);

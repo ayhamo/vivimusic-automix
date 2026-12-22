@@ -193,6 +193,26 @@ function cleanTitleForLyrics(title) {
   return cleaned || String(title).trim();
 }
 
+// Two names: true (the same, or one holds the other), false (not), null (can't be told: written in different
+// scripts, or missing). exact: the whole name.
+const plainName = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]/gu, '');
+function sameName(a, b, exact = false) {
+  const x = plainName(a), y = plainName(b);
+  if (!x || !y) return null;
+  if (x === y) return true;
+  if (/\p{Script=Latin}/u.test(x) !== /\p{Script=Latin}/u.test(y)) return null;
+  return !exact && (x.includes(y) || y.includes(x));
+}
+// A found song is the wanted one: title and artist agree and the lengths are within 10 s where both are known. A
+// name in another script can't be compared: then the length has to tell (within 3 s), or the other name.
+function sameSong(want, got) {
+  const title = sameName(want.title, got.title), artist = sameName(want.artist, got.artist);
+  if (title === false || artist === false) return false;
+  const d = want.sec > 0 && got.sec > 0 ? Math.abs(want.sec - got.sec) : null;
+  if (d != null && d > 10) return false;
+  return (title && artist) || (d != null ? d <= 3 : !!(title || artist));
+}
+
 function cleanArtistForLyrics(artist) {
   if (!artist) return '';
   return String(artist).replace(/ - Topic$/i, '').trim() || String(artist).trim();
@@ -212,7 +232,8 @@ async function getAppleArtistArt(artistName) {
 
     const norm = (s) => (s || '').toLowerCase().normalize('NFD').replace(/[^\p{L}\p{N}]/gu, '');
     const targetNorm = norm(cleanArtist);
-    const hit = results.find((r) => norm(r.artistName) === targetNorm) || results[0];
+    // (another artist's art is worse than none; a name in another script can't be compared: iTunes' first)
+    const hit = results.find((r) => norm(r.artistName) === targetNorm) || results.find((r) => sameName(r.artistName, cleanArtist) === null);
     if (!hit || !hit.artistLinkUrl) return null;
 
     const pageUrl = hit.artistLinkUrl.split('?')[0];
@@ -329,17 +350,9 @@ async function getPaxsenixLyrics(track) {
     const songs = searchRes?.results?.songs?.data;
     if (!Array.isArray(songs) || !songs.length) return null;
 
-    let matchedSong = songs[0];
-    if (artist) {
-      const norm = (s) => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-      const targetArtist = norm(artist);
-      const hit = songs.find((s) => {
-        const a = norm(s?.attributes?.artistName);
-        return a && (a.includes(targetArtist) || targetArtist.includes(a));
-      });
-      if (hit) matchedSong = hit;
-    }
-
+    // another artist's song of the same name is no answer: the next source is asked
+    const matchedSong = songs.find((x) => sameSong({ title: song, artist, sec: track.duration },
+      { title: cleanTitleForLyrics(x?.attributes?.name || ''), artist: x?.attributes?.artistName, sec: x?.attributes?.durationInMillis / 1000 }));
     const songId = matchedSong?.id;
     if (!songId) return null;
 
@@ -376,24 +389,9 @@ async function getGeniusLyrics(track) {
     const hits = songSec?.hits?.map((h) => h.result).filter(Boolean) || [];
     if (!hits.length) return null;
 
-    let bestHit = hits[0];
-    if (artist) {
-      const norm = (s) => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-      const targetArtist = norm(artist);
-      const targetSong = norm(song);
-      const scored = hits.map((h) => {
-        const t = norm(h.title);
-        const a = norm(h.artist_names);
-        let score = 0;
-        if (t === targetSong) score += 50;
-        else if (t.includes(targetSong)) score += 25;
-        if (a === targetArtist) score += 40;
-        else if (a.includes(targetArtist)) score += 20;
-        return { hit: h, score };
-      }).sort((a, b) => b.score - a.score);
-      if (scored.length && scored[0].score > 0) bestHit = scored[0].hit;
-    }
-
+    const same = hits.filter((h) => sameSong({ title: song, artist }, { title: h.title, artist: h.artist_names }));
+    const exact = (h) => sameName(song, h.title, true) === true;
+    const bestHit = same.find(exact) || same[0];
     if (!bestHit?.url) return null;
     // the link comes from Genius' answer: only genius.com's own https pages are opened
     if (!/^https:\/\/genius\.com\//.test(String(bestHit.url))) return null;

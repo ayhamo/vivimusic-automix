@@ -69,7 +69,16 @@
     log('config: seconds =', seconds(), '| enabled:', userOn, '| manualSkip:', userManualSkip, '| autoAdvance:', userAutoAdvance, '| resource saver:', saver);
     post({ type: 'config', enabled: seconds() > 0 });
     if (seconds() === 0 || (!userStreamDeck && !sdeck?.addon)) streamDeckBack('turned off');
-    if (seconds() === 0) { if (live) abortLive(); dropPlan(); }
+    if (seconds() === 0) {
+      if (live) abortLive();
+      dropPlan();
+      // a song at its playlist speed goes back to x1 (the tick, which would do it, stops here)
+      const v = graph()?.video, want = st?.id ? speedOf(st.id) : 1;
+      if (v && !st?.ad && ((speedSet && v.playbackRate === speedSet) || (off1(want) && Math.abs(v.playbackRate - want) < 1e-3))) v.playbackRate = 1;
+      speedSet = 0;
+      songs.clear();   // the page lets its downloads go with it (dropAll): asked for again when it is back on
+      if (['playing', 'handed back'].includes(adeck?.state)) adeck = null;
+    }
     else if (navigator.userActivation?.hasBeenActive) wake();
   }
 
@@ -113,7 +122,7 @@
   // would mute the page, so the graph is created (and resumed) only here.
   function wake() {
     if (seconds() === 0) return;
-    const g = graph() || window.__viviEqualizer?.ensureAudioGraph?.();
+    const had = graph(), g = (had?.video?.isConnected !== false && had) || window.__viviEqualizer?.ensureAudioGraph?.();   // (YouTube replaced its <video>: a graph for the new one)
     if (!g) log('could not create audio graph (video not found or already bound)');
     else if (!wake.said) { wake.said = true; log('audio graph ready, context state:', g.ctx.state); }
     if (g?.ctx.state === 'suspended') g.ctx.resume().catch(() => {});
@@ -202,6 +211,22 @@
 
   // ───────── state from the page world ─────────
   let st = null, stAt = 0, seenId = '';
+  let np = null;       // the song playing, while crossfade and automix are off
+  let nonMusic = '';   // the song whose non-music end was cut off, and where
+  // A music video's talking or silent end (SponsorBlock, content.js) is no part of the song: the song ends
+  // where it begins, so the mix comes before it and isn't lost to the skip. A saved mix that goes out later stays.
+  function cutNonMusicEnd() {
+    if (live) return;
+    const end = window.__viviNonMusicEnd?.(st.id, st.dur) || 0;
+    const out = pairPicks[st.id + '>' + (st.next || '')]?.window?.out?.sec;
+    const cut = end > 30 && !(out >= end - 1);
+    if (cut) { st.fileDur = st.dur; st.dur = end; }
+    const now = cut ? st.id + '@' + end : '';
+    if (now === nonMusic) return;
+    const same = nonMusic === '' ? now.startsWith(st.id + '@') : nonMusic.startsWith(st.id + '@');
+    nonMusic = now;
+    if (same && seenId === st.id) { dropPlan(); reqId = ''; replanPair(st.id + '>' + (st.next || '')); }
+  }
   let plan = null, reqId = '', failedId = '', retryAt = 0, tries = 0, planSeq = 0;
   const MAX_TRIES = 4;
   let tap = null;
@@ -222,12 +247,15 @@
     if (DEBUG_TYPES.has(d.type) && !debugHooks) return;
     if (d.type === 'state') {
       st = d; stAt = performance.now();
+      cutNonMusicEnd();
       if (d.id !== seenId) {
         seenId = d.id;
         if (!live) { dropPlan(); reqId = ''; failedId = ''; tries = 0; }
         warmId = '';
         if (jumpTo && d.id !== jumpTo.id) jumpTo = null;
       }
+    } else if (d.type === 'playing') {
+      np = { id: d.id, off: d.off, ad: d.ad, at: performance.now() };
     } else if (d.type === 'tail') {
       acceptTail(d);
     } else if (d.type === 'upcoming' || d.type === 'ordered') {
@@ -241,8 +269,8 @@
       if (!skipDuringMix(null, d.dir)) post({ type: d.dir === 'next' ? 'next' : 'previous' });
     } else if (d.type === 'prefetch') {
       if (d.spare) { spareWaits.get(d.id)?.(d); return; }   // "Analyse the queue" (its own slot on the page)
-      // dropped by the page before it finished: forgotten here, so it is asked for again when wanted
-      if (d.state === 'dropped') { if (songs.get(d.id)?.state === 'loading') songs.delete(d.id); return; }
+      // dropped by the page, finished or not: forgotten here, so it is asked for again when wanted
+      if (d.state === 'dropped') { if (songs.get(d.id)?.state !== 'failed') songs.delete(d.id); return; }
       const f = songs.get(d.id) || { retried: false };
       songs.set(d.id, { ...f, state: d.state, why: d.why || '', client: d.client || '', at: performance.now() });
       if (analyseWhenIn.delete(d.id) && d.state === 'ready') window.__viviAutomix?.request(d.id, true);
@@ -336,6 +364,16 @@
   // style: loop | blend | filter | crossfade, null for Auto; bars: 4..32, null for Auto)
   const PICKS_KEY = 'automixPairPicks';   // editor.md §1: no cap on saved mixes (500 until 2026-12-11)
   let pairPicks = {};
+  const unsaved = new Map();     // key -> override or null: changed here, not written yet
+  // written pair by pair into what is stored then (fx-storage.js __viviMapWrite); resolves { ok, why }
+  function writePicks(changes) {
+    const next = { ...pairPicks };
+    for (const [k, ov] of changes) { unsaved.set(k, ov); delete next[k]; if (ov) next[k] = ov; }
+    pairPicks = next;
+    return window.__viviMapWrite(PICKS_KEY, (map) => { for (const [k, ov] of changes) { delete map[k]; if (ov) map[k] = ov; } })
+      .then(() => { for (const [k, ov] of changes) if (unsaved.get(k) === ov) unsaved.delete(k); return { ok: true }; },
+        (e) => { log('the mix could not be saved:', e?.message || e); return { ok: false, why: String(e?.message || e) }; });
+  }
   // spotify-mixes.md rule 10: each song's speed in the playlist its mixes came from (the picks' `speed`).
   // cameFrom: the song the last mix brought in and the one it came from; speedSet: a rate this code put
   // on the player for a song's speed (0: none), so the user's own speed setting is left alone.
@@ -347,11 +385,12 @@
     return A.songSpeed(id, cameFrom.id === id ? cameFrom.from : null, nextId || null, (k) => pairPicks[k] || null);
   }
   try {
-    chrome.storage.local.get({ [PICKS_KEY]: {} }, (r) => { pairPicks = r[PICKS_KEY] || {}; });
+    chrome.storage.local.get({ [PICKS_KEY]: {} }, (r) => { pairPicks = r[PICKS_KEY] || {}; for (const [k, ov] of unsaved) { if (ov) pairPicks[k] = ov; else delete pairPicks[k]; } });
     chrome.storage.onChanged.addListener((ch, area) => {
       if (area !== 'local' || !(PICKS_KEY in ch)) return;
       const was = pairPicks;
-      pairPicks = ch[PICKS_KEY].newValue || {};
+      pairPicks = { ...(ch[PICKS_KEY].newValue || {}) };
+      for (const [k, ov] of unsaved) { if (ov) pairPicks[k] = ov; else delete pairPicks[k]; }   // (an older write's event: the newer edit stays)
       // picked in another tab: the pair playing here is planned again too
       if (st) { const key = st.id + '>' + (st.next || ''); if (JSON.stringify(was[key]) !== JSON.stringify(pairPicks[key])) replanPair(key); }
     });
@@ -365,31 +404,27 @@
   function setPairPick(key, pick) {
     const A = window.__viviAutomix;
     const ov = A.normalizeOverride(pick);
-    const next = { ...pairPicks };
-    delete next[key];
-    if (ov) next[key] = { ...ov, engine: A.getVersion?.() || undefined, savedAt: Date.now() };
-    pairPicks = next;
-    try { chrome.storage.local.set({ [PICKS_KEY]: next }); } catch { /* extension context gone */ }
+    const saved = ov ? { ...ov, savedAt: Date.now() } : null;
+    const done = writePicks([[key, saved]]);
     replanPair(key);
-    return { saved: next[key] || null };
+    return { saved, done };
   }
   // A mix file's overrides (spec/automix/mix-file.md rule 6), saved in one write as the editor saves
   // each: savedAt now, all kept (no cap). list: [{ key, override }]. Returns { saved, refused }
   // (refused stays empty since the caps went, 2026-12-11; its callers still show any).
   function importPairPicks(list) {
     const A = window.__viviAutomix;
-    const next = { ...pairPicks }, saved = [], refused = [];
+    const changes = [], saved = [], refused = [];
     const now = Date.now();
     for (const { key, override } of list || []) {
       const ov = A.normalizeOverride(override);
       if (!ov || !/^[^>]+>[^>]+$/.test(key || '')) continue;
-      next[key] = { ...ov, engine: A.getVersion?.() || undefined, savedAt: now };
+      changes.push([key, { ...ov, savedAt: now }]);
       saved.push(key);
     }
-    pairPicks = next;
-    try { chrome.storage.local.set({ [PICKS_KEY]: next }); } catch { /* extension context gone */ }
+    const done = writePicks(changes);
     if (st && saved.includes(st.id + '>' + (st.next || ''))) replanPair(st.id + '>' + (st.next || ''));
-    return { saved, refused };
+    return { saved, refused, done };
   }
   // "Play these mixes" (mix-file.md rule 7): a fresh queue of the songs, made by the page
   // (crossfade-page.js queueSongs), the first of them played. Resolves { ok, n } or { ok: false, why }.
@@ -549,13 +584,18 @@
     if (!BM || !A) return { ok: false, why: 'Best Mix is not loaded' };
     if (bmk.busy) return { ok: false, why: 'Best Mix is already sorting' };
     if (live) return { ok: false, why: 'a mix is playing' };   // (rewriting the queue would end it: rule 1)
-    bmEnd('pressed again');
+    // pressed again: the running one stays as it was until the new order is in the queue (a failure keeps
+    // Restore), and the playlist's order stays the first press's (the queue is sorted by now)
+    const was = bmk.active ? { ...bmk } : null;
+    let ok = false;
     bmk.busy = true; bmTell();
     try {
+      const n0 = await askPage({ type: 'queue-now' });
+      if (n0.ok && n0.shuffle) return { ok: false, why: 'Shuffle is on: turn it off first' };
       const q = await askPage({ type: 'queue-all' }, 120000);
       if (!q.ok) return { ok: false, why: q.why };
       const current = q.current;
-      bmk.playlist = q.ids.slice();
+      bmk.playlist = was ? [...was.playlist, ...q.ids.filter((id) => !was.playlist.includes(id))] : q.ids.slice();
       bmk.pool = q.ids.filter((id) => id !== current);
       bmk.total = bmk.pool.length;
       if (bmk.pool.length < 3) return { ok: false, why: 'not enough songs in the queue' };
@@ -567,6 +607,8 @@
       bmk.after = new Set();
       bmk.theirs = new Set();
       bmFirst(ids[0]);
+      ok = true;
+      if (was) clearInterval(was.timer);
       Object.assign(bmk, { active: true, block: 1, misses: 0 });
       bmk.timer = setInterval(() => { void bmCheck(); }, BM_CHECK_MS);
       const text = r.refused
@@ -576,7 +618,7 @@
       return { ok: true, text: bmk.note.replace(/\.$/, '') };
     } catch (e) {
       return { ok: false, why: String(e?.message || e) };
-    } finally { bmk.busy = false; bmTell(); }
+    } finally { if (!ok && was) Object.assign(bmk, was); bmk.busy = false; bmTell(); }
   }
   // rule 9.6: the songs not played yet back in the playlist's order, after the playing one
   async function restoreOrder() {
@@ -599,7 +641,7 @@
       bmEnd('Restore order');
       bmk.note = '';
       bmFirst(ids[0]);
-      return { ok: true, text: `Best Mix: the playlist's order is back (${ids.length} songs after this one)` };
+      return { ok: true, text: `Best Mix: the playlist's order is back (${w.n ?? ids.length} songs after this one)` };
     } finally { if (bmk.active) bmk.busy = false; bmTell(); }
   }
 
@@ -715,7 +757,7 @@
           setPlan(g, d);
           handOver(g, g.video, seconds());
         }
-        if (!live) { dropPlan(); post({ type: 'next' }); }   // could not blend: just skip
+        if (!live) { dropPlan(); if (st?.id === d.id) post({ type: 'next' }); }   // could not blend: just skip (unless another song was picked meanwhile)
       };
       // The analyser was attached at the click; alignment needs it to hold
       // real audio (its 0.34 s window) before matching against the tail.
@@ -745,6 +787,13 @@
     const g = graph();
     if (!g || !d.channels.length) return;
     setPlan(g, d);
+    // a cue jump back to before the copy starts (it came from the player's short buffer): that part would be silent
+    const back = d.automix && amx.id === d.id && amx.plan?.style !== 'loop' ? amx.plan?.cuesOut : null;
+    if (back?.length && st.off + Math.min(...back.map((q) => q[1])) < d.start - 0.05) {
+      log(`automix: the playing song's copy starts at ${(d.start - st.off).toFixed(1)} s, after a cue jump: it plays straight on`);
+      const { cuesOut: _c, ...m } = amx.plan;
+      amx.plan = m;
+    }
     if (d.automix && amx.id === d.id && amx.state === 'waiting') amx.state = 'ready';
     if (d.automix && amx.plan && amx.plan.style !== 'loop') outgoingDeckReady(g, amx.plan);   // a speed-up or a song's speed: the stretch deck loads the copy now
   }
@@ -858,6 +907,8 @@
 
   function onManualSkipRequested(e) {
     if (live?.mix && skipDuringMix(e, 'next')) return;
+    // a plain crossfade has pressed its own Next and the new song isn't named yet: this press is for that one
+    if (live && !live.mix && live.askedAt && !live.newId && st?.id === live.oldId) { e.preventDefault(); e.stopImmediatePropagation(); return; }
     if (!userManualSkip || seconds() === 0 || skip || live) return;
     const g = graph();
     const v = g?.video;
@@ -886,6 +937,7 @@
       timer: setTimeout(() => {
         if (!skip || skip.id !== id) return;
         skip = null;
+        if (st?.id !== id) return;   // another song was picked meanwhile: that press won
         log('manual skip: tail not ready in time, skipping without a blend');
         post({ type: 'next' });
       }, 1500),
@@ -909,6 +961,7 @@
   const PREV_BUTTONS = 'ytmusic-player-bar .previous-button, ytmusic-miniplayer .previous-button, ytmusic-miniplayer [class*="PreviousButton"]';
   document.addEventListener('click', (e) => {
     if (!e.isTrusted) return;
+    if (skip && e.target.closest?.(PREV_BUTTONS)) { clearTimeout(skip.timer); skip = null; }   // Next, then Previous: the Next goes
     if (e.target.closest?.(NEXT_BUTTONS)) onManualSkipRequested(e);
     else if (live?.mix && e.target.closest?.(PREV_BUTTONS)) skipDuringMix(e, 'prev');
   }, true);
@@ -1031,8 +1084,10 @@
   // Automix v2's glide (automix.js glideSteps): both songs' speed steps once per
   // beat across the blend, beat-locked. Null for any other mix.
   const glideOf = (m) => (m?.style === 'blend' && m.glide ? window.__viviAutomix.glideSteps(m.glide.q, m.glide.beats, m.glide.beatOutSec) : null);
-  // the playing song needs the stretch deck: a speed-up before the blend, or a glide in it
-  const needsOutDeck = (m) => m?.style !== 'loop' && (m?.outRate > 1.0001 || !!m?.glide || off1(m?.speedOut || 1));
+  // the playing song needs the stretch deck: a speed-up before the blend, a glide in it, or cue jumps
+  const needsOutDeck = (m) => m?.style !== 'loop' && (m?.outRate > 1.0001 || !!m?.glide || off1(m?.speedOut || 1) || !!m?.cuesOut?.length);
+  // The first second of the playing song a mix's cue jumps go back to: its copy must reach back there
+  const outFrom = (m, sec) => Math.max(0, m?.style !== 'loop' && m?.cuesOut?.length ? Math.min(sec, ...m.cuesOut.map((q) => q[1] - PREROLL_SEC)) : sec);
   // B's second at the mix start: its mix-in, less a late entry (mix-file.md rule 2: B comes in
   // inDelaySec into the mix), so before 0 while B is still silent
   const inStartOf = (m) => m.mixInTrackTime - (m.inDelaySec || 0) * (m.rate || 1);
@@ -1109,6 +1164,12 @@
       .finally(() => { me.deckLoading = false; });
     return false;
   }
+  // What the playing song does from the mix-out (L.t0) on, on the stretch deck at `rate`: the Looping lane
+  // (editor.md §13), its first loopSec seconds again and again; then its own cue jumps (mix-file.md rule 2).
+  function outJumps(L, m, bufAt, rate) {
+    const to = (t, sec, loop) => ({ output: L.t0 + t, input: bufAt(sec), rate, active: true, loop: loop > 0 ? [bufAt(sec), bufAt(sec) + loop] : null });
+    return [...(m.loopSec > 0 && !(m.cuesOut?.[0]?.[0] === 0) ? [to(0, m.mixOutTrackTime, m.loopSec)] : []), ...(m.cuesOut || []).map((q) => to(q[0], q[1], q[2]))];
+  }
   // Schedules the ramp for the hand-over `L` (its copy starts at L.T at song
   // second L.aPos); moves L.t0 to where the sped-up song reaches the mix-out.
   function rampOutgoing(L, m, p, off) {
@@ -1130,7 +1191,7 @@
     L.t0 = t;
     L.tailEnd = loopedEnd(L, m, t + (p.buf.duration - bufAt(m.mixOutTrackTime)) / R);
     // the Looping lane (editor.md §13): from the mix-out on, its first loopSec seconds repeat
-    if (m.loopSec > 0) { const a = bufAt(m.mixOutTrackTime); changes.push({ output: t, input: a, rate: R, active: true, loop: [a, a + m.loopSec] }); }
+    changes.push(...outJumps(L, m, bufAt, R));
     changes.push({ output: L.tailEnd, input: p.buf.duration, rate: 1, active: false, loop: null });
     runOutDeck(L, p, changes, Tr);
     log(`automix: the playing song speeds up to x${R.toFixed(3)} over ${n} beats from ${rampStart.toFixed(2)} s (in ${(Tr - L.T).toFixed(2)} s)`);
@@ -1148,10 +1209,10 @@
       { output: Tr, input: bufAt(songTr), rate: s, active: true, loop: null }];
     L.t0 = Tr + (m.mixOutTrackTime - songTr) / s;
     L.tailEnd = loopedEnd(L, m, Tr + (p.buf.duration - bufAt(songTr)) / s);
-    if (m.loopSec > 0) { const a = bufAt(m.mixOutTrackTime); changes.push({ output: L.t0, input: a, rate: s, active: true, loop: [a, a + m.loopSec] }); }
+    changes.push(...outJumps(L, m, bufAt, s));
     changes.push({ output: L.tailEnd, input: p.buf.duration, rate: 1, active: false, loop: null });
     runOutDeck(L, p, changes, Tr);
-    log(`automix: the playing song goes on at its speed x${s.toFixed(4)} on the stretch deck from ${songTr.toFixed(2)} s${m.loopSec > 0 ? `, looping ${m.loopSec.toFixed(2)} s from the mix-out` : ''}`);
+    log(`automix: the playing song goes on at its speed x${s.toFixed(4)} on the stretch deck from ${songTr.toFixed(2)} s${m.loopSec > 0 ? `, looping ${m.loopSec.toFixed(2)} s from the mix-out` : ''}${m.cuesOut?.length ? `, then jumping: ${m.cuesOut.map((q) => `${q[0]} s to ${q[1]} s${q[2] ? ` (looping ${q[2]} s)` : ''}`).join(', ')}` : ''}`);
     return true;
   }
   // Automix v2's glide, the playing song's side: from the mix-out on, one rate
@@ -1173,7 +1234,7 @@
   // A looped song (the Looping lane, editor.md §13) never reaches its copy's end: it plays to the window's
   // end, where closeOut silences it. (Before 2026-12-14 its deck or copy stopped where the copy would have
   // run out unlooped: bigbasel #9 lost A 14.5 s into a 34.8 s mix, 2.3 s after B came in.)
-  const loopedEnd = (L, m, end) => (m.loopSec > 0 && m.style !== 'loop' ? Math.max(end, L.t0 + m.durationSec + 0.1) : end);
+  const loopedEnd = (L, m, end) => ((m.loopSec > 0 || m.cuesOut?.length) && m.style !== 'loop' ? Math.max(end, L.t0 + m.durationSec + 0.1) : end);
   // The playing song moves from its copy onto the stretch deck at Tr (25 ms), which plays `changes`.
   function runOutDeck(L, p, changes, Tr) {
     const H = 0.025;
@@ -1245,6 +1306,9 @@
     const ref = rms(p.mono.subarray(startIdx, startIdx + L));
     // (unmeasurable, muted or silent: the volume setting; a mute itself is applied by driveLive, on top)
     const base = loud > 0.001 && ref > 1e-4 ? clamp(loud / ref, 0, 4) : (v.volume || 1);
+    // (muted from the first sample: applied on a later tick, a muted player let ~0.2 s of the copy out; the
+    // slider at 0: the copy's level is the full one, and a slider raised later counts from 100)
+    const muted = mixLevel(v, st, { k: 1, uvolRef: 0, askedAt: 1 }).muted;
 
     const src = ctx.createBufferSource();
     const fade = ctx.createGain();
@@ -1259,8 +1323,8 @@
     const high = new BiquadFilterNode(ctx, { type: 'highshelf', frequency: 4000, gain: 0 });
     // (open: a high-pass at 0 Hz and a low-pass at Nyquist pass the samples through unchanged)
     const hp = new BiquadFilterNode(ctx, { type: 'highpass', frequency: 0, Q: 0.7 });
-    // AutoDJ (version 2), or an editor preset's low-pass lane: the outgoing song's highs close through a low-pass
-    const lp = (mix?.v2 && (mix.style === 'blend' || mix.style === 'filter')) || (mix?.preset && mix.curves?.out?.lowpassHz) ? new BiquadFilterNode(ctx, { type: 'lowpass', frequency: ctx.sampleRate / 2, Q: 0.7 }) : null;
+    // AutoDJ, or an editor preset's low-pass lane: the outgoing song's highs close through a low-pass
+    const lp = (mix?.style === 'blend' || mix?.style === 'filter') || (mix?.preset && mix.curves?.out?.lowpassHz) ? new BiquadFilterNode(ctx, { type: 'lowpass', frequency: ctx.sampleRate / 2, Q: 0.7 }) : null;
     const vol = ctx.createGain();
     const srcGain = ctx.createGain();
     src.buffer = p.buf;
@@ -1271,7 +1335,7 @@
     // (and Auto's own tail on its own fader: versions.md "Auto's tools" rule 4)
     const sends = mix?.preset || mix?.tools?.fx ? fxSends(g, vol, mix.curves?.out) : null;
     vol.gain.setValueAtTime(0, T);
-    vol.gain.linearRampToValueAtTime(base, T + SWITCH);
+    vol.gain.linearRampToValueAtTime(muted ? 0 : base, T + SWITCH);
     hold(g.gate.gain, ctx.currentTime);
     if (sdeck?.audible) {
       // the stream deck plays the song (YouTube's gate is down): it gives way to the copy instead
@@ -1308,9 +1372,9 @@
     }
 
     const me = {
-      phase: 'asked', oldId: st.id, N, mix, src, srcGain, fade, bass, bassPeak, bassDip, mid: midB, high, hp, lp, vol, base, muted: false, echo, sends,
+      phase: 'asked', oldId: st.id, N, mix, src, srcGain, fade, bass, bassPeak, bassDip, mid: midB, high, hp, lp, vol, base, muted, echo, sends,
       // the player's volume `base` was measured at, and the level since (the slider moved: k = volume / volRef)
-      volRef: v.volume || 1, k: 1, deckBase: base, inBase: base, uvolRef: st.uvol > 0 ? st.uvol : 0,
+      volRef: v.volume || 1, k: 1, deckBase: base, inBase: base, uvolRef: st.uvol > 0 ? st.uvol : st.uvol === 0 ? 100 : 0,
       aPos: p.start + idxT / sr - st.off,   // old song's position (s) at T, for the lyrics
       vRate: sA,   // the old song's <video> rate (its playlist speed): song seconds a second, till Next
       T, askedAt: 0, playedAt: 0, newId: '', newAt: 0, mixEnd: 0,
@@ -1318,7 +1382,8 @@
     };
     // Automix: the blend starts on the audio clock where the old song reaches its mix-out point.
     if (mix) me.t0 = T + (mix.mixOutTrackTime - me.aPos);
-    if (mix && mix.style !== 'loop' && (steady ? !steadyOutgoing(me, mix, p, st.off, sA)
+    // (cue jumps at x1.0 too: the copy can't jump, the stretch deck can)
+    if (mix && mix.style !== 'loop' && (steady || (mix.cuesOut?.length && !(mix.outRate > 1.0001)) ? !steadyOutgoing(me, mix, p, st.off, sA)
       : mix.style === 'blend' && (mix.glide ? !glideOutgoing(me, mix, p, st.off) : mix.outRate > 1.0001 && !rampOutgoing(me, mix, p, st.off)))) {
       try { src.stop(); } catch { /* not started */ }
       dropCopy(vol, sends);
@@ -1365,6 +1430,7 @@
     }
     live = me;
     plan = null;
+    me.cameBefore = cameFrom;
     if (mix?.nextId) cameFrom = { id: mix.nextId, from: me.oldId };
     // versions.md "The mix's ceiling": the limiter holds the sum under -1 dBFS while a mix runs (on the loop mix a clip guard only)
     if (g.limit) { g.limit.report ??= (db) => { if (db < -0.05) log(`limiter: the mix took up to ${(-db).toFixed(1)} dB off its peaks`); }; g.limit(true); if (!g.limit.ready) log(`limiter: not in the graph${g.limit.failed ? ' (' + g.limit.failed + ')' : ' yet'}, the mix plays without it`); }
@@ -1490,7 +1556,11 @@
     const g = graph(), L = live;
     live = null;
     g?.limit?.(false);
+    if (L?.cameBefore && st?.id === L.oldId) cameFrom = L.cameBefore;   // the song plays on: at the speed it came in at
+    const hadAddon = adeck?.state === 'playing';
     streamDeckBack('the mix was called off');   // (YouTube's own sound, before the gate is touched below)
+    // (the addon deck went with the mix, not for a fault of its copy: it starts again, spec 8.6 keeps only refusals)
+    if (hadAddon && !sdeck) adeck = null;
     // (the decks are stopped first; whatever happens there, the player's own sound comes back below)
     if (L?.mix) {
       try {
@@ -1581,7 +1651,9 @@
       this.onSeeking = () => {
         if (performance.now() <= this.ownSeekUntil) return;
         const want = this.timeline.trackTimeAt(this.g.ctx.currentTime), p = this.pos();
-        if (want !== null && p !== null && Math.abs(p - want) > 2) this.foreign = true;
+        if (want === null || p === null || Math.abs(p - want) <= 2) return;
+        this.foreign = true;
+        if (live?.mixId === this.id) live.foreign = true;   // (this deck lets go on its next tick, before driveLive may look)
       };
       this.onPlaying = () => {
         if (!this.startAsked) return;
@@ -2011,6 +2083,9 @@
         return;
       }
       none(String(e?.message || e));
+    } finally {
+      // the next song changed while it loaded: made anew if this pair comes back
+      if (loopPrep === me && me.state === 'loading') loopPrep = { key: '', state: 'idle' };
     }
   }
 
@@ -2144,7 +2219,7 @@
     djShapes.set(m, shape);
     return shape;
   }
-  const djNote = (m, style) => (m?.tools ? ` [Auto's tools: ${m.tools.moves.join(', ')} (${m.tools.why.join('; ')})]` : presetOn(m, style) ? ` [editor: ${m.preset}${m.warnings?.length ? "; " + m.warnings.join("; ") : ""}]` : "") + (m.v2 && style !== 'crossfade'
+  const djNote = (m, style) => (m?.tools ? ` [Auto's tools: ${m.tools.moves.join(', ')} (${m.tools.why.join('; ')})]` : presetOn(m, style) ? ` [editor: ${m.preset}${m.warnings?.length ? "; " + m.warnings.join("; ") : ""}]` : "") + (style !== 'crossfade'
     ? ` [AutoDJ: both sing ${Math.round((m.clash || 0) * 100)}%${m.vocalsBy ? ' (' + m.vocalsBy + ')' : ''}${m.rerouted ? '; ' + m.rerouted : ''}${m.keyClash ? '; keys clash (' + m.keyClash + '), short blend' : ''}]`
     : '');
   // The fader for this mix: AutoDJ's for a version 2 blend or filter mix, else equal power.
@@ -2382,7 +2457,7 @@
     noiseBufs.set(ctx, buf);
     return buf;
   }
-  const gainCurves = (m, style, D) => window.__viviAutomix.trimmed(m, ...(m.v2 && style !== 'crossfade' ? (({ gIn, gOut }) => [gIn, gOut])(djShape(m, style, D)) : [EP_IN, EP_OUT]));
+  const gainCurves = (m, style, D) => window.__viviAutomix.trimmed(m, ...(style !== 'crossfade' ? (({ gIn, gOut }) => [gIn, gOut])(djShape(m, style, D)) : [EP_IN, EP_OUT]));
   // AutoDJ's filters: the next song's (the player's high-pass, which the
   // incoming deck feeds too) from `pre`, where it is still silent; the
   // playing song's from t0, eased in over 30 ms (a 20 kHz → 7 kHz step clicks).
@@ -2463,28 +2538,14 @@
     // the incoming settings wait for that, or the old song's last moments on
     // the player would play through them (its bass cut, its highs low).
     const pre = Math.max(now + 0.01, live.T + SWITCH + 0.02);
-    const mid = t0 + D / 2, bar = Math.min(m.barSec || 0, D / 2);
-    const swap = (to, from) => {
-      // incoming low end cut until the midpoint, then the two hand over within one bar
-      to.setValueAtTime(m.swapDb, pre); to.setValueAtTime(m.swapDb, mid - bar / 2); to.linearRampToValueAtTime(0, mid + bar / 2);
-      from.setValueAtTime(0, mid - bar / 2); from.linearRampToValueAtTime(m.swapDb, mid + bar / 2);
-    };
     if (preset) {
       presetShape(g, m, t0, D, pre, skip);
-    } else if (m.v2 && style !== 'crossfade') {
+    } else if (style !== 'crossfade') {
       djFilters(g, style, t0, D, pre);
       if (m.tools?.fx) autoSends(g, m, t0, D, pre, skip);
-    } else if (style === 'blend') {
-      if (g.bassFilter) swap(g.bassFilter.gain, live.bass.gain);
-      live.high.gain.setValueAtTime(0, t0); live.high.gain.linearRampToValueAtTime(-8, t0 + D);
-      if (g.highFilter) { const h = g.highFilter.gain; h.setValueAtTime(-8, pre); h.setValueAtTime(-8, t0); h.linearRampToValueAtTime(0, t0 + D); }
-    } else if (style === 'filter') {
-      if (g.bassFilter) swap(g.bassFilter.gain, live.bass.gain);
-      live.hp.frequency.setValueAtTime(20, t0); live.hp.frequency.exponentialRampToValueAtTime(1800, t0 + D);
-      if (g.lowpass) { const lp = g.lowpass.frequency; lp.setValueAtTime(350, pre); lp.setValueAtTime(350, t0); lp.exponentialRampToValueAtTime(20000, t0 + D); lp.setValueAtTime(g.ctx.sampleRate / 2, t0 + D + 0.002); }
     }
 
-    const name = m.v2 && style !== 'crossfade' ? (window.__viviAutomix?.getVersion?.() === 3 ? 'Automix v2' : 'Automix Classic') : 'Automix';
+    const name = 'Automix';
     const title = style === 'blend' ? name : style === 'filter' ? name + ' · filter mix' : 'Automix · crossfade';
     const sub = style === 'crossfade'
       ? `${D.toFixed(1)} s${m.reason ? ' · ' + m.reason : ''}`
@@ -2574,14 +2635,12 @@
       // the overview's waveform of the next song from this same decode (YouTube's whole song; an addon's span
       // is on its own timeline and cut short), after the deck is ready
       if (!me.addon) setTimeout(() => window.__viviAutomixOverview?.primeWave?.(id, buf), 0);
-      // Automix v2's kick lock reads the opening's low end (automix.js kickSource)
-      if (A.getVersion() === 3) {
-        const ch = [];
-        // copied into arrays of our own first: reads through the page's array wrapper are very slow (ownChannel)
-        const n = Math.min(buf.length, Math.ceil(end * buf.sampleRate) + 1);
-        for (let c = 0; c < Math.min(2, buf.numberOfChannels); c++) { const x = new Float32Array(n); buf.copyFromChannel(x, c); ch.push(x); }
-        me.kick = A.kickSource(ch, buf.sampleRate, 0, 0, end);
-      }
+      // The kick lock reads the opening's low end (automix.js kickSource)
+      const ch = [];
+      // copied into arrays of our own first: reads through the page's array wrapper are very slow (ownChannel)
+      const n = Math.min(buf.length, Math.ceil(end * buf.sampleRate) + 1);
+      for (let c = 0; c < Math.min(2, buf.numberOfChannels); c++) { const x = new Float32Array(n); buf.copyFromChannel(x, c); ch.push(x); }
+      me.kick = A.kickSource(ch, buf.sampleRate, 0, 0, end);
       me.state = 'ready';
       log(`automix: the next song's first ${end.toFixed(0)} s are on the incoming deck${me.addon ? ` (${rec.name}'s copy)` : ''}`);
     } catch (e) {
@@ -2642,7 +2701,7 @@
   // the deck's opening.
   function kickLockFor(L, p, off) {
     const A = window.__viviAutomix, m = L.mix;
-    if (A.getVersion() !== 3 || m?.style !== 'blend' || m.shape === 'echo' || m.inDelaySec || !inPrep.kick || inPrep.key !== m.nextId || !p?.mono) return;
+    if (m?.style !== 'blend' || m.shape === 'echo' || m.inDelaySec || !inPrep.kick || inPrep.key !== m.nextId || !p?.mono) return;
     try {
       const t = performance.now();
       const k = A.kickLock(m, { data: p.mono, rate: p.rate, origin: p.start - off }, inPrep.kick);
@@ -2868,7 +2927,10 @@
     AP.deckAlive?.();   // the badge's "Upgrading Quality" only while this runs (no audio graph: no deck)
     if (st.id !== tickId) { if (tickId) left = { id: tickId, at: performance.now() }; tickId = st.id; tickAt = performance.now(); }
     pruneAddons();
-    if (adeck?.id !== st.id && !live) {
+    // (its file ended before YouTube's copy and the song plays again: repeat one)
+    if (adeck?.id === st.id && adeck.ended && v.currentTime - st.off < 5) adeck = null;
+    // (a song still gliding back from a mix's tempo stays on YouTube's player until it is at its own speed)
+    if (adeck?.id !== st.id && !live && !(deck && deck.id === st.id)) {
       const run = adeck = { id: st.id, state: 'starting' };
       // back on a song whose copy played before (Song → Video → Song, a replay): its old 'playing'
       // must not show the badge while YouTube's audio plays until the deck takes over again
@@ -3063,7 +3125,7 @@
     const missing = [!window.__viviOffsetFit && 'offset fit', !window.__viviBufferDeck && 'addon deck', !window.__viviAutomix && 'automix', !g.bassFilter && 'audio graph'].filter(Boolean);
     if (missing.length) throw new Error('missing parts: ' + missing.join(', '));
     addonTap(g);   // made now, so it holds YouTube's last moments by the time the deck needs them
-    const r = await prepareAddon(g, id, AP, st.dur, (s) => { if (!gone()) say(s); });
+    const r = await prepareAddon(g, id, AP, st.fileDur || st.dur, (s) => { if (!gone()) say(s); });
     if (gone()) return;
     // (the better copy was refused: the playing deck stays, and its run again the song's)
     if (r.kept) { log(`addons: the better copy is refused (${r.none}); the playing copy stays`); if (r.kept.run) adeck = r.kept.run; return; }
@@ -3096,8 +3158,10 @@
     addonEvent('deck', { id, takeAt, startPos, off: rec.off, k: rec.k });
     // protocol.md 8.2.1: a lossy copy, or a cached one below the tier asked, gets one pass for a
     // better copy; one found is readied by the next tick and its deck takes over from this one
-    AP.upgradeFor?.(id).then((better) => {
-      if (!better || adeck !== run || st?.id !== id || live) return;
+    AP.upgradeFor?.(id).then(function take(better) {
+      if (!better || adeck !== run) return;
+      if (live) { setTimeout(() => take(better), 1000); return; }   // (asked once per song: kept until the mix is over)
+      if (st?.id !== id) return;
       log('addons: a better copy was found; it takes over once it is fetched and fitted');
       upgrading.set(id, { prev: prepared.get(id), run });
       prepared.delete(id);
@@ -3107,7 +3171,7 @@
       clock: () => (st && st.id === id && !st.ad && graph() === g ? { pos: v.currentTime - st.off, playing: !v.paused && !v.seeking && v.readyState >= 3 } : null),
       level: () => (v.muted ? 0 : v.volume) * rec.k,   // the element's volume times the file's correction
       gate: g.gate.gain, tap: tp, takeAt, takeSec, startPos,
-      onHandback: (why) => { if (sdeck === d) sdeck = null; d.dispose(); if (adeck === run) say('handed back', { why }); addonEvent('handback', { id, why }); },
+      onHandback: (why) => { if (sdeck === d) sdeck = null; d.dispose(); if (adeck === run) { say('handed back', { why }); run.ended = why === "the deck's audio ended"; } addonEvent('handback', { id, why }); },
     });
   }
 
@@ -3274,6 +3338,9 @@
         if (live.mix && !(now >= live.t0) && window.__viviAutomix?.isEnabled?.() === false) { abortLive('automix switched off'); return; }
         // the user's changes meanwhile (the player shows the old song until the mix's midpoint)
         if (st.rep) { abortLive('repeat one turned on'); return; }
+        // (the next song taken out with nothing after it; an empty answer for a moment isn't that)
+        live.noNextAt = live.mix?.nextId && !st.next ? live.noNextAt ?? now : null;
+        if (live.noNextAt != null && now - live.noNextAt > 1) { abortLive('the queue changed before the mix'); return; }
         if (live.mix && st.next && st.next !== live.mix.nextId) { abortLive('the queue changed before the mix'); return; }
         // (the video plays on at A's playlist speed: counted at x1, x1.06 was 3 s off in 55 s, a seek; audit 2026-12-16)
         if (Math.abs(v.currentTime - (st.off || 0) - (live.aPos + (now - live.T) * (live.vRate || 1))) > 3) { abortLive('seeked before the mix'); return; }
@@ -3319,7 +3386,7 @@
       const ours = live.mix && deck && deck.id === live.mixId && deck.holding;   // our own hold before the start
       if (st.ad) { if (adLong) abortLive('ad'); }   // an ad mid-blend: stop steering the player (its rate would go to the ad)
       else if ((v.paused && !ours) || st.id !== live.mixId) abortLive(st.id !== live.mixId ? 'song changed' : 'paused');
-      else if (live.mix && deck?.foreign) abortLive('seeked');
+      else if (live.mix && (live.foreign || deck?.foreign)) abortLive('seeked');
       else if (now > live.mixEnd + 0.25) finishLive();   // old tail is silent now; free the next skip
     }
   }
@@ -3612,7 +3679,7 @@
     // Automix v2, Auto's blend and not the loop mix (decided on the usual blend's numbers): the curator
     // blend, placed as Spotify's playlist editors place theirs (analysis-cases.md "The curator blend";
     // the planner falls back to the usual blend where it doesn't fit)
-    if (A.getVersion() === 3 && p.style === 'blend' && !p.shape && !loopPending && !(lp && lpPick.loop)) {
+    if (p.style === 'blend' && !p.shape && !loopPending && !(lp && lpPick.loop)) {
       const k = A.plan({ ...planArgs, curator: true });
       if (k.curator) { k.nextId = p.nextId; p = k; }
     }
@@ -3661,6 +3728,7 @@
 
     const N = seconds();
     if (!N || !g || !v || !st || performance.now() - stAt > 1500) return;
+    window.__viviAutomix?.hold?.([st.id, st.next]);   // their analyses stay in memory, whatever else is analysed
     if (g.ctx.state !== 'running' || g.video !== document.querySelector('#movie_player video, ytmusic-player video, video')) return;
     watchVideo(v);
     addonTick(g, v);   // an addon's copy of the playing song, when one has it
@@ -3736,7 +3804,7 @@
         if (needsOutDeck(p)) ensureBlendDeck(g);
         if (!(p.durationSec >= 1)) { amxGiveUp('no room left for a blend'); }
         else if (pos >= p.mixOutTrackTime - lead - TAIL_LEAD && !(loopPending && pos < p.mixOutTrackTime - lead - 8)) {
-          const needFrom = st.off + Math.max(0, p.mixOutTrackTime - lead - 3);
+          const needFrom = st.off + outFrom(p, p.mixOutTrackTime - lead - 3);
           ensureTap();
           if (p.style === 'loop' && !(plan && plan.id === st.id && plan.loop)) {
             // the outgoing song's copy is cut from the loop deck's own samples
@@ -3823,7 +3891,7 @@
     return {
       at: m.mixOutTrackTime - ramp - PREVIEW_LEAD,
       safe: m.mixOutTrackTime - HAND_LEAD - (m.style === 'loop' ? 8 : TAIL_LEAD + 3 + (m.rampSongSec || 0)),
-      needFrom: Math.max(0, m.mixOutTrackTime - HAND_LEAD - ramp - 3), lead: HAND_LEAD + ramp,
+      needFrom: outFrom(m, m.mixOutTrackTime - HAND_LEAD - ramp - 3), lead: HAND_LEAD + ramp,
     };
   }
   const outroInHand = (id, t) => !!(plan && st?.id === id && plan.id === id && plan.start <= st.off + t.needFrom && plan.start + plan.buf.duration >= st.off + st.dur - 1);
@@ -3932,11 +4000,23 @@
 
   window.__viviCrossfade = {
     active: () => !!live,
+    // the song in YouTube's player: { id, off, ad }, null when unknown
+    nowPlaying: () => {
+      const now = performance.now();
+      return st?.id && now - stAt < 1500 ? { id: st.id, off: st.off, ad: st.ad } : np && now - np.at < 2500 ? np : null;
+    },
     pauseMix,
     overview: overviewSnapshot,
     setPairPick,
     importPairPicks,
-    queueSongs: (ids) => { bmEnd('Play these mixes'); return queueSongs(ids); },
+    // (Best Mix ends only once the new queue is there; no block of its is added meanwhile)
+    queueSongs: async (ids) => {
+      const run = bmk.active;
+      if (run) bmk.busy = true;
+      const r = await queueSongs(ids);
+      if (r.ok) bmEnd('Play these mixes'); else if (run) { bmk.busy = false; bmTell(); }
+      return r;
+    },
     bestMix,
     restoreOrder,
     canRestoreOrder: () => bmk.active && !bmk.busy,
@@ -3967,7 +4047,11 @@
       const m = live.mix;
       if (m && m.style !== 'loop' && m.inDelaySec > 0 && live.t0 != null) until = Math.max(until, live.t0 + m.inDelaySec);
       if (live.phase === 'mixing' && now >= until) return null;
-      const t = live.aPos + (now - live.T);
+      // (through its loop and its cue jumps, as heard: outJumps)
+      const jumps = m && m.style !== 'loop' && live.t0 != null && now >= live.t0
+        ? [...(m.loopSec > 0 ? [[0, m.mixOutTrackTime, m.loopSec]] : []), ...(m.cuesOut || [])] : [];
+      const t = jumps.length ? window.__viviAutomix.cuedAt(jumps, m.mixOutTrackTime, m.outRate > 1.0001 ? m.outRate : m.speedOut || 1, now - live.t0)
+        : live.aPos + (now - live.T);
       // a loop mix: the old song repeats its loop, so its lyrics wait at the loop start
       return { id: live.oldId, timeSec: live.mix?.style === 'loop' ? Math.min(t, live.mix.loop.out.loop[0]) : t };
     },
