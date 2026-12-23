@@ -171,7 +171,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   return undefined;
 });
 
-// ── Title & Artist Cleaners for Lyrics & Artwork Search (from the third app) ──
+// ── Title & Artist Cleaners for Lyrics & Artwork Search ──
 const CREDITS_PATTERNS = [
   /#[\w\d_]+/g,
   /\s*[([]\s*(feat|ft|featuring|with)\b[^)\]]*[)\]]/gi,
@@ -218,7 +218,7 @@ function cleanArtistForLyrics(artist) {
   return String(artist).replace(/ - Topic$/i, '').trim() || String(artist).trim();
 }
 
-// ── Apple Music Artist Hero Art & Palette Extraction (from the third app) ──
+// ── Apple Music Artist Hero Art & Palette Extraction ──
 async function getAppleArtistArt(artistName) {
   const cleanArtist = cleanArtistForLyrics(artistName);
   if (!cleanArtist) return null;
@@ -674,7 +674,7 @@ getSecretDict = async function getSecretDict() {
   };
 }
 
-// ── apple-canvas.js (ported from the third app's AppleMusicCanvas.kt) ──
+// ── apple-canvas.js ──
 //  - the web player's own JWT is scraped from music.apple.com's bundles,
 //    picked by its kid/iss, not just the first JWT that parses;
 //  - the last good one is saved in storage as the backup for when a scrape

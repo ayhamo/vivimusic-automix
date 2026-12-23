@@ -22,7 +22,7 @@
   const plus = (window.__viviPlus = window.__viviPlus || {});
   let L = null; // lyrics.js helpers, from bind()
 
-  // ---- Title & Artist Cleaner for Lyrics (from the third app / LyricsQuery) ----
+  // ---- Title & Artist Cleaner for Lyrics ----
   const CREDITS = [
     /#[\w\d_]+/g,
     /\s*[([]\s*(feat|ft|featuring|with)\b[^)\]]*[)\]]/gi,

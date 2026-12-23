@@ -55,7 +55,7 @@
     });
   }
 
-  // ───────── cache (the third app db.ts: getAnalysis / putAnalysis) ─────────
+  // ───────── cache ─────────
   let dbp = null;
   function db() {
     dbp ??= new Promise((resolve) => {

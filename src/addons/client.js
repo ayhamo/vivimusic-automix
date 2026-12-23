@@ -1,6 +1,6 @@
 /* Vivimusic Web+ — addons/client.js (background script; node for tests)
  *
- * The addon client (spec/addons/protocol.md): compatible addons,
+ * The addon client (spec/addons/protocol.md): addons,
  * asked in the user's priority order for a YouTube Music song.
  *
  *   const C = __viviAddonClient.create({ fetch, now, sleep, log })   (defaults: the real ones)
@@ -34,7 +34,7 @@
   const ATMOS = /atmos|dolby|eac3[_-]?joc|ec-?3/i;
   // §4a stream limits (TorBox-backed addons): unless the manifest says otherwise
   const LIMITS = { streamsPerMinute: 5, uncachedPerHour: 60, cachedMarker: 'cached' };
-  const NEEDS_OFFICIAL = 'needs official the third app';
+  const NEEDS_OFFICIAL = 'only works in its own app';
 
   const text = (v) => (v == null ? '' : String(v));
   const num = (v) => { const n = typeof v === 'number' ? v : parseFloat(v); return Number.isFinite(n) ? n : null; };

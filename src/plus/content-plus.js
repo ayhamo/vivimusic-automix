@@ -417,7 +417,7 @@
     },
   };
 
-  // ───────────────────────── Mouse Wheel Volume (from the third app) ─────────────────────────
+  // ───────────────────────── Mouse Wheel Volume ─────────────────────────
   let wheelVolumeEnabled = true;
   const WHEEL_VOLUME_STEP = 0.05;
 
@@ -455,7 +455,7 @@
     }, { passive: false });
   }
 
-  // ───────────────────────── Apple Artist Hero Art & Palette (from the third app) ─────────────────────────
+  // ───────────────────────── Apple Artist Hero Art & Palette ─────────────────────────
   let appleArtistArtEnabled = true;
   let currentAppleArtistArt = null;
   const appleArtistArtCache = new Map();   // artist -> pending/finished lookup, the newest 200 artists
@@ -492,7 +492,7 @@
   // handleTrackChange, new song (with the lyrics and SponsorBlock work).
   P.newTrack = (track) => { applyAppleArtistArtForTrack(track); };
 
-  // ───────────────────────── Automix "Stats for Nerds" Overlay (from the third app) ─────────────────────────
+  // ───────────────────────── Automix "Stats for Nerds" Overlay ─────────────────────────
   let nerdStatsEnabled = false;
   let nerdStatsEl = null;
 

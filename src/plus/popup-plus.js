@@ -143,10 +143,10 @@
           <option value="auto" selected>Auto (picks per song)</option>
           <option value="4">Up to 4 bars</option>
           <option value="8">Up to 8 bars</option>
-          <option value="16">Up to 16 bars (the web player default)</option>
+          <option value="16">Up to 16 bars</option>
           <option value="32">Up to 32 bars</option>
         </select>
-        <p class="theme-sub" style="margin-top:4px;">Auto follows the phone player: usually 4 bars, 8 when both songs are calm there, never over 12–16 s. Each blend ends a bar before the song does. Up to N bars is the web player's setting; a weak beat grid or a filter mix shortens it.</p>
+        <p class="theme-sub" style="margin-top:4px;">Auto picks per pair: usually 4 bars, 8 when both songs are calm there, never over 12–16 s. Each blend ends a bar before the song does. With Up to N bars, a weak beat grid or a filter mix shortens it.</p>
       </div>
       <div class="row" style="margin-top:6px;">
         <span class="row-label">Prefer music-only version</span>
@@ -718,7 +718,7 @@
 
 
   /* -------------------------------------------------------------------------
-   * Addons (spec/addons/protocol.md): compatible addons that play a
+   * Addons (spec/addons/protocol.md): addons that play a
    * song from another source, YouTube's player kept as the clock. The list,
    * its order and the links live in the background (src/addons/bg-addons.js);
    * this page only ever sees each addon's name and host, never its link.
@@ -732,7 +732,7 @@
         <span class="slider"></span>
       </label>
     </div>
-    <p class="theme-sub">Off by default. Needs Crossfade and Automix on (the copy is lined up against the audio Automix downloads). The third app addons (links with your own token) can have a song in better quality than YouTube. When one has the playing song, that copy plays in step with YouTube's player, which keeps running muted, so play, pause, seek, skip and Automix work as usual. A copy that isn't the same recording, or falls out of step, goes back to YouTube's sound. Firefox asks once for access to all https sites: the songs come from whatever servers the addons send them from.</p>
+    <p class="theme-sub">Off by default. Needs Crossfade and Automix on (the copy is lined up against the audio Automix downloads). Addons (links with your own token) can have a song in better quality than YouTube. When one has the playing song, that copy plays in step with YouTube's player, which keeps running muted, so play, pause, seek, skip and Automix work as usual. A copy that isn't the same recording, or falls out of step, goes back to YouTube's sound. Firefox asks once for access to all https sites: the songs come from whatever servers the addons send them from.</p>
     <form id="addonsAddForm" style="display:flex; gap:6px; margin-top:8px;">
       <input type="password" id="addonsUrl" placeholder="Paste an addon link (manifest.json)" autocomplete="off" spellcheck="false" style="flex:1; min-width:0;"/>
       <button type="submit" id="addonsAddBtn" class="clear-btn" style="color:var(--text-1);">Add</button>

@@ -1408,14 +1408,14 @@
     // (it is ready ~0.8 s after Next). A plain crossfade moves on at once.
     me.askAt = mix ? Math.max(T + SWITCH, me.t0 - NEXT_LEAD) : T + SWITCH;
     if (mix?.style === 'loop') {
-      // the loop mix: the player moves on at the mix's midpoint (the web player's handoff),
+      // the loop mix: the player moves on at the mix's midpoint,
       // in time to be held before it takes over, and before the old song's video runs out
       me.loopX = window.__viviAutomix.loopSchedule(mix.loop, me.t0);
       const oldEnd = T + (st.dur - me.aPos) / sA;   // (the video runs at its playlist speed)
       me.askAt = Math.max(T + SWITCH, Math.min(me.loopX.handoffAt, me.loopX.elementAt - 1.5 - NEXT_LEAD, oldEnd - 1.5));
     } else if (mix && !mix.fallback) {
       // a blend with the next song on the incoming deck: the player moves on at its midpoint
-      // (the web player's handoff), in time to be held before it takes over at the blend's end
+      // in time to be held before it takes over at the blend's end
       // (a window placed past A's end, editor.md §6: the copy holds A to its real end, and the mix goes
       // on its whole length on the deck, A silent after its end; else no further than the copy)
       const toEnd = p.start + p.buf.duration >= st.off + st.dur - 0.5;
@@ -1601,7 +1601,7 @@
     'skipped before the mix', 'seeked before the mix', 'repeat one turned on', 'the queue changed before the mix',
     'the audio clock stopped', 'automix switched off']);   // (not the listener's either, but not the song's fault: it isn't marked)
 
-  // ───────── automix: the incoming song on YouTube's player (the third app engine/deck.ts) ─────────
+  // ───────── automix: the incoming song on YouTube's player ─────────
   // the third app plays the incoming song on an <audio> element held to a
   // timeline by nudging its pitch-preserving playbackRate (a seek when far
   // off). Here that element is YouTube's own <video>: the old song is already
@@ -1882,7 +1882,7 @@
     addonEvent('ear', { first, final: unchecked ? null : final, nudges, moved, checks, seen });
   }
 
-  // ───────── automix: the loop mix's stretch decks (the third app engine/loopDeck.ts) ─────────
+  // ───────── automix: the loop mix's stretch decks ─────────
   // AutoMix's own deck: signalsmith-stretch (src/vendor/signalsmith-stretch.js,
   // MIT) over a decoded region of a song, so it can loop whole bars
   // sample-accurately and change tempo with the pitch kept, at any ratio.
@@ -2089,7 +2089,7 @@
     }
   }
 
-  // The loop mix on the clock (the third app scheduleLoopMix + AutoDJ.scheduleLoop).
+  // The loop mix on the clock.
   // The old song is on its decoded copy (cut from the deck's own samples), so
   // at its loop start it crosses onto the outgoing deck in 25 ms. YouTube's
   // player waits on the new song, silent and held to the clock, and takes
@@ -2184,7 +2184,7 @@
     L.mixId = st.id;
   }
 
-  // The blend, on the audio clock (the third app scheduleTransition): equal-power
+  // The blend, on the audio clock: equal-power
   // cross; a blend swaps the bass in one bar at the midpoint and crosses the
   // highs over the window, the incoming song stretched to the outgoing tempo
   // and gliding back to its own over 24 s; a filter mix brings the incoming
@@ -3658,7 +3658,7 @@
     const planArgs = { fromId: st.id, toId: st.next, from, to, durationSec: st.dur, pos, earliest: pos + HAND_LEAD + 0.5, pick: noLoop && !loopPicked ? pick : null, fadeSec: seconds(), speed };
     let p = A.plan(planArgs);
     p.nextId = st.next || '';
-    // The loop mix (the third app AutoDJ): prepared in the background as soon as
+    // The loop mix: prepared in the background as soon as
     // both songs are analysed, so the status shows it from the start; when
     // it found bars to loop, it is the mix. (Its bars are searched in the
     // song's last OUT_SEARCH_SEC, so preparing early picks the same loop.)
@@ -3769,7 +3769,7 @@
       g.source.connect(tap);
     };
 
-    // Automix (the web player's AutoDJ tick): download and analyse the playing
+    // Automix: download and analyse the playing
     // song and the one the queue plays next, plan the blend between them,
     // move the old song onto its decoded copy just before the blend, and mix.
     const A = window.__viviAutomix;

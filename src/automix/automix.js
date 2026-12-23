@@ -2,21 +2,21 @@
  * VIVIMUSIC WEB — automix.js  (content script, isolated world)
  *
  * The web player's automix (web/app/src/playback/automix, itself AutoMix by
- * David Finnegan), ported to the extension. AGPL-3.0-only, as the third app's.
+ * David Finnegan), ported to the extension. AGPL-3.0-only (NOTICES-PLUS.md).
  *
- *   • Analysis (the third app's analysis/analyzer.ts): the whole playing song and
+ *   • Analysis: the whole playing song and
  *     the whole next song are downloaded (crossfade-page.js) and analysed one
  *     at a time: essentia over the song at 44.1 kHz for tempo, key, energy,
  *     intro and outro, and the Beat This! model over its first and last 59 s
  *     for the grid it is mixed in on (head) and out on (tail).
- *   • Planning (the third app's engine/transition-scheduler.ts): a phrase-aligned
+ *   • Planning: a phrase-aligned
  *     blend in the outgoing song's outro, the incoming song started on its
  *     pre-full-energy phrase and time-stretched to the outgoing tempo (pitch
  *     kept); a filter mix when the pair can't be beatmatched; AutoMix's plain
  *     12-second crossfade when there is no grid. Times here are song seconds;
  *     crossfade.js puts them on the audio clock and plays them.
  *
- *   • The loop mix (the third app engine/loopMix.ts), when both songs have
+ *   • The loop mix, when both songs have
  *     instrumental bars to loop (the open-unmix vocal mask says where they
  *     are sung); the planning is here, the stretch decks in crossfade.js.
  *
@@ -138,7 +138,7 @@
     });
   }
 
-  // ───────── analyzer (the third app analysis/analyzer.ts) ─────────
+  // ───────── analyzer ─────────
   // Sequential queue: one decoded song in memory at a time.
   const results = new Map();
   const status = new Map();
@@ -314,11 +314,11 @@
     }
   }
 
-  // The decoded song for the loop mix (the third app analyzer.audioBytes): its
+  // The decoded song for the loop mix: its
   // bytes again from the page, which keeps the last few downloaded songs.
   const audioBytes = (id) => songBytes(id).then((r) => r.bytes);
 
-  // ───────── grid (the third app engine/grid.ts) ─────────
+  // ───────── grid ─────────
   const BEATS_PER_BAR = 4;
   const BEATS_PER_PHRASE = 32;   // 8 bars
 
@@ -496,7 +496,7 @@
     return bar > 0 ? (pinnedBars * bar) / (planSpeed?.out || 1) : null;
   };
 
-  // ───────── transition planner (the third app engine/transition-scheduler.ts) ─────────
+  // ───────── transition planner ─────────
   const MIN_GRID_CONFIDENCE = 0.2;
   const KILL_DB = -12;
   const SHORT_BLEND_KILL_DB = -6;
@@ -3100,7 +3100,7 @@
     };
   }
 
-  // ───────── the loop mix (the third app engine/loopMix.ts) ─────────
+  // ───────── the loop mix ─────────
   // The outgoing song hands over to a stretch deck at the start of an
   // instrumental loop near its end and loops it. The incoming song comes in
   // on its own instrumental loop, bass cut, at the outgoing tempo. One master
@@ -3403,7 +3403,7 @@
     return names.some((n) => t === n) || (names.length === 2 && t.includes(names[0]) && t.includes(names[1]));
   }
 
-  // The loop mix's sung spans, as the baseline (d26dc16, the third app sungSpansFromLines) reads
+  // The loop mix's sung spans, as the baseline (320b20f, the third app sungSpansFromLines) reads
   // them: each line padded 0.15 s before and 0.35 s after; a line with word times ends at its
   // last word, one without at its own end, else at the next line, 10 s at most.
   const LOOP_LYRIC_LEAD_SEC = 0.15, LOOP_LYRIC_TAIL_SEC = 0.35;

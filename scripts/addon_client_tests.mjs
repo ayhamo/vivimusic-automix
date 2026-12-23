@@ -397,13 +397,13 @@ behaviour.ownlimits = {
   check('uncached per hour: cached answers (the marker) don\'t count', r, ['ok', 'ok', 'ok', 'ok', 'limit']);
 }
 behaviour.official = { manifest: { id: 'x', name: 'X', resources: ['search', 'stream'], ownAppAuth: true } };
-check('ownAppAuth: needs official the third app, said once', await fresh().discover(base('official')).then(() => 'found', (e) => e.message), 'needs official the third app');
+check('ownAppAuth: only works in its own app, said once', await fresh().discover(base('official')).then(() => 'found', (e) => e.message), 'only works in its own app');
 {
   const c = fresh();
   const n0 = hitsOf('official').length;
   await c.resolve(song, [{ base: base('official') }]);
   const got = await c.resolve(song, [{ base: base('official') }]);
-  check('ownAppAuth in resolve: skipped, not a failure, manifest cached', [got.tried[0].why, hitsOf('official').length - n0, c.health()[new URL(ROOT).host]], ['needs official the third app', 1, undefined]);
+  check('ownAppAuth in resolve: skipped, not a failure, manifest cached', [got.tried[0].why, hitsOf('official').length - n0, c.health()[new URL(ROOT).host]], ['only works in its own app', 1, undefined]);
 }
 
 {

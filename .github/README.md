@@ -12,16 +12,16 @@ Firefox and Edge / Chrome · Manifest V3 · based on Vivimusic Web 11.5.0
 
 ---
 
-Vivimusic Web is made by **[Archimetrix](https://github.com/Archimetrix/VIVIMUSIC_WEB)**, and most of this code is theirs: the theme, Apple and Spotify Canvas, lyrics, the popup, Last.fm, the playlist transfer and the crossfade core. This fork adds a Firefox port, Automix and addon playback ported from another open-source player, and a set of fixes. Upstream's own README, describing the base features, is [`readme.md`](../readme.md).
+Vivimusic Web is made by **[Archimetrix](https://github.com/Archimetrix/VIVIMUSIC_WEB)**, and most of this code is theirs: the theme, Apple and Spotify Canvas, lyrics, the popup, Last.fm, the playlist transfer and the crossfade core. This fork adds a Firefox port, Automix, addon playback and a set of fixes. The code it builds on is credited in [`NOTICES-PLUS.md`](../NOTICES-PLUS.md). Upstream's own README, describing the base features, is [`readme.md`](../readme.md).
 
 ## What this fork adds
 
-### Automix (from the third app)
+### Automix
 - **Whole songs downloaded early.** As soon as a song plays, the current and the next song in the queue are downloaded and analysed in the background: tempo, key, beat grid (Beat This!), intro and outro, and the sung parts.
 - **Blend.** Over the end of the song, finishing a bar before it ends, the next song comes in time-stretched to the current tempo, locked to the beat. The bass swaps at the midpoint, and afterwards the new song glides back to its own tempo.
 - **Loop mix.** When both songs have clean instrumental bars (judged from synced lyrics, or from a vocal model when there are none), the old song loops 4/2/1 bars while the new one enters, and the tempo ramps across.
 - **Filter mix** for pairs that can't be beatmatched, and a plain 12 s crossfade when nothing better is possible.
-- **Blend length.** Auto picks 4 or 8 bars per pair by the phone player's rules (8 only when both sides are calm, never over 12-16 s); or "Up to 4 / 8 / 16 / 32 bars", the web player's setting.
+- **Blend length.** Auto picks 4 or 8 bars per pair (8 only when both sides are calm, never over 12-16 s); or set "Up to 4 / 8 / 16 / 32 bars" yourself.
 - **Analysis cache.** Each song is analysed once. The Audio playback card shows how many are saved and has a **Clear** button.
 - A toast shows each mix (bars, length, BPM) and "Blend finished". A pause, seek, skip or ad during a mix stops it cleanly.
 - **Automix v2.** Tempos up to 12% apart glide to meet. Pairs that can't blend get a bridge, a hand-over or an echo out, and Auto can use the editor's tools too, such as an echo on the exit or a loop under the next song's entry.
@@ -29,8 +29,8 @@ Vivimusic Web is made by **[Archimetrix](https://github.com/Archimetrix/VIVIMUSI
 - **Apple Music's analysis.** For songs Apple Music has, its own beat grid and key replace the models, so a song is ready in about 5 s.
 - **Best Mix order** reorders the coming songs for the best transitions, and **Analyse the queue** analyses a whole playlist ahead of time.
 
-### Addons (from the third app)
-- **Your own addons as the source.** Add a compatible addon link (with your own token) in the popup's **Addons** card. When an addon has the playing song, its copy, lossless or Hi-Res when it has one, is lined up against YouTube's audio and takes over. YouTube's player still controls playback and the queue, and its sound comes back if the copy doesn't line up.
+### Addons
+- **Your own addons as the source.** Add an addon link (with your own token) in the popup's **Addons** card. When an addon has the playing song, its copy, lossless or Hi-Res when it has one, is lined up against YouTube's audio and takes over. YouTube's player still controls playback and the queue, and its sound comes back if the copy doesn't line up.
 - HLS and DASH streams are put together into one file. Played songs are kept in a local cache (up to 2 GB, your choice), so a replay needs no download.
 - A quality badge on the artwork shows what is playing; click it to ask your addons again.
 - Off by default. Needs Crossfade and Automix on. The rules are in [`spec/addons/protocol.md`](../spec/addons/protocol.md).
@@ -77,6 +77,5 @@ This builds `vivimusic-automix-firefox.zip` and `vivimusic-automix-edge-chrome.z
 ## Credits
 
 - [Archimetrix](https://github.com/Archimetrix/VIVIMUSIC_WEB): Vivimusic Web
-- another open-source player: the Automix engine this ports
 - [heydavidf/automix](https://github.com/heydavidf/automix): the earlier automix approach
 - Automix runs on essentia.js, Beat This!, ONNX Runtime Web, the open-unmix vocals model and signalsmith-stretch. The other bundled components are listed in [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md).
