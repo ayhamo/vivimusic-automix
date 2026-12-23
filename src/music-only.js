@@ -1,14 +1,13 @@
 /* VIVIMUSIC WEB — music-only.js  (content script, isolated world)
  *
- * "Prefer music-only version", after the third app's MusicOnlyPlayback: a music
- * video is heard as its song. YouTube Music already has this built in, as the
+ * "Prefer music-only version": a music video is heard as its song. YouTube Music already has this built in, as the
  * player's Song / Video switch (Song plays the album version where the queue
  * pairs one with the video, and the video's own audio without the picture
  * otherwise). The switch resets to Video on every page load, so with this
  * setting on it is flipped to Song whenever it shows Video.
  *
- * A video the listener switches back to Video by hand stays a video, as in
- * The third app, until another song plays.
+ * A video the listener switches back to Video by hand stays a video
+ * until another song plays.
  *
  * The switch only works for a queue item YouTube Music paired with its song.
  * For a music video with no pair, src/plus/music-only-page.js finds the song

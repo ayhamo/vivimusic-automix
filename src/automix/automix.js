@@ -3402,7 +3402,7 @@
     return names.some((n) => t === n) || (names.length === 2 && t.includes(names[0]) && t.includes(names[1]));
   }
 
-  // The loop mix's sung spans, as the baseline (320b20f) reads
+  // The loop mix's sung spans, as the baseline reads
   // them: each line padded 0.15 s before and 0.35 s after; a line with word times ends at its
   // last word, one without at its own end, else at the next line, 10 s at most.
   const LOOP_LYRIC_LEAD_SEC = 0.15, LOOP_LYRIC_TAIL_SEC = 0.35;
