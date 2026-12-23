@@ -64,7 +64,7 @@ Then open the popup → **Audio playback**, turn **Crossfade** on, and turn on A
 
 ## Staying in sync with upstream
 
-`.github/workflows/fork-sync-release.yml` runs when started by hand. Inside the runner it merges upstream's newest GitHub release and AMO Firefox build, runs the spec tests on the merged code and lints it. Then it publishes both zips as a release, with an AMO-signed `.xpi` when the repo has AMO API keys. When a merge needs a person, the run fails and nothing is published. Upstream's original Firefox build is kept in `upstream-amo/` for reference.
+`.github/workflows/fork-sync-release.yml` runs when started by hand. Inside the runner it merges upstream's newest GitHub release and AMO Firefox build, runs the spec tests on the merged code and lints it. Then it publishes both zips as a release, with an AMO-signed `.xpi` when the repo has AMO API keys. When a merge needs a person, the run fails and nothing is published.
 
 ## Building
 

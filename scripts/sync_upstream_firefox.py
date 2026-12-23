@@ -25,8 +25,7 @@ Usage (from the repo root, with the upstream remote fetched):
     python scripts/sync_upstream_firefox.py            # dry run: report only
     python scripts/sync_upstream_firefox.py --apply    # write merged files
 Options: --tag v10.1.2 (default: "v" + AMO version), --remote upstream,
-         --accept-manifest (record the current AMO manifest as handled),
-         --save-xpi (keep the downloaded AMO .xpi in upstream-amo/ for reference)
+         --accept-manifest (record the current AMO manifest as handled)
 """
 import argparse
 import difflib
@@ -48,8 +47,7 @@ SKIP = {'src/gate.js', 'src/gate.css', 'src/stargate.js', 'src/loader.js', 'src/
 # background.js: AMO drops the VIVI_NET_FETCH relay that net.js needs.
 # (popup.js no longer: the update notice is drawn by plus/popup-plus.js through a hook line.)
 KEEP_OURS = {'src/background.js'}
-AMO_DIR = os.path.join(ROOT, 'upstream-amo')
-AMO_MANIFEST_BASELINE = os.path.join(AMO_DIR, 'manifest-last-synced.json')
+AMO_MANIFEST_BASELINE = os.path.join(ROOT, 'upstream-amo', 'manifest-last-synced.json')
 TEXT_EXT = ('.js', '.css', '.html', '.json', '.md', '.txt')
 
 
@@ -70,7 +68,6 @@ def main():
     ap.add_argument('--tag', help='upstream git tag matching the AMO version')
     ap.add_argument('--remote', default='upstream')
     ap.add_argument('--accept-manifest', action='store_true', help='record the current AMO manifest as handled')
-    ap.add_argument('--save-xpi', action='store_true', help='keep the AMO .xpi in upstream-amo/ for reference')
     a = ap.parse_args()
     sys.stdout.reconfigure(encoding='utf-8')
 
@@ -83,13 +80,6 @@ def main():
         sys.exit(f'tag {tag} not found: run `git fetch {a.remote} --tags`, or pass --tag')
 
     raw = urllib.request.urlopen(url, timeout=300).read()
-    if a.save_xpi:
-        os.makedirs(AMO_DIR, exist_ok=True)
-        for old in os.listdir(AMO_DIR):
-            if old.endswith('.xpi'):
-                os.remove(os.path.join(AMO_DIR, old))
-        open(os.path.join(AMO_DIR, f'vivimusicweb-{ver}.xpi'), 'wb').write(raw)
-        print(f'saved upstream-amo/vivimusicweb-{ver}.xpi')
     xpi = zipfile.ZipFile(io.BytesIO(raw))
     conflicts, changed, added, outside = [], [], [], []
     with tempfile.TemporaryDirectory(prefix='vivi-sync-') as tmp:

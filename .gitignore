@@ -5,9 +5,6 @@ dist/
 *.tmp
 __pycache__/
 
-# local reference copy of another extension, not part of this project
-thirdapp extesnion/
-
 # graphify knowledge graph (local, rebuilt with graphify --update)
 graphify-out/
 
