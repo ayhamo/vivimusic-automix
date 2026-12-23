@@ -1,6 +1,5 @@
 // Vivimusic Web+: Best Mix (spec/automix/best-mix.md), the queue order for the best transitions, as
 // pure functions for the content script (src/automix/crossfade.js) and scripts/best_mix_tests.mjs.
-// v2's method (best_mix_cost.rs, best_mix_order.rs), written anew.
 'use strict';
 
 (() => {

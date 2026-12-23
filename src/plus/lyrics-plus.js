@@ -99,7 +99,7 @@
 
   // SimpMusic (lyrics.md §11.1): keyed by the video id. Of its tracks, the one closest to the song's length within
   // 10 s; its word-synced lyrics first, then its line-synced. Its answer: { type: 'success', data: [{ durationSeconds,
-  // richSyncLyrics, syncedLyrics, plainLyric }] }; the rich sync comes HTML-escaped (the third app's EnhancedLrc).
+  // richSyncLyrics, syncedLyrics, plainLyric }] }; the rich sync comes HTML-escaped.
   // (a code point past U+10FFFF stays as written: fromCodePoint would throw and lose the song's lyrics)
   const codePoint = (m, n) => (n >= 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m);
   const decodeEntities = (t) => (typeof t !== 'string' || !t.includes('&') ? t : t

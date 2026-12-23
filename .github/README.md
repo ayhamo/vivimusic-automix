@@ -47,7 +47,7 @@ Vivimusic Web is made by **[Archimetrix](https://github.com/Archimetrix/VIVIMUSI
 - Spotify Connect and Disconnect fixed (Disconnect no longer logs you out of Spotify).
 - **Prefer music-only version** (off by default): switches music videos to their song version, in place in the queue. When YouTube Music has no pair for a video, the extension finds the song itself.
 - Title cleaner, mouse-wheel volume, Apple Music artist colours, a Stats for Nerds HUD (Shift+D), and no donation links in the popup.
-- Firefox robustness: storage reads that retry, a CSP-safe analysis worker.
+- Firefox: storage reads that retry, a CSP-safe analysis worker.
 - Update check points at this fork's releases.
 
 The full list, with the reasons for each change, is in [`README_CUSTOM.md`](../README_CUSTOM.md).
@@ -77,5 +77,11 @@ This builds `vivimusic-automix-firefox.zip` and `vivimusic-automix-edge-chrome.z
 ## Credits
 
 - [Archimetrix](https://github.com/Archimetrix/VIVIMUSIC_WEB): Vivimusic Web
-- [heydavidf/automix](https://github.com/heydavidf/automix): the earlier automix approach
-- Automix runs on essentia.js, Beat This!, ONNX Runtime Web, the open-unmix vocals model and signalsmith-stretch. The other bundled components are listed in [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md).
+- Upstream's bundled components: [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md)
+
+Added in this fork (licence texts in [`NOTICES-PLUS.md`](../NOTICES-PLUS.md)):
+
+- [Metrolist](https://github.com/MetrolistGroup/Metrolist) (GPL-3.0): Spotify canvas lookup, canvas settings, Apple artist images, lyrics timing and duet sides
+- [AutoMix](https://github.com/heydavidf/automix) by heydavidf (AGPL-3.0): the base of Automix
+- Song analysis: [Beat This!](https://github.com/CPJKU/beat_this), [Open-Unmix](https://github.com/sigsep/open-unmix-pytorch) and [ONNX Runtime](https://github.com/microsoft/onnxruntime) (MIT), [Essentia](https://github.com/MTG/essentia.js) (AGPL-3.0)
+- [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) (MIT)

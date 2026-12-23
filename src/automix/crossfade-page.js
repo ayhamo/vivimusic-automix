@@ -15,7 +15,7 @@
  *      client (visionOS, with fallbacks, asked as Morphe does: yt-clients-page.js;
  *      the web player only gets ~50 s ahead, often too late for the outro). The current song's
  *      outro is decoded from that copy, and both files go to automix for
- *      the third app's analysis. It also reports which song the queue plays next
+ *      the analysis. It also reports which song the queue plays next
  *      and can seek, pause and resume the player for the blend.
  *
  * Talking to crossfade.js happens over window.postMessage on one channel.
@@ -155,7 +155,7 @@
   // The web player is only ever sent ~50 s beyond what has played, so the
   // outro automix needs is often not there in time. Asked as one of YouTube's
   // app clients instead, it returns a plain stream URL (no attestation),
-  // which we download in full right after the song starts, like the third app.
+  // which we download in full right after the song starts.
   // Same-origin call from the page: an extension Origin gets a 403 here.
   //
   // Measured 6 Nov 2026: VISIONOS URLs serve the whole file, any range.
@@ -174,7 +174,7 @@
   const YTC = window.__viviYtClients;
   const CLIENTS = YTC.CLIENTS;
   // id -> { id, state: loading|ready|failed, file, init, segs, why, done }:
-  // the playing song and the next one (the third app keeps a few around too).
+  // the playing song and the next one.
   const files = new Map();
   const MAX_FILES = 3;
   // "Analyse the queue" (spec/automix/analyse-queue.md rule 3): its downloads, one song at a time, kept
@@ -199,7 +199,7 @@
     const audio = plain.length ? plain : all;
     const picks = [audio.find((f) => /webm/.test(f.mimeType)), audio.find((f) => /mp4/.test(f.mimeType))].filter(Boolean);
     if (!picks.length) throw new Error('no plain audio URL');
-    // the third app's rule: a picture wider than 1.2:1 is a music video; a square
+    // A picture wider than 1.2:1 is a music video; a square
     // one is YouTube's art track for the song. The loop mix leaves videos alone.
     const pictures = (j.streamingData?.adaptiveFormats || []).filter((f) => f.width && f.height);
     const widest = pictures.sort((a, b) => b.width * b.height - a.width * a.height)[0];

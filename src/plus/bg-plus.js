@@ -827,7 +827,7 @@ getSecretDict = async function getSecretDict() {
     const square = motionLink(ev, 'motionDetailSquare') || motionLink(ev, 'motionSquareVideo1x1');
     const raw = motionLink(ev, 'motionDetailRaw');
     const tall = motionLink(ev, 'motionDetailTall') || motionLink(ev, 'motionTallVideo3x4');
-    const primary = square || raw || tall;   // a static still is not motion art (the third app)
+    const primary = square || raw || tall;   // a static still is not motion art
     if (!primary) return null;
     const alternate = [square, raw, tall].find((u) => u && u !== primary) || null;
     return { primary, alternate, tall };
@@ -845,7 +845,7 @@ getSecretDict = async function getSecretDict() {
     return preferTall ? m.tall : m.primary;
   };
 
-  // Upstream's search and scoring, with the third app's order per hit: its inline motion art is
+  // Upstream's search and scoring, with our own order per hit: its inline motion art is
   // taken before its album id is looked at, so a hit that names no album still counts.
   // opts (canvas.md §3 rules 10-11, from Morphe 2.6.0's AppleMusicCatalog, 2026-12-15):
   //  - lengthSec: a hit whose durationInMillis is more than 5 s off the playing song's length is

@@ -14,7 +14,7 @@
       xfBassFilter.type = 'lowshelf';
       xfBassFilter.frequency.value = 250;
       xfBassFilter.gain.value = 0;
-      // Automix (the third app's deck): high-shelf cross, and the filter mix's
+      // Automix: high-shelf cross, and the filter mix's
       // high- and low-pass. All flat / open unless a blend is running.
       const xfHighFilter = new BiquadFilterNode(audioCtx, { type: 'highshelf', frequency: 4000, gain: 0 });
       // a drawn mid band (editor.md §12): a peaking filter at 0 dB passes the samples through unchanged

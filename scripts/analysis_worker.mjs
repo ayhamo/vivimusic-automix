@@ -18,7 +18,7 @@ export const ANALYSIS_MAX_SEC = (() => {
 
 // ───────── the worker, in node ─────────
 let worker = null;
-async function startWorker() {
+async function startWorker(file = pathToFileURL(VENDOR + 'analysis.worker.js').href) {
   if (worker) return worker;
   const out = [];
   globalThis.self = globalThis;
@@ -30,7 +30,7 @@ async function startWorker() {
     if (!s.startsWith('vendor:')) return realFetch(u, o);
     return new Response(readFileSync(VENDOR + s.slice(7)), { headers: { 'content-type': s.endsWith('.wasm') ? 'application/wasm' : 'application/octet-stream' } });
   };
-  await import(pathToFileURL(VENDOR + 'analysis.worker.js').href);
+  await import(file);
   self.onmessage({ data: { type: 'init', wasmUrl: 'vendor:ort-wasm-simd-threaded.wasm', modelUrl: 'vendor:beat_this_final0_q8.onnx', vocalModelUrl: 'vendor:vocals_umxhq_int8.onnx' } });
   for (let t = 0; !out.some((m) => m.type === 'ready'); t++) {
     const bad = out.find((m) => m.type === 'fatal' || m.type === 'error');
@@ -44,8 +44,9 @@ async function startWorker() {
 // one song, the way host.js analyzeSong cuts it: the beat model on the opening and the end 59 s (and the
 // 59 s before the end when the end has no beats), the
 // vocal model on two opening windows and up to three at the end
-export async function analyse(key, left, right, mono22) {
-  const w = await startWorker();
+// ([file]: another worker to run in its place, the first time; worker_source_tests.mjs)
+export async function analyse(key, left, right, mono22, file) {
+  const w = await startWorker(file);
   const sec = left.length / ANALYSIS_SR;
   const mono = new Float32Array(left.length);
   for (let i = 0; i < mono.length; i++) mono[i] = (left[i] + right[i]) / 2;

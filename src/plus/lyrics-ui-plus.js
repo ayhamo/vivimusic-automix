@@ -389,7 +389,7 @@
 
   // ── lyrics.md §6: instrumental gaps. A mark sits before the line after each gap (and before the first line for an
   // intro): three dots that fill with the gap's progress while the position + 190 ms is inside it, appearing 300 ms
-  // in and fading over 200 ms, leaving over 800 ms (the third app's dots; Metrolist draws a ring). ──
+  // in and fading over 200 ms, leaving over 800 ms (dots; Metrolist draws a ring). ──
   const gapCss = document.createElement('style');
   gapCss.textContent = '.vivi-lyrics-gap{display:block;padding:6px 0;line-height:0;opacity:0;transform:scale(.85);transition:opacity .8s ease,transform .8s ease;pointer-events:none}'
     + '.vivi-lyrics-gap.vivi-lyrics-side-left{text-align:left}.vivi-lyrics-gap.vivi-lyrics-side-right{text-align:right}'
@@ -443,7 +443,7 @@
   } catch { /* the style's sizes */ }
 
   // ── lyrics.md §10: translation (setting lyricsTranslate, off by default). Google's keyless endpoint, into the
-  // browser's language; the lines go in batches of up to 3500 characters joined by private-use markers (the third app's
+  // browser's language; the lines go in batches of up to 3500 characters joined by private-use markers (the phone's
   // LyricsTranslation). Each translation sits under its line at 0.64 of its size, 0.7 opaque on the active line and
   // 0.3 on the others. A song already in that language shows nothing. ──
   let translateOn = false, lastList = null, lastResult = null;

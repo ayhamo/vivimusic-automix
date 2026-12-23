@@ -16,7 +16,7 @@ step "YouTube app clients (Morphe's way)"; node --test scripts/yt_clients_tests.
 step "Transition editor (presets, lanes, window positions)"; node scripts/editor_cases.mjs
 step "Apple's analysis (offset check, mapping)";  node scripts/apple_analysis_tests.mjs
 step "Best Mix (pair costs, the search, the planner check)"; node scripts/best_mix_tests.mjs
-step "Addon matcher (the third app's cases)";          node scripts/addon_matcher_fixtures.mjs --matcher src/addons/track-matcher.js
+step "Addon matcher";                            node scripts/addon_matcher_fixtures.mjs --matcher src/addons/track-matcher.js
 step "Addon pick rules and client readings";      node scripts/addon_pick_tests.mjs
 step "Addon offset fit and level";                node scripts/addon_offset_fixtures.mjs
 step "Addon client, store and page"
@@ -31,4 +31,5 @@ node scripts/canvas_spotify_tests.mjs
 node scripts/canvas_cases_tests.mjs
 step "Lyrics";                                    node scripts/lyrics_cases_tests.mjs
 step "Analysis, synthetic songs on the real analyser"; node scripts/analysis_cases.mjs
+step "The analysis worker's source against the shipped worker"; node scripts/worker_source_tests.mjs
 step "Upstream merge script";                     "$(command -v python3 || command -v python)" scripts/merge_upstream_tests.py

@@ -1,9 +1,7 @@
 /* Vivimusic Web+ — addons/track-matcher.js (background script; node for tests)
  *
- * The third app's TrackMatcher (web/app/src/data/match/trackMatcher.ts at a2d886e6,
- * GPL-3.0, by the third app authors), types stripped and otherwise unchanged,
- * so spec/addons/matcher-cases.json holds for it as for the third app, except the vivi+
- * mashup rule (isMashup, protocol.md §7, the (ours, mashups) cases). Our other rules
+ * Picks an addon's row for a YouTube Music song (protocol.md §7); its cases are
+ * spec/addons/matcher-cases.json. The mashup rule is isMashup (the (ours, mashups) cases). Our other rules
  * (ISRC first, Atmos rows, the checks before a row plays) are in
  * addons/pick.js, on top of this file.
  *
@@ -186,7 +184,7 @@
     // (the row's credit versions must name someone the YouTube side names: protocol.md §7)
     const got = parseTitle(candidate.title, candidate.artist, `${target.title} ${target.artist ?? ''}`);
     if (!wanted.core.trim() || !got.core.trim()) return null;
-    // vivi+ (protocol.md §7, mashups; ours, not in the third app): a mashup's title holds whole song titles,
+    // vivi+ (protocol.md §7, mashups): a mashup's title holds whole song titles,
     // so one of them inside it is another song; the whole title must match, and the credit must
     const mashup = isMashup(target.title, target.artist ?? '');
     const isTitleMatch =
@@ -314,7 +312,7 @@
     const words = wordsOf(segment);
     if (!words.length) return;
     if (NEUTRAL_SEGMENTS.has(words.join(''))) return;
-    // vivi+ (protocol.md §7, credit versions; ours, not in the third app): a bracketed "<credited artists> Version"
+    // vivi+ (protocol.md §7, credit versions): a bracketed "<credited artists> Version"
     // names who sings this release, not another take ("Mi Chico (Jason Derulo x Melody Version)" by
     // DJ Goja, Jason Derulo & Melody); every other word must be a word of the row's own credit (accents
     // aside), and none a version or noise word: "(Karaoke Kings Version)" by Karaoke Kings stays a take.

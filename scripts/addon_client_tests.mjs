@@ -216,7 +216,7 @@ behaviour.misscache = { stream: (u, send) => send(200, { error: 'not yet' }) };
 }
 
 // ---- §8.1.4 the race: every addon at once, the first playable answer wins ----
-// a server fault on the probe is read once more before the row counts as refused (the third app: retry a failed window read once)
+// a server fault on the probe is read once more before the row counts as refused
 behaviour.flaky = { fileFail: { once: 1, twice: 2 } };
 {
   const c = fresh();
@@ -396,14 +396,16 @@ behaviour.ownlimits = {
   for (const id of ['u1', 'c1', 'c2', 'u2', 'u3']) r.push(await c.stream({ base: base('ownlimits') }, { id }, man).then(() => 'ok', (e) => e.kind));
   check('uncached per hour: cached answers (the marker) don\'t count', r, ['ok', 'ok', 'ok', 'ok', 'limit']);
 }
-behaviour.official = { manifest: { id: 'x', name: 'X', resources: ['search', 'stream'], ownAppAuth: true } };
-check('ownAppAuth: only works in its own app, said once', await fresh().discover(base('official')).then(() => 'found', (e) => e.message), 'only works in its own app');
+behaviour.official = { manifest: { id: 'x', name: 'X', resources: ['search', 'stream'], someAppAuth: true } };
+behaviour.authOff = { manifest: { id: 'x', name: 'X', resources: ['search', 'stream'], someAppAuth: false, Auth: 'maybe', authMode: true, author: 'x' } };
+check('a key ending in Auth that is off, or one that only holds the word: a normal addon', (await fresh().manifest(base('authOff'))).needsOfficial, false);
+check('a true …Auth key: only works in its own app, said once', await fresh().discover(base('official')).then(() => 'found', (e) => e.message), 'only works in its own app');
 {
   const c = fresh();
   const n0 = hitsOf('official').length;
   await c.resolve(song, [{ base: base('official') }]);
   const got = await c.resolve(song, [{ base: base('official') }]);
-  check('ownAppAuth in resolve: skipped, not a failure, manifest cached', [got.tried[0].why, hitsOf('official').length - n0, c.health()[new URL(ROOT).host]], ['only works in its own app', 1, undefined]);
+  check('a true …Auth key in resolve: skipped, not a failure, manifest cached', [got.tried[0].why, hitsOf('official').length - n0, c.health()[new URL(ROOT).host]], ['only works in its own app', 1, undefined]);
 }
 
 {

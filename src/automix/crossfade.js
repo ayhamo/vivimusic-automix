@@ -357,7 +357,7 @@
   // Manual skip: the click on Next is held back until the tail is decoded,
   // then the normal hand-over runs and presses Next itself.
   let skip = null;              // { id, timer } while a manual skip is waiting
-  // Automix for the current song (the web player's AutoDJ, see automix.js):
+  // Automix for the current song (see automix.js):
   // idle (planning) → waiting (outro asked) → ready → done | fallback | off
   let amx = { id: '', state: 'idle', plan: null };
   // The Automix overview's choices, per pair of songs ("a>b" → { style, bars };
@@ -828,7 +828,7 @@
 
   // A whole-song download for automix: asked once, retried 20 s later if it
   // failed, then every 2 minutes while it is still wanted (a failed fetch or a
-  // 403 is often gone by then), up to 4 tries; analysed (the third app's analyzer)
+  // 403 is often gone by then), up to 4 tries; analysed (host.js)
   // once it is in.
   // (durationSec, when known: a song over 15 minutes is marked too long without being analysed)
   function wantSong(id, durationSec = null) {
@@ -1059,7 +1059,7 @@
 
   // ───────── hand-over: live element → buffered tail ─────────
   // ───────── automix: the playing song brought up to the next one's tempo ─────────
-  // the third app's Advanced Automix (CrossfadeController.rampOutgoing): when the
+  // Advanced Automix's tempo ramp: when the
   // next song is the faster one, the playing song is sped up one 0.75% step
   // per beat over its last beats before the blend, so it arrives at the next
   // song's tempo and that song plays at its own speed. Here the speed-up runs
@@ -1312,7 +1312,7 @@
 
     const src = ctx.createBufferSource();
     const fade = ctx.createGain();
-    // Automix's outgoing deck (the third app): bass swap, high-shelf cross and the
+    // Automix's outgoing deck: bass swap, high-shelf cross and the
     // filter mix's high-pass. Flat / open for a plain crossfade.
     const bass = new BiquadFilterNode(ctx, { type: 'lowshelf', frequency: 250, gain: 0 });
     // (the bass band's other two filters, editor.md §3 "The bass band": a preset or drawn bassDb plays on all three)
@@ -1602,7 +1602,7 @@
     'the audio clock stopped', 'automix switched off']);   // (not the listener's either, but not the song's fault: it isn't marked)
 
   // ───────── automix: the incoming song on YouTube's player ─────────
-  // the third app plays the incoming song on an <audio> element held to a
+  // The usual way is the incoming song on an <audio> element held to a
   // timeline by nudging its pitch-preserving playbackRate (a seek when far
   // off). Here that element is YouTube's own <video>: the old song is already
   // on its decoded copy, which runs exactly on the audio clock, so the clock
@@ -1674,7 +1674,7 @@
       this.seeks++;
       post({ type: 'seek', t: Math.max(0, t) });
     }
-    // trackTime plays at ctxTime, at `rate`: the third app's Deck.playAt from paused.
+    // trackTime plays at ctxTime, at `rate`, from paused.
     playAt(ctxTime, trackTime, rate) {
       const now = this.g.ctx.currentTime;
       const target = trackTime - (ctxTime - now) * rate;
@@ -1974,7 +1974,7 @@
     }
   }
 
-  // the third app AutoDJ.prepareLoopMix: picks the bars to loop and loads both
+  // Prepares the loop mix: picks the bars to loop and loads both
   // decks in the background while the song plays (from 100 s before its end).
   // Each song is decoded once from its downloaded copy; the decks keep only
   // the stretch they play, and the outgoing song's tail for the hand-over is
@@ -2096,7 +2096,7 @@
   // over from the incoming deck two bars after that deck's loop lets go.
   // The decks play the whole mix from decoded audio, so it is scheduled at the
   // hand-over (scheduleLoopMix) and needs nothing from YouTube's player, which
-  // shows the old song until the mix's midpoint, as the web player does,
+  // shows the old song until the mix's midpoint,
   // and only then moves on to wait for its take-over (loopTakeOver).
   function scheduleLoopMix(g) {
     const ctx = g.ctx, now = ctx.currentTime, m = live.mix;
@@ -2194,8 +2194,8 @@
   const EP_OUT = Float32Array.from({ length: EP }, (_, i) => Math.cos((i / (EP - 1)) * Math.PI / 2));
   const EP_IN = Float32Array.from({ length: EP }, (_, i) => Math.sin((i / (EP - 1)) * Math.PI / 2));
 
-  // ───────── AutoDJ (Automix version 2): the phone player's blend shapes ─────────
-  // CrossfadeController.kt (Advanced Automix), p = blend progress 0..1:
+  // ───────── Advanced Automix's blend shapes ─────────
+  // p = blend progress 0..1:
   //   blend: the bass changes hands over half a beat at the midpoint, on
   //   high-pass corners (20 Hz open, 200 Hz bass gone); the next song comes
   //   in through a high-pass that opens; the playing song's highs close
@@ -2561,7 +2561,7 @@
   }
 
   // ───────── automix: the next song's part of a blend on a stretch deck ─────────
-  // the web player shows the playing song until the blend's midpoint, and
+  // The player bar shows the playing song until the blend's midpoint, and
   // YouTube's player can only show what it plays. So the next song's part of
   // the blend plays from its decoded download on a stretch deck that feeds the
   // player's mix filters (after its gate). Next is pressed at the midpoint; the
@@ -3515,7 +3515,7 @@
     toastTimers.push(setTimeout(() => { if (!toast.classList.contains('vivi-automix-visible')) toast.style.width = ''; }, 400));
   }
 
-  // ───────── the player bar during a mix (the web player's useScrubber pulse) ─────────
+  // ───────── the player bar during a mix (a pulse) ─────────
   // Before a mix, its stretch of the seek bar is softly lit. While it runs, the
   // fill glides out to the whole bar and breathes on the mix's beat, the times
   // fade into "Mixing", and a player held paused under a loop mix still shows

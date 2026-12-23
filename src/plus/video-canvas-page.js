@@ -1745,7 +1745,7 @@
     return null;
   }
 
-  // lyrics.md §11.6 (the third app): YouTube Music's own timed lyrics. The song's Lyrics tab (its MPLY browse id,
+  // lyrics.md §11.6: YouTube Music's own timed lyrics. The song's Lyrics tab (its MPLY browse id,
   // from `next`) answers the web client with the untimed shelf only; asked as the Android Music client, anonymously,
   // it carries timedLyricsData: one { lyricLine, cueRange: { startTimeMilliseconds, endTimeMilliseconds } } per line.
   const YTM_ANDROID = { clientName: 'ANDROID_MUSIC', clientVersion: '7.21.50', id: '21' };

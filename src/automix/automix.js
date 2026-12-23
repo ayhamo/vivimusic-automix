@@ -1,8 +1,7 @@
 /**
  * VIVIMUSIC WEB — automix.js  (content script, isolated world)
  *
- * The web player's automix (web/app/src/playback/automix, itself AutoMix by
- * David Finnegan), ported to the extension. AGPL-3.0-only (NOTICES-PLUS.md).
+ * Automix, built on AutoMix by David Finnegan. AGPL-3.0-only (NOTICES-PLUS.md).
  *
  *   • Analysis: the whole playing song and
  *     the whole next song are downloaded (crossfade-page.js) and analysed one
@@ -51,9 +50,9 @@
     // settings of the older engine, retired on 2026-12-22: gone from storage
     chrome.storage.local.remove?.(['automixVersion', 'automixKeyAware']);
   } catch { /* extension context gone */ }
-  // barsSetting: a number is the web player's AutoDJ.transitionBars ("Up to N
+  // barsSetting: a number is a fixed limit ("Up to N
   // bars"), which the scheduler treats as a maximum and shortens for weaker
-  // grids; 'auto' picks the length per pair the way the phone player does
+  // grids; 'auto' picks the length per pair the way Advanced Automix does
   // (autoBars below).
 
   const live = { status: 'idle', bpm: null, conf: null, mix: null, updatedAt: 0 };
@@ -261,7 +260,7 @@
     });
   }
 
-  // the third app's analyzeOne. The frame decodes and analyses (off this page's
+  // The frame decodes and analyses (off this page's
   // main thread) and keeps the result; a song it has seen before answers at once.
   async function analyzeOne(id) {
     await ensureFrame();
@@ -420,15 +419,15 @@
   const downbeatAtOrAfter = (g, t) => g.downbeatSec + Math.ceil((t - g.downbeatSec) / g.barSec) * g.barSec;
   const downbeatAtOrBefore = (g, t) => g.downbeatSec + Math.floor((t - g.downbeatSec) / g.barSec) * g.barSec;
 
-  // Where the blend starts. The web player ends it where the outro begins,
+  // Where the blend starts. AutoMix ends it where the outro begins,
   // rounded back to a whole phrase, which on a short song left a third of it
-  // unplayed. Here, as on the phone player (TransitionPlanner.kt: the exit
+  // unplayed. Here, as in Advanced Automix (the exit
   // at the content end, pulled back onto a downbeat; never more than 12 s of
   // music skipped), it plays over the outro and ends on the downbeat a bar
   // before the song does.
   const naturalMixOut = (g, cur, dur) => downbeatAtOrBefore(g, cur.durationSec - g.barSec - dur);
 
-  // ───────── Auto blend length (the phone player, TransitionPlanner.kt) ─────────
+  // ───────── Auto blend length ─────────
   // Advanced Automix's adaptiveOverlap/mixPlan: 16 beats, doubled when both
   // sides of the join are calm (under 0.7 of their song's mean energy); at most
   // 12 s (16 s calm; a filter ride 8 s) and 40% of the next song. The phone
@@ -501,7 +500,7 @@
   const KILL_DB = -12;
   const SHORT_BLEND_KILL_DB = -6;
   const FULL_SWAP_MIN_BARS = 8;
-  // the third app's Advanced Automix (CrossfadeController.rampOutgoing): a song is
+  // Advanced Automix's tempo ramp: a song is
   // brought to a faster tempo one 0.75% step per beat.
   const TEMPO_STEP_PER_BEAT = 0.0075;
   // Sync's glide back after the window, a rate per second (Spotify's, measured 2026-12-08: about 0.5%)
@@ -518,12 +517,12 @@
     if (conf >= 0.45) return Math.min(requested, 8);
     return Math.min(requested, 4);
   }
-  // Automix v2 (v2's pairTempoHarmony): the speed-up a pair needs, however it is split. 12% (the user,
+  // Automix v2: the speed-up a pair needs, however it is split. 12% (the user,
   // 2026-12-01: 8% left too many pairs unmatched): over 4% the glide plays it, each song at x1.0 at its loud end
   const V2_MAX_STRETCH = 0.12;
   const V2_LOOP_MAX_STRETCH = 0.08;   // the loop mix's (planLoopMix)
   const stretchOf = (ratio) => Math.max(ratio, 1 / ratio) - 1;
-  // v2 pairTempoHarmony: a constant stretch up to 4%; 4-12% only as a glide
+  // v2: a constant stretch up to 4%; 4-12% only as a glide
   // (both songs' tempo moves together across the blend, each at its own speed at its loud end)
   const V2_MAX_CONSTANT = 0.04;
   // The glide, one step per beat of the blend: the shared tempo moves
@@ -543,18 +542,18 @@
     }
     return { outRate, inRate, dur, at, total: t, beatInSec: beatOutSec / q };
   }
-  // v2 gates (v2 pairTransitionGates, transitionFlow):
+  // v2's gates:
   // two 808 styles (subBassRatio apart by this much) are never overlapped;
   const V2_SUB_BASS_VETO = 0.9;
   const subBassContrast = (a, b) => (Number.isFinite(a?.subBassRatio) && Number.isFinite(b?.subBassRatio) ? Math.abs(a.subBassRatio - b.subBassRatio) : null);
   // "beatmatch or do nothing": a pair that can't be beatmatched meets at its natural boundary, with this short fade;
   const V2_SWITCH_SEC = 1.5;
-  // the bass swap moves off a line the playing song is singing (voice risk, v2's 0.5 / 0.3).
+  // the bass swap moves off a line the playing song is singing (voice risk, 0.5 / 0.3).
   const SWAP_SINGING = 0.5, SWAP_CLEAR = 0.3;
-  // The fallback ladder (v2 pairTransitionPlanner): a blend both songs would sing over
+  // The fallback ladder: a blend both songs would sing over
   // more than this share of, after the re-route, is not played as a blend.
   const V2_CLASH_MAX = 0.3;
-  const DROP_IN_BARS = 2;              // a drop-in's overlap (pairTransitionEvidence: two bars)
+  const DROP_IN_BARS = 2;              // a drop-in's overlap (two bars)
   // a drop-in trims the playing song at least this much (versions.md "The mix's ceiling"): B lands at
   // full level over A's first beats, and on a loud entry the sum alone tripped the limiter more than either song
   const DROP_IN_OUT_DB = -1.5;
@@ -572,7 +571,7 @@
 
   /**
    * The blend from the playing song into the next, in song seconds.
-   *   from, to: analyses (null: not analysed yet; then both are stubs, as the third app does)
+   *   from, to: analyses (null: not analysed yet; then both are stubs)
    *   durationSec: the playing song's length as the player reports it
    *   pos: where it is now; earliest: the first song time the blend can start
    * Returns { style, mixOutTrackTime, durationSec, mixInTrackTime, rate, bars,
@@ -1346,7 +1345,7 @@
     if (!toGrid || next.gridConfidence < MIN_GRID_CONFIDENCE) return unmatchedMix(cur, next, fromGrid, null, pos, earliest, 'next song has no beat grid');
 
     const ratio = playedRatio(fromGrid, toGrid);
-    // v2: never more than V2_MAX_STRETCH of speed-up (v2: 6% fine, 11.8% forced),
+    // v2: never more than V2_MAX_STRETCH of speed-up (6% fine, 11.8% forced),
     // and never two 808 styles at once; either way it can't beatmatch, so it does nothing
     if (!asked && stretchOf(ratio) > V2_MAX_STRETCH) {
       const why = `tempos ${Math.round(stretchOf(ratio) * 100)}% apart (v2 stretches at most ${Math.round(V2_MAX_STRETCH * 100)}%)`;
@@ -1365,7 +1364,7 @@
       if (!forced) return echoOrHandoff(cur, next, fromGrid, toGrid, pos, earliest, `the keys clash (${cur.keyName} → ${next.keyName}, ${harmonic.score})`);
       warnings.push(`the keys clash (${cur.keyName} → ${next.keyName})`);
     }
-    // Tempo only ever moves up (the third app's Advanced Automix): slowing a song
+    // Tempo only ever moves up: slowing a song
     // with its pitch kept repeats slivers of it, which smears piano and voices,
     // while speeding one up stays clean. The next song faster: the playing one
     // is brought up to its tempo over its last beats before the blend and the
@@ -1464,7 +1463,7 @@
     // v2: the bass changes hands on a bar where the playing song isn't mid-line
     const swap = effBars >= 2 ? vocalSafeSwap(cur, mixOut, outSpan, effBars) : null;
 
-    // v2's fallback ladder for a pair that beatmatches but can't blend (v2: a
+    // v2's fallback ladder for a pair that beatmatches but can't blend (a
     // drop-in, then a muffle; else it does nothing): both would sing over the blend,
     // or the next song has no intro to blend over.
     let shape = null, shapeWhy = null, muffleLead = null;
@@ -1581,27 +1580,27 @@
     };
   }
 
-  // ───────── the phone player ideas (AutoDJ) ─────────
-  // From the phone player's TransitionPlanner / TransitionPolicy: the
+  // ───────── keeping two voices apart ─────────
+  // The
   // vocal mask decides whether a blend has both songs singing at once, and
   // a blend that does is moved to a cleaner point when one exists.
-  const VOCAL_SUNG = 0.25;          // POL VOCAL_ACTIVE_THRESHOLD
-  const REROUTE_OVERLAP = 0.3;      // TP VOCAL_REROUTE_OVERLAP
+  const VOCAL_SUNG = 0.25;          // VOCAL_ACTIVE_THRESHOLD
+  const REROUTE_OVERLAP = 0.3;      // VOCAL_REROUTE_OVERLAP
   const REROUTE_GAIN = 0.5;         // an alternative must halve the overlap
-  const MAX_DISCARD_SEC = 12;       // POL MAX_DISCARDED_MUSIC_SECONDS
+  const MAX_DISCARD_SEC = 12;       // MAX_DISCARDED_MUSIC_SECONDS
   // Automix v2's last reach (2026-12-01): Spotify's mixes (331 pairs) leave the playing song a median
   // 28 s before its music ends, a quarter 47 s or more; where every exit within 12 s has both songs
   // singing (or no unsung beat to echo), v2 looks up to 24 s back before it gives up a move
   const V2_LAST_REACH_SEC = 24;
-  const MAX_IN_SKIP = 0.25;         // TP MAX_INCOMING_SKIP_FRACTION
+  const MAX_IN_SKIP = 0.25;         // MAX_INCOMING_SKIP_FRACTION
   const ENTRY_SHIFTS = [0, -4, 4, -8, 8];   // bars the incoming cue may move
 
   // A blend whose keys clash is short (harmonicEvidence below):
   // 2 bars, unless that is under 4 s (6 s from 140 BPM): then 4.
   const keyClashBars = (g) => (2 * g.barSec >= (g.bpm >= 140 ? 6 : 4) ? 2 : 4);
 
-  // ───────── Automix v2: keys, loudness, kick lock (v2) ─────────
-  // Keys (pairTempoHarmony.js): the two songs' keys on v2's table, 0.7 of
+  // ───────── Automix v2: keys, loudness, kick lock ─────────
+  // Keys: the two songs' keys on v2's table, 0.7 of
   // the score, and their whole-song pitch profiles (cosine), 0.3. With both
   // keys trusted (0.65), a score under 0.2 is a severe clash (no beatmatched
   // blend: the hand-over), under 0.55 a short blend.
@@ -1838,11 +1837,11 @@
   // instrumental by lyrics or vocal mask, tempos within 8%, sub-bass, keys)
   // keeps priority: the blend has to beat it by LOOP_MARGIN. A blend that
   // fell back (hand-over, bridge, drop-in, muffle) never does. Otherwise both
-  // are scored as v2 does (x0.82) on what differs: both singing at once
+  // are scored (x0.82) on what differs: both singing at once
   // (its vocal score, weight 0.15), the keys (weight 0.13: the blend lays the
   // two songs' chords over each other, the loop's instrumental bars hold the
   // playing song's own, so it scores 1) and the length (weight 0.02).
-  // LOOP_MARGIN is twice v2's loop cost (0.01, the price it puts on a
+  // LOOP_MARGIN is twice the loop's cost (0.01, the price it puts on a
   // loop): the blend has to win by about as much as a fifth of a blend sung by
   // both songs, or a key score 0.19 worse on the loop's side.
   const LOOP_MARGIN = 0.02;
@@ -1866,10 +1865,10 @@
     return { ...a, durationSec: Math.max(end, a.durationSec - 20) };
   }
 
-  // Automix v2, where the blend sits (versions.md "Where the blend sits"; v2
-  // pairTransitionEvidence + track.rs, Prism SongShape.outroStartMs): candidates over
-  // the playing song's last min(60 s, 40%), each a mix-out on its end grid, scored as
-  // v2 does; null when none fits (the natural point then).
+  // Automix v2, where the blend sits (versions.md "Where the blend sits";
+  // compare Prism SongShape.outroStartMs): candidates over
+  // the playing song's last min(60 s, 40%), each a mix-out on its end grid, scored;
+  // null when none fits (the natural point then).
   const ANCHOR_SEARCH_SEC = 60, ANCHOR_SEARCH_SHARE = 0.4, ANCHOR_SIDE_SEC = 2, ANCHOR_STEP_SEC = 0.5;
   const NOVELTY_MIN = 0.14, NOVELTY_MERGE_SEC = 4, AUDIBLE_SHARE = 0.1;
   const OUTRO_BELOW = 0.6, OUTRO_MIN_SEC = 6, OUTRO_NOT_BEFORE = 0.6, OUTRO_MAX_EARLY_SEC = 20;
@@ -1940,7 +1939,7 @@
     const nearestDownbeat = (t) => g.downbeatSec + Math.round((t - g.downbeatSec) / g.barSec) * g.barSec;
     const grid = clamp(cur.gridConfidence ?? 0, 0, 1);
     const cands = [];
-    // a section change: v2's novelty (energy 0.55, low end 0.25, voice 0.2), the 2 s after against the 2 s before
+    // a section change: the novelty (energy 0.55, low end 0.25, voice 0.2), the 2 s after against the 2 s before
     const frames = [];
     for (let t = from + ANCHOR_SIDE_SEC; t <= audible - ANCHOR_SIDE_SEC; t += ANCHOR_STEP_SEC) {
       const a0 = t - ANCHOR_SIDE_SEC, b1 = t + ANCHOR_SIDE_SEC;
@@ -1977,14 +1976,14 @@
       cands.push({ kind: 'outro', sec: start, end: start, conf: clamp(drop * 0.65 + grid * 0.2 + stab * 0.15, 0, 1), stab });
       keepUntil = Math.min(audible, start);
     }
-    // the end of the music (today's point), and each downbeat in the search as v2's downbeat evidence
+    // the end of the music (today's point), and each downbeat in the search as downbeat evidence
     const natural = naturalMixOut(g, musicEnd(cur), span) + span;
     cands.push({ kind: 'end', sec: natural, end: natural, conf: 0.5, stab: steady(natural - ANCHOR_SIDE_SEC) });
     for (let t = g.downbeatSec + Math.ceil((from - g.downbeatSec) / g.barSec) * g.barSec; t <= audible; t += g.barSec) {
       const stab = steady(t - ANCHOR_SIDE_SEC);
       cands.push({ kind: 'downbeat', sec: t, end: t, conf: Math.min(0.6, grid * 0.35 + stab * 0.35 + (1 - V(t - 1, t + 1)) * 0.3), stab });
     }
-    // v2's score; the blend must fit before the audible end, cut at most 12 s of the music before
+    // the score; the blend must fit before the audible end, cut at most 12 s of the music before
     // the outro (all of it without one), start past half the song
     const scored = [];
     for (const c of cands) {
@@ -1999,7 +1998,7 @@
     return scored;
   }
 
-  // TP capIncomingSkip: the cue pulled back by whole bars to within a quarter of the song.
+  // capIncomingSkip: the cue pulled back by whole bars to within a quarter of the song.
   function capIncomingSkip(next, toGrid, mixIn) {
     const cap = next.durationSec > 0 ? next.durationSec * MAX_IN_SKIP : Infinity;
     if (mixIn <= cap) return mixIn;
@@ -2051,7 +2050,7 @@
     return null;
   }
 
-  // POL simultaneousVocalFraction: the share of the blend where both songs
+  // simultaneousVocalFraction: the share of the blend where both songs
   // sing. [inPerOut]: incoming song seconds per outgoing song second. null
   // when the masks cover under half of it.
   function vocalOverlap(cur, next, mixOut, outSpan, mixIn, inPerOut, sung = {}) {
@@ -2121,9 +2120,9 @@
 
   // AutoMix's fallback: a plain equal-power fade of the user's crossfade length
   // (12 s when none is given), no beatmatch, no EQ.
-  // the web player put it on the last 12 s before the outro; here, like the
+  // AutoMix put it on the last 12 s before the outro; here, like the
   // blend, it ends with the song.
-  // Automix v2's "beatmatch or do nothing" (v2's boundary hand-off): two
+  // Automix v2's "beatmatch or do nothing" (a hand-over at the boundary): two
   // beats that can't be matched are never laid over each other. The playing
   // song runs to where its music ends and the next starts from its beginning,
   // with a short fade between (the fallback ladder adds more ways later).
@@ -2149,7 +2148,7 @@
     return e2 ?? handoff(cur, next, earliest, `${why}${sang}, and no ${avoid === 'echo' ? 'third echo out in a row or ' : ''}filter mix${planSpeed ? ' (no echo out at a playlist speed)' : ' or echo out'} fits`);
   }
   // A filter mix whose two songs sang at once: the same exit with fewer bars (down to `min`), then
-  // exits up to 12 s of music earlier (POL MAX_DISCARDED_MUSIC_SECONDS), each length longest first;
+  // exits up to 12 s of music earlier (MAX_DISCARDED_MUSIC_SECONDS), each length longest first;
   // the first where they sing under V2_CLASH_MAX of it; tried after the echo out, which has
   // no voices over each other (Spotify's mixes, 331 pairs: 4 bars a fifth of the time, 2 bars 4%).
   function quieterFilter(cur, next, g, toGrid, f, pos, earliest, reason, lo, min) {
@@ -2209,7 +2208,7 @@
     }
     return null;
   }
-  // v2 singsOut (transitionFlow.js, the adlib outro): from `time` to the music's end the voice
+  // The adlib outro: from `time` to the music's end the voice
   // never pauses 2 s for a line to finish, while the beat is gone over the last 4 s (beat presence
   // under 0.5 at 2 s and at 0.5 s before the end). Any exit cuts such a voice, the song's own end
   // included, so an exit may cut it (versions.md "Adlib outro").
@@ -2275,7 +2274,7 @@
     };
   }
 
-  // v2 beatPresence: 0 in a beatless passage, 1 once kick and bass are in
+  // Beat presence: 0 in a beatless passage, 1 once kick and bass are in
   // (bass curve: 0.1 of the song's usual level is none, 0.5 full). null: unmeasured.
   function bassMean(a, from, to) {
     const c = a?.bassCurve;
@@ -2296,7 +2295,7 @@
     }
     return run;
   }
-  // v2 beatlessBridge: the playing song's beatless ending under the next
+  // The beatless bridge: the playing song's beatless ending under the next
   // one's beatless opening (4-12 s, both sides beatless throughout), so no beat
   // plays against another and the tempos need not match; the next song's beat
   // lands as the playing one ends. { mixOut, dur, mixIn } or { none: why }.
@@ -2319,7 +2318,7 @@
     return { mixOut: end - dur, dur, mixIn: skip };
   }
 
-  // v2's voice risk: the vocal mask's share mapped to 0..1 (lyric lines: sung or not).
+  // Voice risk: the vocal mask's share mapped to 0..1 (lyric lines: sung or not).
   function voiceRisk(a, from, to, spans) {
     let sum = 0, n = 0;
     for (let t = from; t < to; t += 0.05) {
@@ -2331,7 +2330,7 @@
     return n ? sum / n : null;
   }
 
-  // v2 chooseBassSwap, by the playing song's voice only (no bass curve
+  // The bass swap, by the playing song's voice only (no bass curve
   // here): the swap sits on the bar nearest the middle; when the playing song
   // is mid-line there, it moves to the bar nearest the middle (a quarter to
   // three quarters in) where that song is clear. { at: fraction, moved }.
@@ -2417,7 +2416,7 @@
     }
     const mk = (f) => Float32Array.from({ length: n }, (_, i) => f(i / (n - 1)));
     // The equal-power trim is worked out from B's heard rise (mix-file.md rule 2, "A while B is held",
-    // ruled 2026-11-26 on the third app 1b #7): with a late entry B is silent until inDelaySec, then reaches
+    // ruled 2026-11-26): with a late entry B is silent until inDelaySec, then reaches
     // its curve in 10 ms (crossfade.js lateFade), so A isn't trimmed while it plays alone and its trim
     // follows B in; the curves' shapes are unchanged, only what the trim reads
     const late = m.inDelaySec > 0 && D > 0 ? m.inDelaySec : 0;
@@ -2435,7 +2434,7 @@
     return { D, style, gIn, gOut, inHp: mk(inHp), outHp: mk(outHp), outLp: mk(outLp) };
   }
 
-  // Automix v2's fallback ladder shapes (v2). Drop-in: the next song at full
+  // Automix v2's fallback ladder shapes. Drop-in: the next song at full
   // level on its first beat (20 ms), its bass with it; the playing song closes and
   // fades over the two bars. Muffle: the playing song holds its level while its
   // low-pass closes (18 kHz -> 300 Hz) over the lead before the bass swap; the
@@ -2691,7 +2690,7 @@
       case 'lpBoth': out.lowpassHz = at([[0.5, 20000], [1, LP_CLOSED]]); inn.lowpassHz = at([[0, LP_CLOSED], [0.5, 20000]]); break;
       case 'hpBoth': out.highpassHz = at([[0.5, 20], [1, HP_CLOSED]]); inn.highpassHz = at([[0, HP_CLOSED], [0.5, 20]]); break;
       // (Spotify's two-deck filters take the half-window shape of lpBoth/hpBoth: A's flat to the centre, then
-      // closing; B's open by the centre. Its editor (DJ club pairs 34, 84) and recordings, the third app,
+      // closing; B's open by the centre. Its editor (DJ club pairs 34, 84) and recordings,
       // checked on the PC 2026-12-12 against Spotify's recordings 034/084: B's highs and bass match the half shape)
       case 'lpInHpOut': out.highpassHz = at([[0.5, 20], [1, HP_CLOSED]]); inn.lowpassHz = at([[0, LP_CLOSED], [0.5, 20000]]); break;
       // (Spotify's: flat to the window's centre, then up; its editor (2 screenshots) and recordings 2026-12-11)
@@ -3109,7 +3108,7 @@
   // through a rising high-pass, the incoming loop lets go into the rest of
   // its song at its own tempo, and its player takes over two bars later.
   // Where a song is sung comes from its synced lyrics (the lyrics panel's
-  // own lookup), as in the third app; the vocal mask is the fallback for a song
+  // own lookup); the vocal mask is the fallback for a song
   // without them.
   const LOOP_BARS = 4;
   const LOOP_LENGTHS = [4, 2, 1];
@@ -3362,7 +3361,7 @@
     return w.promise;
   }
 
-  // the third app state/player.ts sungSpans: where [id] is sung, from its synced
+  // Where [id] is sung, from its synced
   // lyrics (the lyrics panel's lookup and cache); null when it has none, or
   // they don't come in time: the loop mix then goes by the vocal mask.
   async function lyricLines(id) {
@@ -3403,7 +3402,7 @@
     return names.some((n) => t === n) || (names.length === 2 && t.includes(names[0]) && t.includes(names[1]));
   }
 
-  // The loop mix's sung spans, as the baseline (320b20f, the third app sungSpansFromLines) reads
+  // The loop mix's sung spans, as the baseline (320b20f) reads
   // them: each line padded 0.15 s before and 0.35 s after; a line with word times ends at its
   // last word, one without at its own end, else at the next line, 10 s at most.
   const LOOP_LYRIC_LEAD_SEC = 0.15, LOOP_LYRIC_TAIL_SEC = 0.35;

@@ -109,7 +109,7 @@
         key: text(s.key), default: s.default, options: (Array.isArray(s.options) ? s.options : []).map((o) => ({ value: o?.value, label: text(o?.label) || text(o?.value) })),
       })),
       allowDownloads: flag(j.allowDownloads, true),
-      needsOfficial: flag(j.ownAppAuth, false),   // signed by the official app only: unsupported
+      needsOfficial: Object.keys(j).some((k) => k.endsWith('Auth') && flag(j[k], false)),   // only its own signed app may use it (protocol.md §2)
       limits: readLimits(j.limits),
     };
   }

@@ -4,10 +4,10 @@
  * (the worker would belong to music.youtube.com and be refused), so the
  * analysis worker lives here, in an extension-origin frame.
  *
- * For a whole song this frame does the third app's analyzer.ts work itself
+ * For a whole song this frame does the whole job itself
  * (decode at 44.1 kHz, mono mix, the Beat This! windows at 22.05 kHz, the
  * vocal-mask windows), off YouTube Music's main thread, and keeps every
- * result in IndexedDB under its video id, as the third app does: a song is
+ * result in IndexedDB under its video id: a song is
  * analysed once, whatever browser session it comes back in.
  */
 (() => {
@@ -17,16 +17,18 @@
   const BEAT_SR = 22050;              // Beat This! input
   const BEAT_WINDOW_SEC = 59;         // two model chunks: the opening and the end
   const VOCAL_WINDOW_SEC = (958 * 1024) / 44100;   // open-unmix's fixed input, ~22.2 s
-  // the third app's ANALYSIS_VERSION (8), plus ours: a change to either redoes the cache.
+  // The worker's version (8), plus ours: a change to either redoes the cache.
   // (v2, 2026-12-08: a beat window kept, analysis-cases.md "A beat window kept"; a v1 analysis is kept
   // unless a beat window of it came out empty, which v2 may fill)
   const ANALYSIS_VERSION = '8.v2';
-  const keptV1 = (a) => a.analysisVersion === '8.v1' && !!a.headBeats && (a.durationSec <= BEAT_WINDOW_SEC || !!a.tailBeats);
+  // Analyses saved before 2026-12-23 have letters before the number; they count as the same version.
+  const versionOf = (a) => String(a?.analysisVersion || '').replace(/^[a-z]+(?=8\.)/, '');
+  const keptV1 = (a) => versionOf(a) === '8.v1' && !!a.headBeats && (a.durationSec <= BEAT_WINDOW_SEC || !!a.tailBeats);
   // An analysis whose grids, beats, key and vocals came from Apple (apple-analysis.md rule 6)
   // (+apple2: a field Apple doesn't give keeps ours, §5.8; +apple3, 2026-12-09: a weak grid is the first
   // 59 s' or none, §5.1; an +apple2 analysis is kept unless a grid of it is under 0.6)
   const APPLE_VERSION = '8.v1+apple3';
-  const keptApple2 = (a) => a.analysisVersion === '8.v1+apple2' && (a.gridConfidence ?? 0) >= 0.6 && (!a.tailGrid || (a.tailGrid.gridConfidence ?? 0) >= 0.6);
+  const keptApple2 = (a) => versionOf(a) === '8.v1+apple2' && (a.gridConfidence ?? 0) >= 0.6 && (!a.tailGrid || (a.tailGrid.gridConfidence ?? 0) >= 0.6);
   const AppleA = globalThis.__viviAppleAnalysis;
   let worker = null, fitWorker = null;
   const jobs = new Map();   // fileKey -> resolve, for songs analysed here
@@ -74,7 +76,7 @@
     return new Promise((resolve) => {
       try {
         const r = d.transaction('analysis').objectStore('analysis').get(id);
-        r.onsuccess = () => resolve(r.result && (r.result.analysisVersion === ANALYSIS_VERSION || r.result.analysisVersion === APPLE_VERSION || keptV1(r.result) || keptApple2(r.result)) ? r.result : null);
+        r.onsuccess = () => resolve(r.result && (versionOf(r.result) === ANALYSIS_VERSION || versionOf(r.result) === APPLE_VERSION || keptV1(r.result) || keptApple2(r.result)) ? r.result : null);
         r.onerror = () => resolve(null);
       } catch { resolve(null); }
     });
@@ -106,7 +108,7 @@
     return out;
   }
 
-  // Where the music ends (the phone player, audio_analysis.cpp contentEnd): RMS
+  // Where the music ends: RMS
   // in 0.25 s windows; a trailing run under the silence level of 0.35 s or
   // more ends it where that run starts; otherwise it is the end of the last
   // 1.5 s block that is still mostly playing. Used by Automix version 2, so
@@ -150,7 +152,7 @@
     }
     return y;
   }
-  // A band (two high-passes, two low-passes, as v2's band()).
+  // A band (two high-passes, two low-passes).
   const band = (x, lo, hi, r) => biquad(biquad(biquad(biquad(x, 'hp', lo, r), 'hp', lo, r), 'lp', hi, r), 'lp', hi, r);
   // The song low-passed under 400 Hz, then every 16th sample (2756 Hz at 44.1 kHz).
   function lowCopy(mono, sr) {
@@ -195,7 +197,7 @@
   // Pitch classes: every 0.5 s a 16384-point
   // spectrum (2.7 Hz bins); each peak from 65 Hz to 2.1 kHz over twice the
   // frame's median, parabolic on log magnitude, adds its square root to its
-  // two nearest pitch classes. chromaCurve (evidence.rs chroma_curve): each
+  // two nearest pitch classes. chromaCurve: each
   // frame summed to 1, with its weight against the song's median frame (drum
   // frames weigh little). chroma: the whole song's profile, summed to 1.
   // Automix v2's key checks read them. null: silent or too short.
@@ -270,7 +272,7 @@
   }
   // Loudness every 100 ms (ITU BS.1770, which EBU R128 uses): the song
   // K-weighted (a high shelf, then a high-pass), its mean square in dB.
-  // Automix v2 reads a region's gated loudness from it (v2's loudness trim).
+  // Automix v2 reads a region's gated loudness from it (the loudness trim).
   const LOUDNESS_STEP = 0.1;
   function kStage(x, b0, b1, b2, a1, a2) {
     const y = new Float32Array(x.length);
@@ -305,7 +307,7 @@
   }
 
   const ANALYSIS_MAX_SEC = 900;
-  // the third app analyzer.ts analyzeOne, from the song's compressed bytes.
+  // One song, from the song's compressed bytes.
   // apple: { id, durationSec, attrs } from bg-apple-analysis.js, or null (the models only)
   async function analyzeSong(id, fileKey, bytes, musicVideo, apple) {
     const decodeCtx = new OfflineAudioContext({ numberOfChannels: 2, length: 1, sampleRate: ANALYSIS_SR });

@@ -1,7 +1,7 @@
 /* Vivimusic Web+ — addons/pick.js (background script; node for tests)
  *
  * Which of an addon's search rows to open for a YouTube Music song: our rules
- * (spec/addons/protocol.md §3 and §7) on top of the third app's TrackMatcher
+ * (spec/addons/protocol.md §3 and §7) on top of track-matcher.js
  * (addons/track-matcher.js).
  *
  *   rowOf(raw)                    an addon's row, its fields read leniently

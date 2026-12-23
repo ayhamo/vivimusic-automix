@@ -1,14 +1,55 @@
 # Third-party notices: Vivimusic Web+ additions
 
-Components that this fork bundles on top of upstream's. Upstream's own list is in
-`THIRD_PARTY_NOTICES.md`, which is kept exactly as upstream ships it so merges stay clean.
+This fork is AGPL-3.0 as a whole (`LICENSE`). Upstream's own list of components is in
+`THIRD_PARTY_NOTICES.md`, kept exactly as upstream ships it so merges stay clean. The parts below
+were added in this fork and keep their own licences.
+
+## Bundled files
 
 | Component | Where | License | Copyright / source |
 |---|---|---|---|
-| signalsmith-stretch v1.3.2 | `src/vendor/signalsmith-stretch.js` (modified: copy-loop fix for multi-buffer loads, marked in the file) | MIT | © Geraint Luff / Signalsmith Audio — https://github.com/Signalsmith-Audio/signalsmith-stretch |
-| open-unmix `umxhq` vocals model (int8 ONNX) | `src/vendor/automix/vocals_umxhq_int8.onnx` | MIT | © Inria / sigsep — https://github.com/sigsep/open-unmix-pytorch |
-| Beat This! (`final0`, int8 ONNX) | `src/vendor/automix/beat_this_final0_q8.onnx` | MIT | © CP JKU — https://github.com/CPJKU/beat_this |
-| ONNX Runtime Web (WASM) | `src/vendor/automix/ort-wasm-simd-threaded.wasm` | MIT | © Microsoft — https://github.com/microsoft/onnxruntime |
-| Essentia.js (in the third app's analysis worker) | `src/vendor/automix/analysis.worker.js` (modified: five embind functions replaced by non-eval equivalents) | AGPL-3.0 | © Music Technology Group, UPF — https://github.com/MTG/essentia.js |
-| AutoMix (heydavidf), via the web player's automix | `src/automix/*` (ported and changed) | AGPL-3.0 | https://github.com/heydavidf/automix,  |
-| The third app's TrackMatcher (`web/app/src/data/match/trackMatcher.ts` at a2d886e6) | `src/addons/track-matcher.js` (types stripped; a mashup rule added, marked in the file) | GPL-3.0 | © the third app authors —  |
+| Signalsmith Stretch v1.3.2 | `src/vendor/signalsmith-stretch.js` (modified: a copy-loop fix for multi-buffer loads, marked in the file) | MIT | © 2022 Geraint Luff / Signalsmith Audio Ltd. https://github.com/Signalsmith-Audio/signalsmith-stretch |
+| Open-Unmix `umxhq` vocals model | `src/vendor/automix/vocals_umxhq_int8.onnx` (int8 ONNX) | MIT | © 2019 Inria (Fabian-Robert Stöter, Antoine Liutkus). https://github.com/sigsep/open-unmix-pytorch |
+| Beat This! `final0` model | `src/vendor/automix/beat_this_final0_q8.onnx` (int8 ONNX) | MIT | © 2024 Institute of Computational Perception, JKU Linz, Austria. https://github.com/CPJKU/beat_this |
+| ONNX Runtime Web 1.30.0 | `src/vendor/automix/ort-wasm-simd-threaded.wasm`, and its JavaScript in `analysis.worker.js` | MIT | © Microsoft Corporation. https://github.com/microsoft/onnxruntime |
+| Essentia.js 0.1.3 | in `src/vendor/automix/analysis.worker.js` (modified: five embind functions replaced by equivalents without `Function()`) | AGPL-3.0 | © Music Technology Group, Universitat Pompeu Fabra. https://github.com/MTG/essentia.js |
+
+`analysis.worker.js` is built from `worker-src/` in the repository, which also has the build note.
+
+## Code this fork builds on
+
+| Project | Used for | License | Source |
+|---|---|---|---|
+| AutoMix, © 2026 David Finnegan (heydavidf) | the base of Automix: `src/automix/*`, `worker-src/*` (ported and changed) | AGPL-3.0 | https://github.com/heydavidf/automix |
+| Metrolist | Spotify canvas lookup, canvas settings, Apple artist images, lyrics timing and duet sides (ported and changed): `src/plus/*` | GPL-3.0 | https://github.com/MetrolistGroup/Metrolist |
+
+Parts are based on Prism, GPL-3.0: https://github.com/Yigder/Prism
+
+## Licence texts
+
+AGPL-3.0 is in `LICENSE`, GPL-3.0 in `LICENSE-GPL-3.0`. The MIT License, for each of these notices:
+
+```
+Copyright (c) 2022 Geraint Luff / Signalsmith Audio Ltd.
+Copyright (c) 2019 Inria (Fabian-Robert Stöter, Antoine Liutkus)
+Copyright (c) 2024 Institute of Computational Perception, JKU Linz, Austria
+Copyright (c) Microsoft Corporation
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

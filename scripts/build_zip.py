@@ -21,7 +21,7 @@ import zipfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ZIP_FIREFOX = 'vivimusic-automix-firefox.zip'
 ZIP_CHROMIUM = 'vivimusic-automix-edge-chrome.zip'
-SHIP_FILES = ['manifest.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'NOTICES-PLUS.md', 'readme.md']
+SHIP_FILES = ['manifest.json', 'LICENSE', 'LICENSE-GPL-3.0', 'THIRD_PARTY_NOTICES.md', 'NOTICES-PLUS.md', 'readme.md']
 SHIP_DIRS = ['src', 'icons']
 SKIP_DIRS = {'__pycache__'}
 

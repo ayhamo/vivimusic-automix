@@ -1,0 +1,76 @@
+// The analysis worker's source (worker-src/) against the worker the extension ships
+// (src/vendor/automix/analysis.worker.js): both analyse the same synthetic songs and must answer the
+// same to the last digit. The source runs on the shipped file's own copies of essentia.js and ONNX
+// Runtime, so nothing is installed.  node scripts/worker_source_tests.mjs   (Node 23.6+)
+import { registerHooks } from 'node:module';
+import { fork } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { analyse } from './analysis_worker.mjs';
+
+const VENDOR = new URL('../src/vendor/automix/analysis.worker.js', import.meta.url);
+const SRC = new URL('../worker-src/', import.meta.url).href;
+const PACKAGES = {
+  'essentia.js/dist/essentia-wasm.es.js': 'export { EssentiaWASM } from "shipped:libs";',
+  'essentia.js/dist/essentia.js-core.es.js': 'export { Essentia as default } from "shipped:libs";',
+  'onnxruntime-web/wasm': 'export { InferenceSession, Tensor, env } from "shipped:libs";',
+};
+registerHooks({
+  resolve(spec, ctx, next) {
+    if (PACKAGES[spec]) return { url: 'package:' + spec, shortCircuit: true };
+    if (spec === 'shipped:libs') return { url: spec, shortCircuit: true };
+    if (spec.startsWith('./') && ctx.parentURL?.startsWith(SRC)) return next(spec + '.ts', ctx);
+    return next(spec, ctx);
+  },
+  load(url, ctx, next) {
+    if (url.startsWith('package:')) return { format: 'module', source: PACKAGES[url.slice(8)], shortCircuit: true };
+    // the names the bundler gave the two libraries' exports
+    if (url === 'shipped:libs') return { format: 'module', source: readFileSync(VENDOR, 'utf8') + '\nexport { r as EssentiaWASM, si as Essentia, ha as InferenceSession, ia as Tensor, Y as env };\n', shortCircuit: true };
+    return next(url, ctx);
+  },
+});
+
+const SR = 44100;
+function song(sec, bpm, { from = 0, to = sec, tone = 110 } = {}) {
+  let seed = 7;
+  const noise = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x3fffffff) - 1;
+  const left = new Float32Array(sec * SR), right = new Float32Array(sec * SR), beat = 60 / bpm;
+  for (let i = 0; i < left.length; i++) {
+    const t = i / SR, k = Math.floor(t / beat), p = t - k * beat, on = t >= from && t < to;
+    const kick = on ? Math.exp(-p * 18) * Math.sin(2 * Math.PI * (50 * p + 6 * (1 - Math.exp(-p * 30)))) * (k % 4 ? 0.55 : 0.8) : 0;
+    const hatAt = p - beat / 2, hat = on && hatAt > 0 ? Math.exp(-hatAt * 90) * noise() * 0.2 : 0;
+    const pad = 0.12 * (Math.sin(2 * Math.PI * tone * t) + Math.sin(2 * Math.PI * tone * 1.2 * t) + Math.sin(2 * Math.PI * tone * 1.5 * t));
+    left[i] = kick + hat + pad; right[i] = kick - hat + pad * 0.8;
+  }
+  const mono22 = new Float32Array(Math.floor(left.length / 2));
+  for (let i = 0; i < mono22.length; i++) mono22[i] = (left[2 * i] + right[2 * i] + left[2 * i + 1] + right[2 * i + 1]) / 4;
+  return [left, right, mono22];
+}
+const SONGS = {
+  'steady, 124 BPM': [70, 124],
+  'a beatless last minute, so the window before it is read': [180, 118, { to: 119, tone: 146.8 }],
+};
+
+// each side in a process of its own, at the same time
+const side = process.argv[2];
+if (side) {
+  const out = {};
+  for (const k in SONGS) out[k] = await analyse(k, ...song(...SONGS[k]), side === 'source' ? SRC + 'analysis.worker.ts' : undefined);
+  process.send(out, () => process.exit(0));
+} else {
+  const run = (s) => new Promise((resolve, reject) => {
+    const c = fork(fileURLToPath(import.meta.url), [s]);
+    c.on('message', resolve); c.on('exit', (code) => reject(new Error(`${s}: exit ${code}`)));
+  });
+  const [shipped, source] = await Promise.all([run('shipped'), run('source')]);
+  let bad = 0;
+  for (const k in SONGS) {
+    const x = shipped[k], a = JSON.stringify(x), b = JSON.stringify(source[k]);
+    // the models and essentia must really have answered, or two empty results would pass
+    const full = x.headBeats?.beats.length > 50 && x.tailBeats && x.vocals.length > 1 && x.keyName;
+    if (a !== b || !full) bad++;
+    console.log(`${a === b && full ? 'ok  ' : 'FAIL'} ${k}: ${x.bpm?.toFixed(2)} BPM, ${x.headBeats?.beats.length ?? 0} + ${x.tailBeats?.beats.length ?? 0} beats, ${x.vocals.length} vocal windows, ${a.length} characters${a === b ? ' equal' : ' DIFFERENT'}`);
+  }
+  console.log(bad ? `${bad} failed` : 'the source and the shipped worker agree');
+  process.exit(bad ? 1 : 0);
+}

@@ -1,12 +1,12 @@
 /* VIVIMUSIC WEB — automix-overview.js
  *
- * The Automix overview (the third app's MixViewPopup, with Spotify Mix's
+ * The Automix overview (with Spotify Mix's
  * per-transition choices): the coming mix, or the one playing, drawn on its
  * own clock. Each song gets a 3-band waveform (low under 200 Hz, mid to
  * 2.5 kHz, high above), dimmed where it is not heard; the mix is a lighter
  * box with its beat grid (bars brighter) and each song's lanes (editor.md §14).
  *
- * Beyond the third app, the transition editor (spec/automix/editor.md): a preset
+ * Also here: the transition editor (spec/automix/editor.md): a preset
  * or custom lanes, beat match, a length (Auto, 2 to 32 bars) and the window
  * (each song dragged under the mix, onto its beats, free with Shift, nudged in 10 ms) can
  * be set for each pair of songs, kept (or locked) for the next time the pair
