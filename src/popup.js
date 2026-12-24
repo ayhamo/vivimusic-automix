@@ -136,7 +136,7 @@
     musixmatch: true,
     unison: true,
     binilyrics: true,
-    spotify: true,
+    spotify: false, // vivi+
   };
   Object.assign(DEFAULT_PROVIDERS, window.viviPlusPopup?.providers); // Vivimusic Web+
   const PROVIDER_KEYS = Object.keys(DEFAULT_PROVIDERS);
@@ -180,14 +180,14 @@
   };
 
   chrome.storage.local.get(
-    { enabled: true, themeEnabled: true, imageOnlyMode: false, kawarpEnabled: false, eqEnabled: false, crossfadeEnabled: false, crossfadeSeconds: 6, lyricsEnabled: true, autoSwitchLyrics: true, sponsorBlockEnabled: true, lyricsShowForVideos: false, dancerOnNotFound: true, dancerForVideos: true, lyricsAlign: 'center', lyricsAnimationStyle: 'apple', lyricsFont: 'default', lyricsRoman: 'off', lyricsRomanJa: true, lyricsRomanLangs: null, lyricsProviders: DEFAULT_PROVIDERS, ...KAWARP_DEFAULTS },
+    { enabled: true, themeEnabled: true, imageOnlyMode: false, kawarpEnabled: false, eqEnabled: false, crossfadeEnabled: true, crossfadeSeconds: 6, lyricsEnabled: true, autoSwitchLyrics: true, sponsorBlockEnabled: true, lyricsShowForVideos: false, dancerOnNotFound: true, dancerForVideos: true, lyricsAlign: 'center', lyricsAnimationStyle: 'apple', lyricsFont: 'default', lyricsRoman: 'off', lyricsRomanJa: true, lyricsRomanLangs: null, lyricsProviders: DEFAULT_PROVIDERS, ...KAWARP_DEFAULTS },
     ({ enabled, themeEnabled, imageOnlyMode, kawarpEnabled, eqEnabled, crossfadeEnabled, crossfadeSeconds, lyricsEnabled, autoSwitchLyrics, sponsorBlockEnabled, lyricsShowForVideos, dancerOnNotFound, dancerForVideos, lyricsAlign, lyricsAnimationStyle, lyricsFont, lyricsRoman, lyricsRomanJa, lyricsRomanLangs, lyricsProviders,
        kawarpPauseWhenInactive, kawarpOpacity, kawarpWarpIntensity, kawarpBlurPasses, kawarpSaturation, kawarpBrightness, kawarpDithering, kawarpAnimationSpeed, kawarpTransitionDuration }) => {
       enableToggle.checked = enabled;
       imageOnlyToggle.checked = imageOnlyMode;
       kawarpToggle.checked = kawarpEnabled;
       eqToggle.checked = eqEnabled;
-      paintCrossfade(crossfadeEnabled === true, crossfadeSeconds);
+      paintCrossfade(crossfadeEnabled !== false, crossfadeSeconds);
       themeToggle.checked  = themeEnabled;
       lyricsToggle.checked = lyricsEnabled;
       autoSwitchToggle.checked = autoSwitchLyrics;
@@ -298,7 +298,7 @@
   });
 
   chrome.storage.local.get(
-    { lyricsPriorityEnabled: true, lyricsPriorityOrder: ['lrcred', 'unison', 'betterlyrics'], lyricsPriorityWaitEnabled: true }, // vivi+ the user's order
+    { lyricsPriorityEnabled: true, lyricsPriorityOrder: ['lrcred', 'betterlyrics', 'unison'], lyricsPriorityWaitEnabled: true }, // vivi+ the user's order
     ({ lyricsPriorityEnabled, lyricsPriorityOrder, lyricsPriorityWaitEnabled }) => {
       priorityEnabledToggle.checked = lyricsPriorityEnabled;
       priorityList.classList.toggle('open', lyricsPriorityEnabled);

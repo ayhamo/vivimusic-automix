@@ -84,14 +84,14 @@
 
   try {
     chrome.storage.local.get({
-      crossfadeEnabled: false,
+      crossfadeEnabled: true,
       crossfadeSeconds: 6,
       crossfadeManualSkip: true,
       crossfadeAutoAdvance: true,
       resourceSaverEnabled: false,
       automixStreamDeck: false
     }, (r) => {
-      userOn = r.crossfadeEnabled === true;
+      userOn = r.crossfadeEnabled !== false;
       userSecs = Number(r.crossfadeSeconds) || 6;
       userManualSkip = r.crossfadeManualSkip !== false;
       userAutoAdvance = r.crossfadeAutoAdvance !== false;
@@ -101,7 +101,7 @@
     });
     chrome.storage.onChanged.addListener((ch, area) => {
       if (area !== 'local') return;
-      if ('crossfadeEnabled' in ch) userOn = ch.crossfadeEnabled.newValue === true;
+      if ('crossfadeEnabled' in ch) userOn = ch.crossfadeEnabled.newValue !== false;
       if ('crossfadeSeconds' in ch) userSecs = Number(ch.crossfadeSeconds.newValue) || 6;
       if ('crossfadeManualSkip' in ch) userManualSkip = ch.crossfadeManualSkip.newValue !== false;
       if ('crossfadeAutoAdvance' in ch) userAutoAdvance = ch.crossfadeAutoAdvance.newValue !== false;

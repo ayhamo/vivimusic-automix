@@ -126,7 +126,7 @@ This extension is **not published on the Chrome Web Store**. It's distributed as
 - 💿 **Vinyl Disc Artwork** — Show the player artwork as a rotating record. The tonearm parks when playback pauses and returns when it resumes. (Turning this on switches off Apple Music artwork and Spotify Canvas.)
 - 🖥️ **Full Screen Mode** — A reCover-style fullscreen player: the album art fills the whole screen height on the left and fades into the synced lyrics on the right, with no tabs or side lists in the way. Videos play as a normal full-screen landscape video. The player bar keeps the theme's glass blur and can auto-hide, returning when you move the mouse to the bottom of the screen. It is always on and cannot be turned off. Nothing outside fullscreen is changed.
 - 🏷️ **Icons-only Player Tabs** — Replace the Up next / Lyrics / Comments / Related labels with icons; the active tab glows.
-- 🎶 **Crossfade (Beta)** — Blend the end of one song into the start of the next instead of a hard cut. Choose a length from 1 to 12 seconds in the **Audio playback** card. It is off by default, uses smooth equal-power fades, and is automatically skipped for ads, repeat-one and very short tracks.
+- 🎶 **Crossfade (Beta)** — Blend the end of one song into the start of the next instead of a hard cut. Choose a length from 1 to 12 seconds in the **Audio playback** card. It is on by default with **Automix**, uses smooth equal-power fades, and is automatically skipped for ads, repeat-one and very short tracks.
 - 🎚️ **Built-in Equalizer** — A toggleable 3-band equalizer (low / mid / high) with a room-reverb send and one-click presets (Bass Boost, Clear Vocals, Empty Room), available from the full player screen.
 - 🎤 **Synced Lyrics** — Syllable-synced lyrics when available, then word-synced, then line-synced, then plain lyrics. Pulled from multiple providers so you almost always get *something*.
 - 🔀 **Multiple Lyrics Providers** — Toggle individual sources on or off:
@@ -230,7 +230,7 @@ All settings live in the extension popup (click the ViviMusic Xten icon in your 
 | **Image-only mode** | Shows static artwork instead of the animated looping Canvas video (less data and CPU). |
 | **Fluid Background (Kawarp)** | Enables the animated warp effect, with an expandable panel of fine-tuning sliders: opacity, warp intensity, blur passes, saturation, brightness, dithering, animation speed, transition duration, plus a "pause when inactive" toggle and a **Reset to defaults** button. |
 | **Audio playback → Equalizer** | Shows or hides the floating equalizer button on the full player screen. |
-| **Audio playback → Crossfade (Beta)** | Turns the blend between songs on or off (off by default). A **Crossfade length** slider sets it from 1 to 12 seconds. It needs a little normal playback before the end of a song to prepare, so if you drag the seek bar, avoid landing within the last minute of a song. |
+| **Audio playback → Crossfade (Beta)** | Turns the blend between songs on or off (on by default). A **Crossfade length** slider sets it from 1 to 12 seconds. It needs a little normal playback before the end of a song to prepare, so if you drag the seek bar, avoid landing within the last minute of a song. |
 | **Synced Lyrics** | Turns the custom lyrics panel on or off. |
 | **Auto-open Lyrics tab** | Automatically switches to the Lyrics tab when a new track starts. |
 | **Romanization** | Off, Romanized only, or Original + romanized. |

@@ -62,10 +62,14 @@
     for (const k of Object.keys(middle)) if (!(k in obj)) obj[k] = middle[k];
   }
 
+  // Between equally synced lyrics the provider named first here wins
+  const ORDER = ['lrcred', 'betterlyrics', 'unison', 'paxsenix', 'lyricsplus', 'binilyrics', 'musixmatch', 'lrclib', 'simpmusic', 'genius'];
+  const place = (key) => (ORDER.includes(key) ? ORDER.indexOf(key) : ORDER.length);
+
   function extendKeys(defaults, settings, priorityKeys) {
     // { lyricsplus, ...upstream, paxsenix, genius, spotify }
     for (const obj of [defaults, settings]) {
-      insertKeys(obj, { lyricsplus: true }, 'spotify', { paxsenix: true, genius: true, simpmusic: true, ytmusic: true, ytcaptions: true });
+      insertKeys(obj, { lyricsplus: true }, 'spotify', { paxsenix: true, genius: true, simpmusic: true, ytmusic: true, ytcaptions: false });
     }
     // ['lyricsplus', ..., 'betterlyrics', 'paxsenix', ...]
     priorityKeys.unshift('lyricsplus');
@@ -360,5 +364,5 @@
     } catch { return {}; }
   }
 
-  plus.lyrics = { extendKeys, cleanTrack, addProviders, fallback, bind, cleanTitleForLyrics, cleanArtistForLyrics, agentOf, pickSimpMusic, decodeEntities };
+  plus.lyrics = { extendKeys, place, cleanTrack, addProviders, fallback, bind, cleanTitleForLyrics, cleanArtistForLyrics, agentOf, pickSimpMusic, decodeEntities };
 })();

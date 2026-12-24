@@ -39,7 +39,7 @@
     musixmatch: true,
     unison: true,
     binilyrics: true,
-    spotify: true,
+    spotify: false, // vivi+
   };
   let providerSettings = { ...DEFAULT_PROVIDERS };
 
@@ -74,8 +74,8 @@
   const sanitizeOrder = (arr) => mapLegacyOrder(arr)
     .filter((k, i, a) => PRIORITY_ELIGIBLE_KEYS.includes(k) && a.indexOf(k) === i)
     .slice(0, 3);
-  // Defaults: lrc.red first, then Better Lyrics Unison, then Better Lyrics (vivi+).
-  const DEFAULT_PRIORITY_ORDER = ['lrcred', 'unison', 'betterlyrics']; // vivi+ the user's order (2026-11-24)
+  // Defaults: lrc.red first, then Better Lyrics, then Better Lyrics Unison (vivi+).
+  const DEFAULT_PRIORITY_ORDER = ['lrcred', 'betterlyrics', 'unison']; // vivi+ the user's order
   let priorityEnabled = true;
   let priorityOrder = DEFAULT_PRIORITY_ORDER.slice();
   // When true, a lower-priority reply waits up to PRIORITY_WAIT_MS to see if
@@ -491,10 +491,12 @@
 
   // syllable > word > line > plain
   const MODE_RANK = { syllable: 4, word: 3, line: 2, plain: 1 };
+    const placeOf = (r) => window.__viviPlus?.lyrics?.place(window.__viviLyrics.providerKeyForName(r.provider)) ?? 0; // vivi+ hook
     function better(a, b) {
     if (!a) return b;
     if (!b) return a;
-    return (MODE_RANK[b.mode] || 0) > (MODE_RANK[a.mode] || 0) ? b : a;
+    const more = (MODE_RANK[b.mode] || 0) - (MODE_RANK[a.mode] || 0);
+    return more > 0 || (more === 0 && placeOf(b) < placeOf(a)) ? b : a; // vivi+ (equal sync: the providers' own order)
   }
 
   // Timed-sync sanity check — guards against a provider (search-based
@@ -964,8 +966,8 @@
   function upgradeResult(current, jobs, orderedKeys, windowMs) {
     return new Promise((resolve) => {
       let best = current;
-      const keyOf = (r) => providerKeyForName(r && r.provider);
-      const prioOf = (k) => (orderedKeys.includes(k) ? orderedKeys.indexOf(k) : 99);
+      const keyOf = (r) => window.__viviLyrics.providerKeyForName(r && r.provider); // vivi+ (knows our providers too)
+      const prioOf = (k) => (orderedKeys.includes(k) ? orderedKeys.indexOf(k) : 99 + (window.__viviPlus?.lyrics?.place(k) ?? 0)); // vivi+ hook
       let bestPrio = prioOf(keyOf(current));
       let remaining = jobs.length;
       let done = false;

@@ -255,7 +255,7 @@ async function checkForUpdate() {
 // Respects existing choices: a user's own order is kept, with lrc.red just
 // slotted in at the top; priority is only switched on for users who never
 // configured an order.
-const DEFAULT_PRIORITY_ORDER = ['lrcred', 'unison', 'betterlyrics']; // vivi+ the user's order (2026-11-24)
+const DEFAULT_PRIORITY_ORDER = ['lrcred', 'betterlyrics', 'unison']; // vivi+ the user's order
 async function migrateLyricsDefaults() {
   // "Show lyrics for video songs" now defaults to off — applied once.
   const v = await chrome.storage.local.get({ vivi_video_lyrics_default_off: false });

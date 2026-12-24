@@ -8,8 +8,8 @@
 
   // ── What upstream's scripts read from us ──
   window.viviPlusPopup = {
-    // popup.js: extra lyrics providers (on by default) and their priority labels
-    providers: { lyricsplus: true, paxsenix: true, genius: true, simpmusic: true, ytmusic: true, ytcaptions: true },
+    // popup.js: extra lyrics providers (their defaults) and their priority labels
+    providers: { lyricsplus: true, paxsenix: true, genius: true, simpmusic: true, ytmusic: true, ytcaptions: false },
     priorityLabels: { paxsenix: 'Paxsenix (Apple Music)', lyricsplus: 'LyricsPlus (Syllable / Word)' },
     // popup.js: where the update button leads (upstream's points at its own AMO listing)
     updatePage: 'https://github.com/ayhamo/vivimusic-automix/releases/latest',
@@ -244,9 +244,14 @@
       </div>
       <div class="provider-row">
         <span class="pname">YouTube captions<small>Last resort</small></span><span class="lvls"><i class="lvl lvl-line">LINE</i></span>
-        <label class="switch small"><input type="checkbox" id="prov-ytcaptions" checked/><span class="slider"></span></label>
+        <label class="switch small"><input type="checkbox" id="prov-ytcaptions"/><span class="slider"></span></label>
       </div>
 `, document.getElementById('prov-lrclib')?.closest('.provider-row'), 'afterend');
+  // the rows in the order that decides between equally synced lyrics (lyrics-plus.js ORDER)
+  for (const k of ['lrcred', 'betterlyrics', 'unison', 'paxsenix', 'lyricsplus', 'binilyrics', 'musixmatch', 'lrclib', 'simpmusic', 'genius', 'ytmusic', 'ytcaptions', 'spotify']) {
+    const row = document.getElementById('prov-' + k)?.closest('.provider-row');
+    row?.parentElement.append(row);
+  }
 
   // Spotify Canvas: where it plays, and its blur
   place(`    <div class="row" style="margin-top:10px;">
