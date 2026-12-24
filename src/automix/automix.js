@@ -1513,21 +1513,37 @@
       // muffle: the playing song keeps its level while a low-pass
       // closes over it, the next fades in over the bars before the bass swap and
       // takes the bass on it; the muffled song is gone two beats later
-      const B = effBars * 4, at = swap?.at ?? 0.5;
+      const B = effBars * 4;
+      const inAt = (f) => mixIn + f * outSpan * inPerOut;
+      const swapsSingers = (f) => (voiceRisk(cur, mixOut + f * outSpan - 0.5, mixOut + f * outSpan + 0.5, sung.out) ?? 0) >= 0.5
+        && (voiceRisk(next, inAt(f) - 0.5, inAt(f) + 0.5, sung.in) ?? 0) >= 0.7;
+      // both sing at the swap: it moves to the bar nearest the middle where they don't (versions.md "The muffle's swap")
+      const usual = swap?.at ?? 0.5;
+      let at = usual, clear = !swapsSingers(usual);
+      for (let d = 0; !clear && d <= effBars / 2; d++) {   // d: half bars from the middle, the earlier bar first
+        for (const b of [(effBars - d) / 2, (effBars + d) / 2]) {
+          const f = b / effBars;
+          if (Number.isInteger(b) && f >= 0.25 && f <= 0.75 && !swapsSingers(f)) { at = f; clear = true; break; }
+        }
+      }
       const leadBeats = Math.min(MUFFLE_LEAD_BEATS, Math.round(at * B));
       const lead = leadBeats / B;
-      const inAt = (f) => mixIn + f * outSpan * inPerOut;
       const body = bassMean(cur, mixOut, mixOut + at * outSpan);
-      const swapsSingers = (voiceRisk(cur, mixOut + at * outSpan - 0.5, mixOut + at * outSpan + 0.5, sung.out) ?? 0) >= 0.5
-        && (voiceRisk(next, inAt(at) - 0.5, inAt(at) + 0.5, sung.in) ?? 0) >= 0.7;
-      if (avoid !== 'muffle' && !introShort && leadBeats >= MUFFLE_MIN_LEAD_BEATS && at + MUFFLE_EXIT_BEATS / B <= 1 + 1e-6
-        && (body == null || body >= MUFFLE_MIN_BODY) && inAt(at - lead) >= MUFFLE_MIN_OPENING_SEC && !swapsSingers) {
-        shape = 'muffle'; muffleLead = lead;
-        shapeWhy = `${why}: a muffle (the playing song closes behind a low-pass)`;
-      } else {
+      const fits = avoid !== 'muffle' && !introShort && leadBeats >= MUFFLE_MIN_LEAD_BEATS && at + MUFFLE_EXIT_BEATS / B <= 1 + 1e-6
+        && (body == null || body >= MUFFLE_MIN_BODY) && inAt(at - lead) >= MUFFLE_MIN_OPENING_SEC;
+      if (!fits || !clear) {
         // v2's last reach (V2_LAST_REACH_SEC): a drop-in up to 24 s back, then an echo out
-        const far = dropIn(Math.floor(MAX_DISCARD_SEC / fromGrid.barSec) + 1, V2_LAST_REACH_SEC);
-        return far ?? echoOrHandoff(cur, next, fromGrid, toGrid, pos, earliest, `${why} and no drop-in or muffle fits`);
+        const far = dropIn(Math.floor(MAX_DISCARD_SEC / fromGrid.barSec) + 1, V2_LAST_REACH_SEC)
+          ?? echoOrHandoff(cur, next, fromGrid, toGrid, pos, earliest, `${why} and no drop-in or muffle fits`);
+        // both sing on every bar: the muffle after all, before a straight hand-over
+        if (!fits || !far.handoff) return far;
+      }
+      shape = 'muffle'; muffleLead = lead;
+      shapeWhy = `${why}: a muffle (${clear ? 'the playing song closes behind a low-pass' : 'the last resort: both sing on every bar'})`;
+      if (swap && at !== usual) {
+        const by = Math.round((at - usual) * effBars);
+        swap.at = at;
+        swap.moved = `off a bar both sing on, ${by > 0 ? '+' : ''}${by} bar${Math.abs(by) === 1 ? '' : 's'}`;
       }
     }
 
