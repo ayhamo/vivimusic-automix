@@ -1370,9 +1370,11 @@
     const clashing = !!keyClash, theirs = pick?.preset === 'custom' || !!(pick?.window?.out || pick?.window?.in);
     const setBars = pinnedBars || (barsSetting === 'auto' ? null : barsSetting) || (forced ? plainBars(cur, next, fromGrid, toGrid, clashing, true) : null);
     const longest = Math.min(SPOT_MAX_SEC, next.durationSec * MAX_NEXT_SHARE);
-    const lengths = setBars ? [Math.min(setBars, mostBars)] : SPOT_BARS.filter((b) => b <= mostBars && b * fromGrid.barSec <= longest);
+    // (Auto's 16 bars: never two keys that clash, nor two songs changing speed, for that long)
+    const lengths = setBars ? [Math.min(setBars, mostBars)]
+      : SPOT_BARS.filter((b) => b <= mostBars && b * fromGrid.barSec <= longest && (b < 16 || !(clashing || glideQ)));
     const searched = !theirs && hasCurves(cur) && hasCurves(next);
-    const spot = searched ? bestSpot(cur, next, fromGrid, toGrid, inPerOut, first, lengths, clashing || contrast >= V2_SUB_BASS_VETO) : null;
+    const spot = searched ? bestSpot(cur, next, fromGrid, toGrid, inPerOut, first, lengths, !!setBars, clashing || contrast >= V2_SUB_BASS_VETO) : null;
     const bars = spot?.bars ?? Math.min(setBars ?? (searched ? plainBars(cur, next, fromGrid, toGrid, clashing, false) : 4), mostBars);
     const outSpan = bars * fromGrid.barSec;        // the playing song's seconds the blend covers
     const glide = glideQ ? glideSteps(glideQ, bars * 4, fromGrid.beatSec) : null;
@@ -1951,18 +1953,18 @@
     const fits = (b) => b <= want && b * g.barSec <= Math.min(2 * want, next.durationSec * MAX_NEXT_SHARE) + 1e-6;
     return SPOT_BARS.find(fits) ?? 4;
   }
-  function bestSpot(cur, next, g, tg, inPerOut, lo, lengths, short) {
+  function bestSpot(cur, next, g, tg, inPerOut, lo, lengths, set, short) {
     const sung = { out: lyricSpans(cur), in: lyricSpans(next) };
     const read = [next.loudnessCurve, cur.vocals, next.vocals, sung.out, sung.in, cur.durationSec, cur.contentEndSec,
-      g.downbeatSec, g.barSec, tg.downbeatSec, tg.barSec, inPerOut, short, lengths.join()];
+      g.downbeatSec, g.barSec, tg.downbeatSec, tg.barSec, inPerOut, short, set, lengths.join()];
     let m = spotMemo.get(cur.loudnessCurve);
     if (!m || read.some((x, i) => x !== m.read[i])) {
-      m = { read, spots: blendSpots(cur, next, g, tg, inPerOut, lengths, short, sung) };
+      m = { read, spots: blendSpots(cur, next, g, tg, inPerOut, lengths, set, short, sung) };
       spotMemo.set(cur.loudnessCurve, m);
     }
     return m.spots.find((s) => s.mixOut >= lo - 1e-6) ?? null;
   }
-  function blendSpots(cur, next, g, tg, inPerOut, lengths, short, sung) {
+  function blendSpots(cur, next, g, tg, inPerOut, lengths, set, short, sung) {
     const level = usualLevel(cur), end = audibleEnd(cur, level);
     // both songs' voice (1 sung, 0 not, NaN unknown) and bass (1 there, 0 not) every SPOT_STEP_SEC
     const sample = (a, f) => Float32Array.from({ length: Math.ceil(a.durationSec / SPOT_STEP_SEC) }, (_, i) => f(a, i * SPOT_STEP_SEC));
@@ -1985,7 +1987,9 @@
       const entries = [[landing, 0.4], [start, 0.3], ...SPOT_SHIFT_BARS.flatMap((n) => [[landing + n * tg.barSec, 0], [start + Math.abs(n) * tg.barSec, 0]])]
         .filter(([t]) => t >= start - 1e-6 && t <= lastIn + 1e-6);
       const lastOut = downbeatAtOrBefore(g, Math.min(end + SPOT_PAST_SEC, cur.durationSec - 0.3) - span);
-      for (let mixOut = lastOut; mixOut >= cur.durationSec / 2 && end - mixOut - span <= SPOT_LOST_SEC; mixOut -= g.barSec) {
+      // in the last 30% of the song; a length set or picked that is too long for that starts as late as it fits
+      const late = cur.durationSec * 0.7, firstOut = set ? Math.max(cur.durationSec / 2, Math.min(late, lastOut)) : late;
+      for (let mixOut = lastOut; mixOut >= firstOut && end - mixOut - span <= SPOT_LOST_SEC; mixOut -= g.barSec) {
         const lost = Math.max(0, end - mixOut - span);
         const exit = (weight[bars] ?? 0) + 0.6 * change(mixOut) + 0.4 * change(mixOut + span)
           - 0.03 * Math.max(0, lost - 6) - 0.3 * (voiceRisk(cur, mixOut + span - 1.5, mixOut + span, sung.out) ?? 0);
@@ -2715,7 +2719,8 @@
     if (!(uA > 0 && uB > 0)) return null;
     const inSpan = D * (p.rate || 1), o = p.mixOutTrackTime, beat = g.beatSec;
     const drop = dropOf(next, tg, inSpan, uB);
-    if (!drop) return null;
+    // (a beat of its own under the roll: with none, the thinning song leaves a hole before the drop)
+    if (!drop || !(bassMean(next, drop.at - inSpan, drop.at) >= TOOL_BEAT)) return null;
     const sung = { out: lyricSpans(cur), in: lyricSpans(next) }, mixIn = drop.at - inSpan;
     const under = voiceRisk(next, mixIn, drop.at, sung.in);
     if (under != null && under >= TOOL_B_SUNG) return null;
