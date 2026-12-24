@@ -116,6 +116,24 @@ behaviour.flooded = { search: (u, send) => send(429, {}, { 'retry-after': '0.5' 
   check('429 three times: down', err, ['down', 'rate limited (429)']);
   check('429: two retries, three requests', hitsOf('flooded', 'search').length, 3);
 }
+// a long wait: failed at once, the addon left alone until it is over, and not a failure of its health
+let longWait = '30', n429long = 0;
+behaviour.longbusy = { search: (u, send) => (++n429long <= 1 ? send(429, {}, { 'retry-after': longWait }) : send(200, { tracks: [row('a')] })), stream: (u, send, id) => send(200, { url: fileUrl('longbusy', id), codec: 'flac' }) };
+for (const [name, value, free] of [['seconds', '30', 30], ['an HTTP date', new Date(3_000_000_000_000 + 40_000).toUTCString(), 40], ['an hour: 60 s at most', '3600', 60]]) {
+  let T = 3_000_000_000_000, slept = 0;
+  n429long = 0; longWait = value;
+  const c = C.create({ now: () => T, sleep: async (ms) => { slept += ms; T += ms; } });
+  const a = { base: base('longbusy') }, man = await c.manifest(a.base), n0 = hitsOf('longbusy', 'search').length, s0 = hitsOf('longbusy', 'stream').length;
+  const ask = (q) => c.search(a, song, q, man).then((r) => r.length, (e) => [e.kind, e.message]);
+  check(`429 for ${name}: fails at once`, [await ask('q'), slept], [['down', 'rate limited (429)'], 0]);
+  check(`429 for ${name}: not asked again meanwhile`, [await ask('q2'), hitsOf('longbusy', 'search').length - n0], [['limit', `rate limited, free in ${free} s`], 1]);
+  const f = await c.find(song, [a]);
+  check(`429 for ${name}: the look-ahead goes on, no fault`, [f.found.length, f.tried[0].why, c.healthFor(a.base)?.fails ?? 0], [0, `rate limited, free in ${free} s`, 0]);
+  check(`429 for ${name}: no /stream either`, [await c.stream(a, { id: 'a' }, man).then(() => 'ok', (e) => e.kind), hitsOf('longbusy', 'stream').length - s0], ['limit', 0]);
+  T += (free - 5) * 1000;
+  check(`429 for ${name}: the last seconds are waited out`, [await ask('q3'), slept], [1, 5000]);
+  check(`429 for ${name}: the unsent /stream is not counted`, await c.stream(a, { id: 'a' }, man).then((s) => s.codec, (e) => e.message), 'flac');
+}
 behaviour.e404 = { search: (u, send) => send(404, {}) };
 behaviour.e500 = { search: (u, send) => send(503, {}) };
 behaviour.e401 = { search: (u, send) => send(401, {}) };

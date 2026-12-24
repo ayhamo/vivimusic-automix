@@ -28,7 +28,8 @@
   const PROBE_TIMEOUT_MS = 4000;
   const TTL = { manifest: 10 * 60e3, search: 10 * 60e3, stream: 5 * 60e3 };
   const CACHE_MAX = 128;
-  const RETRIES_429 = 2;
+  // a 429: the wait the addon asked for (Retry-After, 60 s at most) is kept to; one over 8 s is not sat out here
+  const RETRIES_429 = 2, WAIT_429_MAX_MS = 60e3, SIT_OUT_MS = 8000;
   // health: this many failures in a row (not misses) put an addon to rest, 2 min doubling to 30 min
   const FAILS_TO_REST = 3, REST_MS = 2 * 60e3, REST_MAX_MS = 30 * 60e3;
   const ATMOS = /atmos|dolby|eac3[_-]?joc|ec-?3/i;
@@ -38,6 +39,13 @@
 
   const text = (v) => (v == null ? '' : String(v));
   const num = (v) => { const n = typeof v === 'number' ? v : parseFloat(v); return Number.isFinite(n) ? n : null; };
+  // Retry-After: seconds (may be fractional) or an HTTP date -> seconds from now, or null
+  const retryAfterOf = (v, t) => {
+    const s = text(v).trim();
+    if (/^\d+(\.\d+)?$/.test(s)) return Number(s);
+    const at = /[a-z]/i.test(s) ? Date.parse(s) : NaN;
+    return Number.isFinite(at) ? Math.max(0, (at - t) / 1000) : null;
+  };
   const redact = (u) => { try { const x = new URL(u); return x.host; } catch { return '(addon)'; } };
   // any URL inside a text (an error message, say) as its host: links hold tokens
   // A place a remote addon may not send the background (§1, §4: https only, never this machine). Checked on
@@ -200,6 +208,7 @@
     async function getJson(base, url, { manifest = false, retry429 = true } = {}) {
       for (let attempt = 0; ; attempt++) {
         const wait = (quietUntil.get(base) ?? 0) - now();
+        if (wait > SIT_OUT_MS) throw new AddonError('limit', `rate limited, free in ${Math.ceil(wait / 1000)} s`);
         if (wait > 0) await sleep(wait);
         let r, body = null;
         const ctl = new AbortController();
@@ -223,10 +232,11 @@
           throw new AddonError('down', ctl.signal.aborted ? 'timed out' : `network: ${e?.message || e}`);
         } finally { clearTimeout(timer); }
         if (r.status === 429) {
-          const ra = num(r.headers.get('retry-after'));
-          const ms = Math.min(8000, Math.max(500, ra != null ? ra * 1000 : 500 << attempt));
-          quietUntil.set(base, now() + ms);
-          if (!retry429 || attempt >= RETRIES_429) throw Object.assign(new AddonError('down', 'rate limited (429)', 429), { retryAfterSec: ra });
+          const ra = retryAfterOf(r.headers.get('retry-after'), now());
+          const ms = Math.min(WAIT_429_MAX_MS, Math.max(500, ra != null ? ra * 1000 : 500 << attempt));
+          // (a shorter wait answered to a request sent earlier never ends a longer one)
+          quietUntil.set(base, Math.max(quietUntil.get(base) ?? 0, now() + ms));
+          if (!retry429 || attempt >= RETRIES_429 || ms > SIT_OUT_MS) throw Object.assign(new AddonError('down', 'rate limited (429)', 429), { retryAfterSec: ra });
           continue;
         }
         if (r.status === 404) throw new AddonError(manifest ? 'error' : 'miss', 'not found (404)', 404);
@@ -370,6 +380,7 @@
           if (!s.cached) b.uncached.push(now());
           return s;
         } catch (e) {
+          if (e.kind === 'limit') { b.calls.pop(); throw e; }   // never sent: the addon's wait still runs
           if (e.status === 429) {
             b.perMinute = Math.max(1, b.calls.length - 1);
             b.until = now() + Math.max(1, Math.min(3600, e.retryAfterSec ?? 60)) * 1000;
@@ -471,7 +482,6 @@
           return { addon: { base: addon.base, name: man.name, host: addon.host, id: addon.id, quality: addon.quality ?? null }, row, stream: s };
         }
       } catch (e) {
-        if (e.kind === 'limit') { tried.push({ addon: addon.host, why: e.message }); return null; }   // not a fault
         failed(addon.base, addon.host, e, t0, tried);
       }
       return null;
@@ -503,6 +513,7 @@
     }
 
     function failed(base, host, e, t0, tried) {
+      if (e.kind === 'limit') { tried.push({ addon: host, why: e.message }); return; }   // not asked: not a fault
       const kind = e instanceof AddonError ? e.kind : 'error';
       note(base, kind === 'miss' ? null : false, e.message, now() - t0);
       tried.push({ addon: host, why: scrub(e.message) });
