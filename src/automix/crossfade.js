@@ -2757,8 +2757,9 @@
     if (st.id !== m.nextId) { abortLive('the queue played another song than the blend was for'); return; }
     // just after the curves end (an event inside one is refused), or later if the player came late
     // (a next song cued near its opening: the player only plays from where the plan reaches 0:00, so
-    // the deck plays on until the player has played long enough to be matched by ear, alignByEar)
-    let tk = Math.max((G ? G.end : L.t0 + L.D) + 0.02, now + 1.6, G ? 0 : L.t0 - inStartOf(m) / rate + 4);
+    // the deck plays on until the player has played long enough to be matched by ear, alignByEar;
+    // the same after a slow load)
+    let tk = Math.max((G ? G.end : L.t0 + L.D) + 0.02, now + (L.waitAt - L.newAt > 1.2 ? 4 : 1.6), G ? 0 : L.t0 - inStartOf(m) / rate + 4);
     const trackAt = (t) => (G && t >= G.end ? G.trackAtEnd + (t - G.end) * to : m.cuesIn?.length ? inTrackAt(m, L.t0, t) : inStartOf(m) + (t - L.t0) * rate);
     // B's cue jumps (mix-file.md rule 2): the player can't jump, so it is lined up on B's stretch after the
     // last one, and taken over (matched by ear) that stretch's GLIDE_EAR_SEC in at the earliest. (Lined up
@@ -3306,6 +3307,14 @@
       : !l.askedAt && v.volume > 0 ? v.volume / l.volRef : l.k;
     return { muted, k };
   }
+  // The next song still loading on YouTube's player while our own copy of it plays (playback.md "The queue
+  // during a mix" rule 3): the copy goes on for LATE_SONG_SEC at most, as long as it has music left
+  const LATE_SONG_SEC = 20, SILENT_SONG_SEC = 5;
+  function copyPlaysOn(L, v, now) {
+    if (v.readyState >= 3 || now - L.newAt > LATE_SONG_SEC - SILENT_SONG_SEC) return false;
+    if (L.mix?.style === 'loop') return now + 1.6 < (L.loopX?.elementAt ?? 0);
+    return !!L.inDeck && deckTrackAt(L, now + SILENT_SONG_SEC) < inPrep.end;
+  }
   function driveLive(g, v) {
     const now = g.ctx.currentTime;
     if (seconds() === 0 || !v || g.video !== v) { abortLive('crossfade off or player changed'); return; }
@@ -3376,9 +3385,17 @@
       // song. Fading the player back in then replays the old song's last
       // moments over the tail. Only bring it in once its position looks like
       // the start of the new song.
+      // (unpaused and then paused again for over 1 s: the listener's pause. YouTube's own state still says
+      // "unstarted" while the song loads)
+      if (!v.paused) { live.woke = true; live.pausedAt = null; } else if (live.woke) live.pausedAt ??= now;
+      if (live.pausedAt != null && now - live.pausedAt > 1) { abortLive('paused'); return; }
       const newPos = v.currentTime - (st.off || 0);
       const fresh = newPos >= 0 && newPos < (now - live.askedAt) + 2;
-      const audible = fresh && !v.paused && (live.playedAt >= live.askedAt || now - live.newAt > 1.2);
+      // (at the song's start, and then elsewhere for over 1 s: the listener moved it, and it stays there)
+      if (fresh) { live.began = true; live.movedAt = null; } else if (live.began) live.movedAt ??= now;
+      if (live.movedAt != null && now - live.movedAt > 1) { abortLive('seeked'); return; }
+      // (audible only once it has the song: while it loads it is unpaused at 0:00 with no data)
+      const audible = fresh && !v.paused && v.readyState >= 3 && (live.playedAt >= live.askedAt || now - live.newAt > 1.2);
       if (audible) {
         if (live.mix?.style === 'loop') {
           // the loop already plays on its decks; late, the player is seeked to where it should be
@@ -3388,7 +3405,8 @@
         else if (live.mix) beginAutomix(g, v);
         else beginMix(g);
       }
-      else if (now - live.newAt > 5) abortLive('next song silent');
+      else if (copyPlaysOn(live, v, now)) live.waitAt = now;
+      else if (now - (live.waitAt ?? live.newAt) > SILENT_SONG_SEC) abortLive('next song silent');
     } else if (live.phase === 'mixing') {
       const ours = live.mix && deck && deck.id === live.mixId && deck.holding;   // our own hold before the start
       if (st.ad) { if (adLong) abortLive('ad'); }   // an ad mid-blend: stop steering the player (its rate would go to the ad)

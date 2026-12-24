@@ -282,3 +282,37 @@ test('A new vocal model: a saved song gets its sung parts again and keeps the re
   assert.equal((await ask('cached', 'ours')).result.oldVocals, undefined);
   assert.ok(asked.every((m) => m.vocalsOnly && !m.beatWindows && m.vocalStarts.length === 4), 'the beats are left alone');
 });
+
+// ── a next song YouTube loads slowly (10.6 s of silence, live 2026-12-24) ──
+// one mix after our Next, ticked every 0.15 s: v(t) is the player, the result what ended the wait and when
+function lateSong(player, { state = () => ({}), live: over = {}, end = 120 } = {}) {
+  const out = {}, ctx = vm.createContext({ out, performance: { now: () => 0 }, log() {}, seconds: () => 6, st: null, inPrep: { end }, deck: null, AD_GRACE: 2,
+    mixLevel: () => ({ muted: false, k: 1 }), clockStalled: () => false, CLOCK_STOPPED: '', deckTrackAt: (L, t) => 0.2 + t - L.t0,
+    abortLive: (why) => { out.why = why; }, blendTakeOver: () => { out.why = 'taken over'; }, loopTakeOver: () => { out.why = 'taken over'; }, beginAutomix() {}, beginMix() {}, finishLive() {}, askNext() {} });
+  run(ctx, 'let live = null;' + between(xf, '  const LATE_SONG_SEC', '  const remaining0') + ';this.go = (L, s, g, v) => { live = L; st = s; driveLive(g, v); };');
+  const L = { phase: 'asked', oldId: 'a', T: -20, t0: -13, D: 26, k: 1, muted: false, askedAt: 0.001, playedAt: 0, newId: '', newAt: 0, inDeck: true, mix: { style: 'blend', nextId: 'b' }, ...over };
+  // (loading, YouTube's player says it plays, at 0:00 and with no data: seen live 2026-12-24)
+  for (let t = 0.15; t < 40 && !out.why; t += 0.15) {
+    const v = { currentTime: 0, paused: false, readyState: 0, ...player(t) }, g = { video: v, ctx: { currentTime: t } };
+    if (!v.paused) L.playedAt ||= t;
+    ctx.go(L, { id: 'b', off: 0, ...state(t) }, g, v); out.t = t;
+  }
+  return [out.why, Math.round(out.t)];
+}
+const loads = (at, pos = (t) => t - at) => (t) => (t < at ? {} : { readyState: 4, paused: false, currentTime: pos(t) });
+test('A next song that loads slowly: our copy of it plays on until it is there, 20 s at most', () => {
+  assert.deepEqual(lateSong(loads(2)), ['taken over', 2]);
+  assert.deepEqual(lateSong(loads(12)), ['taken over', 12]);
+  assert.deepEqual(lateSong(loads(99)), ['next song silent', 20], 'it never loads');
+  assert.deepEqual(lateSong((t) => (t < 9 ? {} : { readyState: 4, paused: t < 9.6, currentTime: Math.max(0, t - 9.6) })), ['taken over', 10], 'loaded, and playing a moment later');
+  assert.deepEqual(lateSong(loads(99), { end: 22 }), ['next song silent', 9], 'the copy runs out first');
+  assert.deepEqual(lateSong(loads(12), { live: { inDeck: false } }), ['next song silent', 5], 'no copy of ours playing: as before');
+  assert.deepEqual(lateSong(loads(12), { live: { mix: { style: 'loop', nextId: 'b' }, inDeck: false, loopX: { elementAt: 18 } } }), ['taken over', 12], 'the loop mix waits too');
+  assert.deepEqual(lateSong(loads(99), { live: { mix: { style: 'loop', nextId: 'b' }, inDeck: false, loopX: { elementAt: 8 } } }), ['next song silent', 11], 'to where its deck ends');
+});
+test('A next song that loads slowly: paused, skipped or moved by the listener meanwhile', () => {
+  assert.deepEqual(lateSong((t) => ({ paused: t > 7 })), ['paused', 8], 'paused outside our buttons');
+  assert.deepEqual(lateSong((t) => (t < 2 ? { paused: t < 0.3 || (t > 1 && t < 1.6) } : loads(2)(t))), ['taken over', 2], 'a blink of the player is no pause');
+  assert.deepEqual(lateSong(loads(99), { state: (t) => (t > 7 ? { id: 'c' } : {}) }), ['skipped again', 7]);
+  assert.deepEqual(lateSong((t) => ({ currentTime: t > 6 ? 90 : 0 })), ['seeked', 7], 'moved while it loads: it stays where they put it');
+});
