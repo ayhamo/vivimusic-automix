@@ -91,11 +91,11 @@ jobs:
 
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.13"
+          python-version: "3.15"
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
 
       # (upstream's tag and AMO version reach the shell as variables only, never pasted into the script)
       - name: merge upstream GitHub release (Chrome source)
