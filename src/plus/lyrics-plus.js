@@ -291,7 +291,7 @@
   // Smart Fallback Cascade: if no lyrics were found on the first pass
   async function fallback(rawTrack, track, excludeKeys, onUpdate) {
     const on = (key) => L.providerSettings()[key] && !excludeKeys.has(key); // read live, as before
-    const { log, raceProviders } = L;
+    const { log, raceProviders, sungOnly } = L;
     let best = null;
     const rawTitle = rawTrack?.song || '';
     // 1. If title has a hyphen (e.g. 'Artist - Song Title'), split and retry with parsed track
@@ -303,7 +303,7 @@
         log('Retrying lyrics search with parsed hyphen title/artist:', candidateTitle, candidateArtist);
         const fallbackTrack = { ...track, song: candidateTitle, artist: candidateArtist || track.artist };
         const fbJobs = [];
-        const addFb = (key, fn) => { if (on(key)) fbJobs.push(fn(fallbackTrack)); };
+        const addFb = (key, fn) => { if (on(key)) fbJobs.push(sungOnly(fn(fallbackTrack))); };
         addFb('lrcred', L.fromLrcRed);
         addFb('lyricsplus', fromLyricsPlus);
         addFb('paxsenix', fromPaxsenix);
@@ -318,16 +318,16 @@
       }
     }
     // 2. YouTube Music's own timed lyrics, then YouTube's captions, after every source asked by title and artist (lyrics.md §11.3, 11.6)
-    if (!best && on('ytmusic')) best = await fromYtMusic(track);
-    if (!best && on('ytcaptions')) best = await fromYtCaptions(track);
+    if (!best && on('ytmusic')) best = await sungOnly(fromYtMusic(track));
+    if (!best && on('ytcaptions')) best = await sungOnly(fromYtCaptions(track));
     // 3. Still none: LRCLIB, Paxsenix and Genius by the title alone (remixes, channel uploads). Last, as it can be another song
     if (!best && track.artist) {
       log('Retrying lyrics search title-only for:', track.song);
       const titleOnlyTrack = { ...track, artist: '' };
       const titleJobs = [];
-      if (on('lrclib')) titleJobs.push(L.fromLrclib(titleOnlyTrack));
-      if (on('paxsenix')) titleJobs.push(fromPaxsenix(titleOnlyTrack));
-      if (on('genius')) titleJobs.push(fromGenius(titleOnlyTrack));
+      if (on('lrclib')) titleJobs.push(sungOnly(L.fromLrclib(titleOnlyTrack)));
+      if (on('paxsenix')) titleJobs.push(sungOnly(fromPaxsenix(titleOnlyTrack)));
+      if (on('genius')) titleJobs.push(sungOnly(fromGenius(titleOnlyTrack)));
       if (titleJobs.length) {
         best = await raceProviders(titleJobs, onUpdate);
       }

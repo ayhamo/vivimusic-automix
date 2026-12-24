@@ -1082,11 +1082,12 @@
   //     level wins (priority order breaks ties). Plain is only a last resort.
   //  4. Spotify joins the scan when the best is plain, and is used on its own
   //     when nothing at all was found.
+  const sungOnly = (answer) => Promise.resolve(answer).then((r) => (window.__viviLyricsRules ? window.__viviLyricsRules.sungOnly(r) : r)); // vivi+
   async function resolveLyrics(track, excludeKeys, onUpdate) {
     const rawTrack = track; track = window.__viviPlus?.lyrics?.cleanTrack(track) ?? track; // vivi+ hook
     const jobDefs = [];
     const add = (key, fn) => {
-      if (providerSettings[key] && !excludeKeys.has(key)) jobDefs.push({ key, promise: fn(track) });
+      if (providerSettings[key] && !excludeKeys.has(key)) jobDefs.push({ key, promise: sungOnly(fn(track)) }); // vivi+ (lyrics.md §11.9)
     };
     add('lrcred', fromLrcRed);
     add('betterlyrics', fromBetterLyrics);
@@ -1098,7 +1099,7 @@
 
     const spotifyOn = !!providerSettings.spotify && !excludeKeys.has('spotify');
     let spotifyJob = null;
-    const getSpotify = () => spotifyJob || (spotifyJob = { key: 'spotify', promise: fromSpotify(track) });
+    const getSpotify = () => spotifyJob || (spotifyJob = { key: 'spotify', promise: sungOnly(fromSpotify(track)) });
 
     let best = null;
     let orderedKeys = [];
@@ -1160,5 +1161,5 @@
   }
 
   window.__viviLyrics = { fetchBestLyrics, parseTTML, parseLRC, parseEnhancedLRC, parseQRC, parsePlain, providerKeyForName };
-  window.__viviPlus?.lyrics?.bind({ log, withTimeout, FETCH_TIMEOUT, checkTiming, parseTTML, parsePlain, buildWordsFromParts, repairTimings, raceProviders, fromLrcRed, fromBetterLyrics, fromLrclib, fromMusixmatch, fromBiniLyrics, providerSettings: () => providerSettings }); // vivi+ hook
+  window.__viviPlus?.lyrics?.bind({ log, withTimeout, FETCH_TIMEOUT, checkTiming, parseTTML, parsePlain, buildWordsFromParts, repairTimings, raceProviders, sungOnly, fromLrcRed, fromBetterLyrics, fromLrclib, fromMusixmatch, fromBiniLyrics, providerSettings: () => providerSettings }); // vivi+ hook
 })();

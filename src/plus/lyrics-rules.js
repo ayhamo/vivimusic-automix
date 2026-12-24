@@ -136,7 +136,18 @@
     };
   }
 
-  const api = { LEAD_MS, activeLines, offsetOf, sides, gaps, GAP_AHEAD_MS, lrcOffsetMs, withLrcOffset };
+  /**
+   * A line of notes or marks alone ("♪", no letter or digit in any script) is not sung (§11.9): left out, so
+   * the instrumental gap shows there. An answer { mode, lines } with no other line is no lyrics (null).
+   */
+  const isSung = (l) => /[\p{L}\p{N}]/u.test(String(l?.text ?? '') + (Array.isArray(l?.words) ? l.words.map((w) => w.text).join('') : ''));
+  function sungOnly(result) {
+    if (!result || !Array.isArray(result.lines)) return result;
+    const lines = result.lines.filter(isSung);
+    return !lines.length ? null : lines.length === result.lines.length ? result : { ...result, lines };
+  }
+
+  const api = { LEAD_MS, activeLines, offsetOf, sides, gaps, GAP_AHEAD_MS, lrcOffsetMs, withLrcOffset, sungOnly };
   globalThis.__viviLyricsRules = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
 })();
