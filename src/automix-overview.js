@@ -780,7 +780,7 @@
     sig = '';
   }
   // A window edit of one side (editor.md §6): the other side is saved too, where the plan has it
-  // now, so the planner's own moves of an unsaved side (capIncomingSkip, the vocal re-route) don't
+  // now, so the planner's own moves of an unsaved side (capIncomingSkip) don't
   // move it once the window is the user's.
   function windowWith(s, ov, side, pos) {
     // (a moved mix-in keeps its late entry, unless the move sets one)

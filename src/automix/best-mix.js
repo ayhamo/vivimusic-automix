@@ -149,7 +149,7 @@
     if (p.bridge) return PLANNED.bridge;
     // (a filter mix and an echo out play each song at its own tempo, on no shared beat)
     if (p.style === 'crossfade' || p.style === 'filter' || p.shape === 'echo') return PLANNED.fade;
-    if (p.style === 'blend') return p.warnings?.length ? PLANNED.warned : PLANNED.clean;
+    if (p.style === 'blend') return p.warnings?.length || p.shape ? PLANNED.warned : PLANNED.clean;
     return PLANNED.handoff;
   }
 

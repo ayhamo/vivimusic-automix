@@ -146,7 +146,7 @@
           <option value="16">Up to 16 bars</option>
           <option value="32">Up to 32 bars</option>
         </select>
-        <p class="theme-sub" style="margin-top:4px;">Auto picks per pair: usually 4 bars, 8 when both songs are calm there, never over 12–16 s. Each blend ends a bar before the song does. With Up to N bars, a weak beat grid or a filter mix shortens it.</p>
+        <p class="theme-sub" style="margin-top:4px;">Auto picks 4, 8 or 16 bars per pair, where the two songs meet best. With Up to N bars, a weak beat grid or a filter mix shortens it.</p>
       </div>
       <div class="row" style="margin-top:6px;">
         <span class="row-label">Prefer music-only version</span>

@@ -487,7 +487,7 @@
     bmk.pool = pool.filter((id) => !taken.has(id));
     const planPair = (from, to) => {
       const a = analyses.get(from), b = analyses.get(to);
-      return BM.planned(A.plan({ fromId: from, toId: to, from: a, to: b, durationSec: a.durationSec, pos: 30, earliest: 34.5 }));
+      return BM.planned(A.freshPlan({ fromId: from, toId: to, from: a, to: b, durationSec: a.durationSec, pos: 30, earliest: 34.5 }));
     };
     const r = BM.sortQueue(ids.map(song), song(before), planPair);
     const order = r.refused ? ids : r.order.map((i) => ids[i]);
@@ -2008,7 +2008,6 @@
     }
   }
 
-  let loopChoiceLogged = '';
   async function prepareLoopMix(g, curId, nextId, pos) {
     const key = curId + '>' + nextId;
     if (loopPrep.key === key) return;
@@ -2227,7 +2226,7 @@
     return shape;
   }
   const djNote = (m, style) => (m?.tools ? ` [Auto's tools: ${m.tools.moves.join(', ')} (${m.tools.why.join('; ')})]` : presetOn(m, style) ? ` [editor: ${m.preset}${m.warnings?.length ? "; " + m.warnings.join("; ") : ""}]` : "") + (style !== 'crossfade'
-    ? ` [AutoDJ: both sing ${Math.round((m.clash || 0) * 100)}%${m.vocalsBy ? ' (' + m.vocalsBy + ')' : ''}${m.rerouted ? '; ' + m.rerouted : ''}${m.keyClash ? '; keys clash (' + m.keyClash + '), short blend' : ''}]`
+    ? ` [AutoDJ: both sing ${Math.round((m.clash || 0) * 100)}%${m.vocalsBy ? ' (' + m.vocalsBy + ')' : ''}${m.keyClash ? '; keys clash (' + m.keyClash + ')' : ''}]`
     : '');
   // The fader for this mix: AutoDJ's for a version 2 blend or filter mix, else equal power.
   // Automix v2: with the plan's loudness trim (automix.js trimmed).
@@ -3674,20 +3673,13 @@
     if (st.next && from && to && loopPrep.key !== pairKey && !noLoop) prepareLoopMix(g, st.id, st.next, pos);
     const loopPending = !noLoop && loopPrep.key === pairKey && loopPrep.state === 'loading';
     const lp = !noLoop && loopPrep.key === pairKey && loopPrep.state === 'ready' ? loopPrep : null;
-    // (Automix v2 scores the loop against the blend: automix.js loopOrBlend)
-    const lpPick = lp ? (loopPicked ? { loop: !lp.plan.none, why: 'Loop picked for these two' } : A.loopOrBlend(p, lp.plan)) : null;
-    if (lp && lpPick.why && loopChoiceLogged !== pairKey) { loopChoiceLogged = pairKey; log(`automix: ${lpPick.loop ? 'loop mix' : 'blend'} chosen (${lpPick.why})`); }
-    if (lp && lpPick.loop && lp.plan.out.loop[0] > pos + HAND_LEAD + 1) {
+    if (lp && !lp.plan.none && lp.plan.out.loop[0] > pos + HAND_LEAD + 1) {
       const x = A.loopSchedule(lp.plan, 0);
       // (the loop decks do the tempo: none of the blend's speed-up of the playing song)
       p = { ...p, style: 'loop', loop: lp.plan, fallback: false, reason: '', outRate: 1, rampBeats: 0, rampSongSec: 0,
         mixOutTrackTime: lp.plan.out.loop[0], durationSec: x.elementAt,
         mixInTrackTime: x.elementTrackTime, rate: 1, bars: lp.plan.totalBars, bpm: lp.plan.out.bpm, inBpm: lp.plan.in.bpm, nextId: st.next };
     }
-    // Automix v2, Auto's blend and not the loop mix (decided on the usual blend's numbers): the curator
-    // blend where it fits (analysis-cases.md "The curator blend"), then no hole where neither song has
-    // bass (versions.md "The quiet gap")
-    if (p.style === 'blend' && !loopPending && !(lp && lpPick.loop)) p = { ...A.autoBlend(planArgs, p), nextId: p.nextId };
     return { p, from, to, lp, loopPending };
   }
   // Paused before the mix (editor.md §1): an edit in the overview is planned at once, as it is in play, so
@@ -3829,7 +3821,7 @@
             log(`automix: ${p.style} planned from ${p.mixOutTrackTime.toFixed(2)} s for ${p.durationSec.toFixed(1)} s` +
               (p.style === 'crossfade' ? '' : `, ${p.bars} bars at ${p.bpm.toFixed(1)} BPM`) +
               `, next song ${p.nextId || '(none)'} from ${p.mixInTrackTime.toFixed(2)} s at x${p.rate.toFixed(3)}` +
-              (p.reason ? ` (${p.reason})` : '') + (p.quietGap ? ` (placed off ${p.quietGap.was} s without bass: ${p.quietGap.now} s left)` : '') + '; asking for the outro');
+              (p.reason ? ` (${p.reason})` : '') + '; asking for the outro');
             post({ type: 'prepare', id: st.id, sampleRate: g.ctx.sampleRate, needFrom, cover: p.durationSec * (p.outRate || 1) + lead + 3, automix: true });
           }
         }
