@@ -1370,11 +1370,10 @@
     const clashing = !!keyClash, theirs = pick?.preset === 'custom' || !!(pick?.window?.out || pick?.window?.in);
     const setBars = pinnedBars || (barsSetting === 'auto' ? null : barsSetting) || (forced ? plainBars(cur, next, fromGrid, toGrid, clashing, true) : null);
     const longest = Math.min(SPOT_MAX_SEC, next.durationSec * MAX_NEXT_SHARE);
-    // (Auto's 16 bars: never two keys that clash, nor two songs changing speed, for that long)
     const lengths = setBars ? [Math.min(setBars, mostBars)]
-      : SPOT_BARS.filter((b) => b <= mostBars && b * fromGrid.barSec <= longest && (b < 16 || !(clashing || glideQ)));
+      : AUTO_BARS.filter((b) => b <= mostBars && b * fromGrid.barSec <= longest);
     const searched = !theirs && hasCurves(cur) && hasCurves(next);
-    const spot = searched ? bestSpot(cur, next, fromGrid, toGrid, inPerOut, first, lengths, !!setBars, clashing || contrast >= V2_SUB_BASS_VETO) : null;
+    const spot = searched ? bestSpot(cur, next, fromGrid, toGrid, inPerOut, first, lengths, !!setBars, clashing || contrast >= V2_SUB_BASS_VETO, keysApart(cur, next)) : null;
     const bars = spot?.bars ?? Math.min(setBars ?? (searched ? plainBars(cur, next, fromGrid, toGrid, clashing, false) : 4), mostBars);
     const outSpan = bars * fromGrid.barSec;        // the playing song's seconds the blend covers
     const glide = glideQ ? glideSteps(glideQ, bars * 4, fromGrid.beatSec) : null;
@@ -1583,6 +1582,14 @@
       score: r(score), confidence: r(confidence), keyScore: r(keyScore), chromaScore: r(chromaScore),
       severeClash: confidence >= TRUSTED_KEY && score < 0.2, short: confidence >= TRUSTED_KEY && score < 0.55,
     };
+  }
+  // Both keys trusted and 2 or more steps apart on the circle of fifths (a minor key counts as its relative major)
+  function keysApart(a, b) {
+    const ka = parsedKey(a.keyName), kb = parsedKey(b.keyName);
+    if (!ka || !kb || harmonicEvidence(a, b).confidence < TRUSTED_KEY) return false;
+    const fifths = (k) => (k.root + (k.mode === 'minor' ? 3 : 0)) * 7;
+    const d = (((fifths(ka) - fifths(kb)) % 12) + 12) % 12;
+    return Math.min(d, 12 - d) >= 2;
   }
   // Where two songs meet (localHarmony.js): each side's pitch profile over at
   // least 24 s (a key, not the passing chord), correlated; a side without a
@@ -1931,13 +1938,14 @@
   // ───────── one search for the blend (versions.md "Where the blend sits") ─────────
   // Every exit, entry and length of a beat-matched blend scored together, best first; the blend plays
   // at the best one still ahead of the playhead.
-  const SPOT_BARS = [16, 8, 4];
-  const SPOT_LENGTH = { usual: { 16: 0.6, 8: 1.2, 4: 0.7 }, calm: { 16: 1.2, 8: 1.2, 4: 0.6 }, short: { 16: 0, 8: 0.6, 4: 0.8 } };
+  const AUTO_BARS = [8, 4];
+  const SPOT_LENGTH = { usual: { 8: 1.2, 4: 0.7 }, calm: { 8: 1.2, 4: 0.6 }, short: { 8: 0.6, 4: 0.8 } };
   const SPOT_MAX_SEC = 34, MAX_NEXT_SHARE = 0.4;                      // the longest blend: seconds, share of the next song
   const SPOT_LOST_SEC = 24, SPOT_PAST_SEC = 0.25;                     // it ends this long before A's audible end, or after it
   const SPOT_SKIP_SEC = 60, SPOT_SHIFT_BARS = [-8, -4, 4, 8];         // how far into B an entry may lie; the entries' shifts
   const CALM_ENERGY = 0.7, ENERGY_WINDOW_BEATS = 8, LONG_INTRO_BARS = 16;
   const SPOT_STEP_SEC = 0.1, SPOT_BASS = 0.3, SPOT_GAP_AFTER_SEC = 8;   // bass gaps are looked for up to 8 s past the blend
+  const SPOT_FULL = 0.6;                                              // a song at full strength: over this share of its usual level
   const spotMemo = new WeakMap();   // A's loudness curve -> its last search (the planner asks every tick)
   const hasCurves = (a) => !!(a.loudnessCurve?.values?.length && a.bassCurve?.values?.length);
   const fullEnergyPhrase = (a, g) => phraseAtOrAfter(g, Math.max(a.introEndSec ?? 0, g.downbeatSec));
@@ -1953,26 +1961,29 @@
     if (clashing) return 2 * g.barSec >= 4 ? 2 : 4;
     const want = 4 * (calmJoin(cur, next, g, tg) ? 2 : 1) * (preset && longIntro(next, tg) ? 2 : 1);
     const fits = (b) => b <= want && b * g.barSec <= Math.min(2 * want, next.durationSec * MAX_NEXT_SHARE) + 1e-6;
-    return SPOT_BARS.find(fits) ?? 4;
+    return [16, 8].find(fits) ?? 4;
   }
-  function bestSpot(cur, next, g, tg, inPerOut, lo, lengths, set, short) {
+  function bestSpot(cur, next, g, tg, inPerOut, lo, lengths, set, short, apart) {
     const sung = { out: lyricSpans(cur), in: lyricSpans(next) };
     const read = [next.loudnessCurve, cur.vocals, next.vocals, sung.out, sung.in, cur.durationSec, cur.contentEndSec,
-      g.downbeatSec, g.barSec, tg.downbeatSec, tg.barSec, inPerOut, short, set, lengths.join()];
+      g.downbeatSec, g.barSec, tg.downbeatSec, tg.barSec, inPerOut, short, set, apart, lengths.join()];
     let m = spotMemo.get(cur.loudnessCurve);
     if (!m || read.some((x, i) => x !== m.read[i])) {
-      m = { read, spots: blendSpots(cur, next, g, tg, inPerOut, lengths, set, short, sung) };
+      m = { read, spots: blendSpots(cur, next, g, tg, inPerOut, lengths, set, short, apart, sung) };
       spotMemo.set(cur.loudnessCurve, m);
     }
     return m.spots.find((s) => s.mixOut >= lo - 1e-6) ?? null;
   }
-  function blendSpots(cur, next, g, tg, inPerOut, lengths, set, short, sung) {
+  function blendSpots(cur, next, g, tg, inPerOut, lengths, set, short, apart, sung) {
     const level = usualLevel(cur), end = audibleEnd(cur, level);
     // both songs' voice (1 sung, 0 not, NaN unknown) and bass (1 there, 0 not) every SPOT_STEP_SEC
     const sample = (a, f) => Float32Array.from({ length: Math.ceil(a.durationSec / SPOT_STEP_SEC) }, (_, i) => f(a, i * SPOT_STEP_SEC));
     const voice = (spans) => (a, t) => { const v = vocalAt(a, t, spans); return v == null ? NaN : +(v >= VOCAL_SUNG); };
     const bass = (a, t) => +((bassMean(a, t, t + SPOT_STEP_SEC) ?? 0) >= SPOT_BASS);
-    const voiceA = sample(cur, voice(sung.out)), voiceB = sample(next, voice(sung.in)), bassA = sample(cur, bass), bassB = sample(next, bass);
+    const songs = { voiceA: sample(cur, voice(sung.out)), voiceB: sample(next, voice(sung.in)), bassA: sample(cur, bass), bassB: sample(next, bass) };
+    // (keys apart only: where each song is at full strength)
+    const strong = (a, usual) => sample(a, (_, t) => +((ampMean(a, t, t + SPOT_STEP_SEC) ?? 0) > SPOT_FULL * usual));
+    if (apart) Object.assign(songs, { fullA: strong(cur, level), fullB: strong(next, usualLevel(next)) });
     // a section change at t, 0 to 1: the 2 s after it against the 2 s before, in level and in bass
     const loud = (x, y) => Math.min(1.5, (ampMean(cur, x, y) ?? 0) / level), low = (x, y) => Math.min(1.5, bassMean(cur, x, y) ?? 0);
     const step = (f, t) => Math.abs(f(t, t + 2) - f(t - 2, t)) / 1.5;
@@ -1996,9 +2007,9 @@
         const exit = (weight[bars] ?? 0) + 0.6 * change(mixOut) + 0.4 * change(mixOut + span)
           - 0.03 * Math.max(0, lost - 6) - 0.3 * (voiceRisk(cur, mixOut + span - 1.5, mixOut + span, sung.out) ?? 0);
         for (const [mixIn, bonus] of entries) {
-          const { clash, gap } = meeting(voiceA, voiceB, bassA, bassB, mixOut, mixIn, span, inPerOut);
+          const { clash, gap, full } = meeting(songs, mixOut, mixIn, span, inPerOut);
           if (clash > V2_CLASH_MAX) continue;
-          const score = exit + bonus - 5 * clash - 0.2 * Math.max(0, gap - 2)
+          const score = exit + bonus - 5 * clash - 0.2 * full - 0.2 * Math.max(0, gap - 2)
             - 0.03 * Math.max(0, mixIn - start - 16) - 0.1 * Math.max(0, mixIn - 30);
           spots.push({ bars, mixOut, mixIn, clash, gap, score: Math.round(score * 1e6) / 1e6 });   // (equal scores: the first one tried)
         }
@@ -2006,18 +2017,20 @@
     }
     return spots.sort((x, y) => y.score - x.score);
   }
-  // How two songs meet over a blend: the share both sing (0 where the masks know under half of it), and
-  // the longest stretch without bass: A's until the middle, B's from there to SPOT_GAP_AFTER_SEC past it
-  function meeting(voiceA, voiceB, bassA, bassB, mixOut, mixIn, span, inPerOut) {
+  // How two songs meet over a blend: the share both sing (0 where the masks know under half of it), the
+  // longest stretch without bass: A's until the middle, B's from there to SPOT_GAP_AFTER_SEC past it, and
+  // the seconds both are at full strength (0 unless their keys are apart)
+  function meeting({ voiceA, voiceB, bassA, bassB, fullA, fullB }, mixOut, mixIn, span, inPerOut) {
     const steps = Math.ceil(span / SPOT_STEP_SEC - 1e-6), half = steps / 2, all = steps + SPOT_GAP_AFTER_SEC / SPOT_STEP_SEC;
-    let both = 0, known = 0, run = 0, gap = 0;
+    let both = 0, known = 0, run = 0, gap = 0, full = 0;
     for (let k = 0; k < all; k++) {
       const i = Math.floor(mixOut / SPOT_STEP_SEC + k), j = Math.floor(mixIn / SPOT_STEP_SEC + k * inPerOut);
       if (k < steps && voiceA[i] >= 0 && voiceB[j] >= 0) { known++; both += voiceA[i] * voiceB[j]; }
+      if (fullA && k < steps && fullA[i] && fullB[j]) full++;
       run = (k < half ? bassA[i] : bassB[j]) ? 0 : run + 1;
       if (run > gap) gap = run;
     }
-    return { clash: known >= steps / 2 ? both / known : 0, gap: gap * SPOT_STEP_SEC };
+    return { clash: known >= steps / 2 ? both / known : 0, gap: gap * SPOT_STEP_SEC, full: full * SPOT_STEP_SEC };
   }
 
   // capIncomingSkip: the cue pulled back by whole bars to within a quarter of the song.
