@@ -1681,10 +1681,12 @@
   // and 8 beats either side, each song's kick onsets (35-140 Hz level, 10 ms
   // smoothing, its rise over 10 ms, every 1 ms) are folded into 256 bins of the
   // playing song's beat; the next song's cue moves by the shift (under an
-  // eighth of a beat) that lines its profile up, when the two match well (0.5)
-  // and much better than as planned (by 0.2). Sides: { data, rate, origin }
+  // eighth of a beat) that lines its profile up, when the two match much better
+  // so than as planned (kickMoves). Sides: { data, rate, origin }
   // (mono samples, their rate, the song second of data[0]).
-  const KICK_HOP = 0.001, KICK_BINS = 256, KICK_CONTEXT_BEATS = 8, KICK_LIMIT = KICK_BINS / 8, KICK_MIN_MATCH = 0.5, KICK_MIN_GAIN = 0.2;
+  const KICK_HOP = 0.001, KICK_BINS = 256, KICK_CONTEXT_BEATS = 8, KICK_LIMIT = KICK_BINS / 8;
+  // the shift's match, and its gain over the match as planned: the weaker the match, the more it has to gain
+  const kickMoves = (match, gain) => gain >= 0.2 && match >= 0.35 && match + gain >= 0.7;
   function lowBiquad(x, type, f, sr) {
     const w = 2 * Math.PI * f / sr, cw = Math.cos(w), al = Math.sin(w) / (2 * Math.SQRT1_2);
     const b1 = type === 'lp' ? 1 - cw : -(1 + cw), b0 = Math.abs(b1) / 2, a0 = 1 + al;
@@ -1776,7 +1778,7 @@
     let best = 0;
     for (let sh = -KICK_LIMIT; sh <= KICK_LIMIT; sh++) if (score(sh) > score(best)) best = sh;
     const r = (v) => Math.round(v * 1000) / 1000, got = { score: r(score(best)), gain: r(score(best) - score(0)) };
-    if (Math.abs(best) >= KICK_LIMIT || got.score < KICK_MIN_MATCH || got.gain < KICK_MIN_GAIN) return { none: 'the kicks already line up, or match too loosely', ...got };
+    if (Math.abs(best) >= KICK_LIMIT || !kickMoves(got.score, got.gain)) return { none: 'the kicks already line up, or match too loosely', ...got };
     // positive: the next song's kick comes late, so its cue moves on
     return { shift: (best / KICK_BINS) * interval * ck.inPerOut, ...got };
   }
