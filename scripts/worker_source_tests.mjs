@@ -15,6 +15,20 @@ const PACKAGES = {
   'essentia.js/dist/essentia.js-core.es.js': 'export { Essentia as default } from "shipped:libs";',
   'onnxruntime-web/wasm': 'export { InferenceSession, Tensor, env } from "shipped:libs";',
 };
+// the shipped file with its two libraries exported; the bundler picks new names for them on every build
+function shippedLibs() {
+  const js = readFileSync(VENDOR, 'utf8');
+  const name = (re) => { const m = re.exec(js); if (!m) throw new Error(`analysis.worker.js: no ${re}`); return m[1]; };
+  const wasm = name(/([\w$]+)\.onRuntimeInitialized=\(\)=>/);
+  const names = {
+    EssentiaWASM: wasm,
+    Essentia: name(new RegExp(`new ([\\w$]+)\\(${wasm.replace(/\$/g, '\\$&')}\\)`)),
+    InferenceSession: name(/\bInferenceSession:\(\)=>([\w$]+)/),
+    Tensor: name(/\bTensor:\(\)=>([\w$]+)/),
+    env: name(/\benv:\(\)=>([\w$]+)/),
+  };
+  return `${js}\nexport { ${Object.entries(names).map(([k, v]) => `${v} as ${k}`).join(', ')} };\n`;
+}
 registerHooks({
   resolve(spec, ctx, next) {
     if (PACKAGES[spec]) return { url: 'package:' + spec, shortCircuit: true };
@@ -24,8 +38,7 @@ registerHooks({
   },
   load(url, ctx, next) {
     if (url.startsWith('package:')) return { format: 'module', source: PACKAGES[url.slice(8)], shortCircuit: true };
-    // the names the bundler gave the two libraries' exports
-    if (url === 'shipped:libs') return { format: 'module', source: readFileSync(VENDOR, 'utf8') + '\nexport { r as EssentiaWASM, si as Essentia, ha as InferenceSession, ia as Tensor, Y as env };\n', shortCircuit: true };
+    if (url === 'shipped:libs') return { format: 'module', source: shippedLibs(), shortCircuit: true };
     return next(url, ctx);
   },
 });

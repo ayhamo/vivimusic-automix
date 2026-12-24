@@ -1,7 +1,7 @@
 # The analysis worker's source
 
 `src/vendor/automix/analysis.worker.js` is these files in one bundle, together with essentia.js 0.1.3
-and onnxruntime-web 1.30.0. The extension ships only the bundle.
+and onnxruntime-web 1.31.1. The extension ships only the bundle.
 
 | File | What it does |
 |---|---|
@@ -10,6 +10,7 @@ and onnxruntime-web 1.30.0. The extension ships only the bundle.
 | `beatgrid.ts` | a constant beat grid from beat times, and where bar one is |
 | `energy.ts`, `camelot.ts` | energy curve, intro and outro; the key's wheel position |
 | `types.ts`, `essentia.d.ts` | types |
+| `vite.config.mjs` | builds the bundle |
 
 ## Changed from AutoMix
 
@@ -20,14 +21,22 @@ and onnxruntime-web 1.30.0. The extension ships only the bundle.
 
 ## Building
 
-1. Bundle `analysis.worker.ts` into one file (no `import` or `export` left in it) with essentia.js 0.1.3 and onnxruntime-web 1.30.0. The shipped file was made with Vite 8.
-2. In the bundle, replace the five embind functions of essentia.js that call `Function()`, which an extension page may not do. `README_CUSTOM.md`, fix 7, names them.
-3. Copy `ort-wasm-simd-threaded.wasm` from the same onnxruntime-web package to `src/vendor/automix/`.
+In a copy of this folder, so nothing is installed in the repo:
 
-The minifier picks new names on every build, so a new bundle differs from the shipped one in its text. Check the behaviour instead:
+```bash
+npm install --ignore-scripts vite@8 essentia.js@0.1.3 onnxruntime-web@1.31.1
+npx vite build
+```
+
+1. Copy `dist/analysis.worker.js` to `src/vendor/automix/`. It is one file, with no `import` or `export` left in it.
+2. Copy `node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm` there too. The two must come from the same version.
+
+`vite.config.mjs` also replaces five functions of essentia.js that call `Function()`, which an extension page may not do. The build stops if one is missing or a call is left.
+
+The minifier picks new names on every build, so a new bundle can differ from the shipped one in its text. Check the behaviour instead:
 
 ```bash
 node scripts/worker_source_tests.mjs
 ```
 
-It runs this source and the shipped worker on the same two songs and compares every number. After a new build, update the library names in that script.
+It runs this source and the shipped worker on the same two songs and compares every number.

@@ -11,7 +11,7 @@ were added in this fork and keep their own licences.
 | Signalsmith Stretch v1.3.2 | `src/vendor/signalsmith-stretch.js` (modified: a copy-loop fix for multi-buffer loads, marked in the file) | MIT | © 2022 Geraint Luff / Signalsmith Audio Ltd. https://github.com/Signalsmith-Audio/signalsmith-stretch |
 | Open-Unmix `umxhq` vocals model | `src/vendor/automix/vocals_umxhq_int8.onnx` (int8 ONNX) | MIT | © 2019 Inria (Fabian-Robert Stöter, Antoine Liutkus). https://github.com/sigsep/open-unmix-pytorch |
 | Beat This! `final0` model | `src/vendor/automix/beat_this_final0_q8.onnx` (int8 ONNX) | MIT | © 2024 Institute of Computational Perception, JKU Linz, Austria. https://github.com/CPJKU/beat_this |
-| ONNX Runtime Web 1.30.0 | `src/vendor/automix/ort-wasm-simd-threaded.wasm`, and its JavaScript in `analysis.worker.js` | MIT | © Microsoft Corporation. https://github.com/microsoft/onnxruntime |
+| ONNX Runtime Web 1.31.1 | `src/vendor/automix/ort-wasm-simd-threaded.wasm`, and its JavaScript in `analysis.worker.js` | MIT | © Microsoft Corporation. https://github.com/microsoft/onnxruntime |
 | Essentia.js 0.1.3 | in `src/vendor/automix/analysis.worker.js` (modified: five embind functions replaced by equivalents without `Function()`) | AGPL-3.0 | © Music Technology Group, Universitat Pompeu Fabra. https://github.com/MTG/essentia.js |
 
 `analysis.worker.js` is built from `worker-src/` in the repository, which also has the build note.

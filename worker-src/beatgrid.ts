@@ -74,6 +74,8 @@ export function fitGrid(ticks: ArrayLike<number>): GridFit | null {
 /** Fold tempo into the 70-180 BPM range (half/double-time disambiguation). */
 export function normalizeTempo(fit: GridFit): GridFit {
   let { bpm, beatIntervalSec } = fit;
+  // 0, NaN or Infinity never folds (0 or Infinity would loop forever)
+  if (!(bpm > 0 && bpm < Infinity && beatIntervalSec > 0 && beatIntervalSec < Infinity)) return fit;
   while (bpm < 70) {
     bpm *= 2;
     beatIntervalSec /= 2;
