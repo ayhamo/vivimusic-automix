@@ -249,6 +249,9 @@ test('A new vocal model: a saved song gets its sung parts again and keeps the re
     apple: { fileKey: 'apple', analysisVersion: '8.v1+apple3', bpm: 90, vocals: curve(10) },
     mixed: { fileKey: 'mixed', analysisVersion: '8.v1+apple3', bpm: 100, vocals: curve(43.07) },
     fresh: { fileKey: 'fresh', analysisVersion: '8.v2', vocalModel: 'fireredvad', bpm: 110, vocals: curve(43.07) },
+    // the model didn't run that time: none, though the song has windows (a short one has none to read)
+    none: { fileKey: 'none', analysisVersion: '8.v2', bpm: 100, durationSec: 100, vocals: [] },
+    short: { fileKey: 'short', analysisVersion: '8.v2', bpm: 100, durationSec: 20, vocals: [] },
   };
   const asked = [], replies = new Map();
   let hear = null, answer = () => ({ type: 'result', result: { vocals: curve(43.07).map((w) => ({ ...w, curve: [0.1] })) } });
@@ -266,11 +269,13 @@ test('A new vocal model: a saved song gets its sung parts again and keeps the re
   const ask = (type, id) => new Promise((r) => { const fileKey = `${id}:${++n}`; replies.set(fileKey, r); hear({ origin: 'https://music.youtube.com', data: { ch: 'vivi-automix', type, id, fileKey, bytes: new ArrayBuffer(8) } }); });
   const old = {};
   for (const id in saved) old[id] = !!(await ask('cached', id)).result.oldVocals;
-  assert.deepEqual(old, { ours: true, apple: false, mixed: true, fresh: false });
+  assert.deepEqual(old, { ours: true, apple: false, mixed: true, fresh: false, none: true, short: false });
   answer = () => ({ type: 'result', result: { vocals: [] } });
   assert.equal((await ask('vocals', 'ours')).type, 'error', 'the model gave none');
   assert.deepEqual(saved.ours.vocals[0].curve, [0.9]);
   answer = () => ({ type: 'result', result: { vocals: [{ startSec: 0, fps: 43.07, curve: [0.1] }] } });
+  assert.equal((await ask('vocals', 'ours')).type, 'error', 'one window of four');
+  answer = () => ({ type: 'result', result: { vocals: [0, 1, 2, 3].map((k) => ({ startSec: k, fps: 43.07, curve: [0.1] })) } });
   const got = (await ask('vocals', 'ours')).result;
   assert.deepEqual([got.vocals[0].curve[0], got.vocalModel], [0.1, 'fireredvad']);
   assert.deepEqual([saved.ours.bpm, saved.ours.analysisVersion, saved.ours.vocals[0].curve[0], saved.ours.oldVocals], [120, '8.v2', 0.1, undefined]);

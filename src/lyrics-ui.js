@@ -1274,8 +1274,10 @@
         if (currentResult !== result) return;
         const el = document.querySelector('.vivi-lyrics-list .vivi-lyrics-line[data-index="' + i + '"]');
         if (!el) return;
+        const trans = el.querySelector('.vivi-lyrics-trans'); // vivi+: the translation stays under the line
         el.textContent = '';
         populateLine(el, result.lines[i], i, result, rv);
+        if (trans) el.appendChild(trans);
       });
     });
   }

@@ -22,9 +22,9 @@ DELETED_HERE = {'src/gate.js', 'src/gate.css', 'src/stargate.js', 'src/loader.js
 FORKED = {'src/crossfade.js': 'src/automix/crossfade.js', 'src/crossfade-page.js': 'src/automix/crossfade-page.js'}
 # upstream files whose functions src/plus/bg-plus.js replaces by reassigning them (copies of ours):
 # upstream's edits to those functions merge without a conflict and then do nothing, so look at them
-SHADOWED = {'src/spotify.js': 'getSpDc, setSpDc, getSecretDict, clearSpotify, spotifyConnectFromBrowser',
+SHADOWED = {'src/spotify.js': 'getSpDc, setSpDc, getSecretDict, clearSpotify, spotifyConnectFromBrowser, getSpotifyToken, spotifyStatus, spotifyCanvasForTrack',
             'src/apple-canvas.js': 'getOrFetchAmpToken, ampGet, extractEditorialVideoUrl, resolveAppleCanvasDirect, searchAndFetchMotion',
-            'src/background.js': 'checkForUpdate'}
+            'src/background.js': 'checkForUpdate, migrateLyricsDefaults'}
 VERSION_LINE = re.compile(r'^\s*"version"\s*:')
 
 

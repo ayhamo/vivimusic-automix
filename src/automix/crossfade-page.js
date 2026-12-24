@@ -180,8 +180,12 @@
   // "Analyse the queue" (spec/automix/analyse-queue.md rule 3): its downloads, one song at a time, kept
   // apart from the mix's own, so they never push out the next song's file
   const spareFiles = new Map();
+  // a song's file from either: the one that is ready, else the one on its way, else a failed one
+  function fileOf(id) {
+    const both = [files.get(id), spareFiles.get(id)].filter(Boolean);
+    return both.find((f) => f.state === 'ready') || both.find((f) => f.state === 'loading') || both[0];
+  }
 
-  const cfg = (k) => { try { return window.ytcfg?.get?.(k); } catch { return undefined; } };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const refused = (msg) => Object.assign(new Error(msg), { refused: true });
 
@@ -197,7 +201,9 @@
     const isDrc = (f) => f.isDrc === true || /(^|[;,])drc=1\b/.test(String(f.xtags || '')) || /drc/i.test(String(f.audioTrack?.id || ''));
     const plain = all.filter((f) => !isDrc(f));
     const audio = plain.length ? plain : all;
-    const picks = [audio.find((f) => /webm/.test(f.mimeType)), audio.find((f) => /mp4/.test(f.mimeType))].filter(Boolean);
+    const MAX = 64e6;   // the relay's limit (fx-headers.js VIVI_NET_FETCH_MAX)
+    if (audio.length && audio.every((f) => Number(f.contentLength) > MAX)) throw new Error('the song is too long to download');
+    const picks = [audio.find((f) => Number(f.contentLength) <= MAX && /webm/.test(f.mimeType)), audio.find((f) => Number(f.contentLength) <= MAX && /mp4/.test(f.mimeType))].filter(Boolean);
     if (!picks.length) throw new Error('no plain audio URL');
     // A picture wider than 1.2:1 is a music video; a square
     // one is YouTube's art track for the song. The loop mix leaves videos alone.
@@ -215,21 +221,21 @@
   const viaExtension = new Set();   // URLs the page itself can't fetch
   const relayWait = new Map();      // rid -> { resolve, reject, timer }
   let relaySeq = 0;
-  function relayRange(url) {
+  function relayRange(url, whole = false) {
     return new Promise((resolve, reject) => {
       const rid = ++relaySeq;
-      const timer = setTimeout(() => { relayWait.delete(rid); reject(new Error('extension fetch timed out')); }, 30000);
+      const timer = setTimeout(() => { relayWait.delete(rid); reject(new Error('extension fetch timed out')); }, whole ? 115000 : 30000);
       relayWait.set(rid, { resolve, reject, timer });
-      say({ type: 'range', rid, url });
+      say({ type: 'range', rid, url, whole });
     });
   }
   // A whole file in one range always goes through the extension: a page fetch blocked by CORS
   // (1 song in 4, measured 2026-12-11) is a request spent for nothing before the relay gets it.
   async function getRange(url, a, b, whole = false) {
     const ranged = url + '&range=' + a + '-' + b;
-    if (whole || viaExtension.has(url)) return relayRange(ranged);
+    if (whole || viaExtension.has(url)) return relayRange(ranged, whole);
     try {
-      return await fetch(ranged, { credentials: 'omit' });
+      return await fetch(ranged, { credentials: 'omit', signal: AbortSignal.timeout(30000) });
     } catch (e) {
       if (!(e instanceof TypeError)) throw e;
       if (viaExtension.size > 20) viaExtension.clear();
@@ -259,6 +265,8 @@
       } catch (e) {
         if (e.refused) throw e;
         last = String(e?.message || e);
+        // (a whole song that didn't make it in 110 s won't the next time either: not asked for again and again)
+        if (whole && /time[d-]? ?out|abort/i.test(last)) throw Object.assign(new Error('too slow: ' + last), { slow: true });
       }
     }
     throw new Error(last || 'network error');
@@ -309,6 +317,7 @@
         } catch (e) {
           lastErr = e;
           if (!wanted()) return null;
+          if (e.slow) throw e;
           if (!e.refused || pass === 1) break;
           // (the phone, 2026-12-11: YouTube can serve a visitor id only a file's first 1 MB and refuse the
           // rest, with no pcm2 on its links; a new visitor id gets the whole file: so it is dropped first)
@@ -327,7 +336,11 @@
     if (!id) return;
     const map = spare ? spareFiles : files, cap = spare ? 1 : MAX_FILES;
     const old = map.get(id);
-    if (old && !(retry && old.state === 'failed')) return;
+    if (old && !(retry && old.state === 'failed')) {
+      // (here already: said again, or the asker waits for good)
+      if (old.state === 'ready') say({ type: 'prefetch', id, state: 'ready', why: '', client: old.client || '', spare });
+      return;
+    }
     const me = { id, state: 'loading' };
     map.delete(id);
     map.set(id, me);
@@ -358,6 +371,7 @@
         } catch (e) {
           if (!wanted()) { dropped(); return; }
           errors.push(c.name + ': ' + (e?.message || e));
+          if (e?.slow) break;
         }
       }
       if (me.state !== 'ready') {
@@ -762,14 +776,14 @@
         // that failed in an earlier run is downloaded again (a new run: analyse-queue.md rule 3). Without an
         // answer here the run waited 2 minutes on it and counted it failed (audit 2026-12-16)
         const id = String(d.id || '');
-        if ((files.get(id) || spareFiles.get(id))?.state === 'ready') say({ type: 'prefetch', id, state: 'ready', spare: true });
+        if (fileOf(id)?.state === 'ready') say({ type: 'prefetch', id, state: 'ready', spare: true });
         else prefetchSong(id, true, true);
       } else if (capturing) prefetchSong(String(d.id || ''), !!d.retry);
     } else if (d.type === 'bytes') {
       // A downloaded song for automix's analysis, waited for if still loading.
       const id = String(d.id || '');
-      let f = files.get(id) || spareFiles.get(id);
-      if (f?.state === 'loading') { await f.done; f = files.get(id) || spareFiles.get(id); }
+      let f = fileOf(id);
+      if (f?.state === 'loading') { await f.done; f = fileOf(id); }
       if (f?.state === 'ready') {
         const bytes = f.file.slice().buffer;
         if (spareFiles.get(id) === f) spareFiles.delete(id);   // handed over once: the analysis keeps its own copy

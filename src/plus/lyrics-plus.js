@@ -313,7 +313,10 @@
         }
       }
     }
-    // 2. If still no lyrics, search title-only on LRCLIB, Paxsenix, and Genius (fixes remix/channel uploads)
+    // 2. YouTube Music's own timed lyrics, then YouTube's captions, after every source asked by title and artist (lyrics.md §11.3, 11.6)
+    if (!best && on('ytmusic')) best = await fromYtMusic(track);
+    if (!best && on('ytcaptions')) best = await fromYtCaptions(track);
+    // 3. Still none: LRCLIB, Paxsenix and Genius by the title alone (remixes, channel uploads). Last, as it can be another song
     if (!best && track.artist) {
       log('Retrying lyrics search title-only for:', track.song);
       const titleOnlyTrack = { ...track, artist: '' };
@@ -325,9 +328,6 @@
         best = await raceProviders(titleJobs, onUpdate);
       }
     }
-    // 3. YouTube Music's own timed lyrics, then YouTube's captions, after every other source (lyrics.md §11.3, 11.6)
-    if (!best && on('ytmusic')) best = await fromYtMusic(track);
-    if (!best && on('ytcaptions')) best = await fromYtCaptions(track);
     return best;
   }
 

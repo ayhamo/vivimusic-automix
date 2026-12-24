@@ -258,7 +258,7 @@
     const id = saveFor, ms = saveMs;
     window.__viviMapWrite('viviLyricsOffsetById', (map) => {
       delete map[id];
-      if (ms) map[id] = ms;
+      map[id] = ms;   // (0 too: set back to 0, the older per-provider offset must not come back)
       const all = Object.keys(map);
       if (all.length > OFFSET_MAX_SONGS) all.slice(0, all.length - OFFSET_MAX_SONGS).forEach((k) => delete map[k]);
     }).catch(() => { /* kept for this page */ });
@@ -268,7 +268,7 @@
     if (!id) return;
     const next = { ...byId };
     delete next[id];
-    if (ms) next[id] = ms;
+    next[id] = ms;
     const keys = Object.keys(next);
     if (keys.length > OFFSET_MAX_SONGS) keys.slice(0, keys.length - OFFSET_MAX_SONGS).forEach((k) => delete next[k]);
     byId = next;
@@ -499,6 +499,7 @@
       transCache.set(key, got);
       if (transCache.size > 20) transCache.delete(transCache.keys().next().value);
     }
+    await null;   // (kept from before: the panel puts the list on the page right after this call)
     if (lastResult !== result || !list.isConnected || !translateOn) return;
     if (got.src.split('-')[0].toLowerCase() === tl.split('-')[0].toLowerCase()) return;   // already in that language
     const lineEls = list.querySelectorAll('.vivi-lyrics-line');

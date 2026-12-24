@@ -17,8 +17,8 @@
  *   syncCanvasWithSong(playing)  Canvas media pause/resume with the song
  *   lyricsCanvas / setLyricsCanvas / canvasSettings  Spotify Canvas behind
  *        the lyrics or the side panel, plus the blur settings
- *   newTrack / settings / storageDefaults / applyStored  wheel volume,
- *        Apple artist art, nerd stats
+ *   otherRendition / takeOver  Apple's second rendition when the first fails
+ *   settings / storageDefaults / applyStored  wheel volume, nerd stats
  *   listenbrainz.{resourceSaver, reset, tick, settings}  ListenBrainz
  */
 (() => {
@@ -455,43 +455,6 @@
     }, { passive: false });
   }
 
-  // ───────────────────────── Apple Artist Hero Art & Palette ─────────────────────────
-  let appleArtistArtEnabled = true;
-  let currentAppleArtistArt = null;
-  const appleArtistArtCache = new Map();   // artist -> pending/finished lookup, the newest 200 artists
-
-  async function applyAppleArtistArtForTrack(track) {
-    if (!appleArtistArtEnabled || !track?.artist) return;
-    const cleanArtist = window.__viviLyrics?.cleanArtistForLyrics?.(track.artist) || track.artist;
-    try {
-      if (!appleArtistArtCache.has(cleanArtist)) {
-        appleArtistArtCache.set(cleanArtist, chrome.runtime.sendMessage({ type: 'VIVI_APPLE_ARTIST_ART', artist: cleanArtist }).catch(() => null));
-        if (appleArtistArtCache.size > 200) appleArtistArtCache.delete(appleArtistArtCache.keys().next().value);
-      }
-      const key = C.trackKey(), asked = appleArtistArtCache.get(cleanArtist);
-      const res = await asked;
-      // (a failed lookup isn't kept: the artist is asked again on a later play)
-      if (!res?.ok && appleArtistArtCache.get(cleanArtist) === asked) appleArtistArtCache.delete(cleanArtist);
-      // (the song moved on while it was asked: a slower answer must not paint over the next artist's)
-      if (C.trackKey() !== key) return;
-      if (!res?.ok || !res.art || !appleArtistArtEnabled) return;
-      currentAppleArtistArt = res.art;
-
-      const root = document.documentElement;
-      if (res.art.background) root.style.setProperty('--vivi-apple-bg', res.art.background);
-      if (res.art.accent) root.style.setProperty('--vivi-apple-accent', res.art.accent);
-      if (res.art.keyColor) root.style.setProperty('--vivi-apple-key', res.art.keyColor);
-
-      const playerBg = document.querySelector('ytmusic-player#player, #main-panel');
-      if (playerBg && res.art.background) {
-        playerBg.style.setProperty('--ytmusic-player-background-color', res.art.background);
-      }
-    } catch { /* context gone */ }
-  }
-
-  // handleTrackChange, new song (with the lyrics and SponsorBlock work).
-  P.newTrack = (track) => { applyAppleArtistArtForTrack(track); };
-
   // ───────────────────────── Automix "Stats for Nerds" Overlay ─────────────────────────
   let nerdStatsEnabled = false;
   let nerdStatsEl = null;
@@ -499,6 +462,7 @@
   function createNerdStatsOverlay() {
     if (nerdStatsEl) return nerdStatsEl;
     const el = document.createElement('div');
+    document.getElementById('vivi-nerd-stats')?.remove();   // (an older copy of the extension's, after an update)
     el.id = 'vivi-nerd-stats';
     el.style.cssText = `
       position: fixed;
@@ -581,19 +545,25 @@
     }
   }
 
+  // Apple's other rendition of a video, kept for the places that inject the art again with its address alone.
+  let rendition = null;
+  P.otherRendition = (videoUrl, other) => {
+    if (videoUrl && other) rendition = { videoUrl, other };
+    return other || (rendition?.videoUrl === videoUrl ? rendition.other : null);
+  };
+  // It takes the failed frame's place: the same overlay (its marks and its box), shown once it plays.
+  P.takeOver = (alt, frame) => {
+    for (const k of ['viviAppleOverlay', 'viviAppleSourceUrl', 'viviAppleOriginalUrl', 'viviAppleSlot', 'viviAppleRadius']) if (frame.dataset[k] != null) alt.dataset[k] = frame.dataset[k];
+    alt.style.cssText = frame.style.cssText;
+    alt.style.opacity = '0';
+    const show = () => { alt.style.opacity = '1'; };
+    for (const t of ['vivi-apple-playing', 'canplay']) alt.addEventListener(t, show, { once: true });
+    setTimeout(show, 2500);
+  };
+
   // Settings message, after the Canvas re-check.
   P.settings = (msg) => {
     if ('wheelVolumeEnabled' in msg) wheelVolumeEnabled = msg.wheelVolumeEnabled !== false;
-    if ('appleArtistArtEnabled' in msg) {
-      appleArtistArtEnabled = msg.appleArtistArtEnabled !== false;
-      const track = C.getCurrentTrack();
-      if (track && appleArtistArtEnabled) applyAppleArtistArtForTrack(track);
-      if (!appleArtistArtEnabled) {   // switched off from the popup: drop the colours already set
-        currentAppleArtistArt = null;
-        for (const v of ['--vivi-apple-bg', '--vivi-apple-accent', '--vivi-apple-key']) document.documentElement.style.removeProperty(v);
-        document.querySelector('ytmusic-player#player, #main-panel')?.style.removeProperty('--ytmusic-player-background-color');
-      }
-    }
     if ('nerdStatsEnabled' in msg) {
       nerdStatsEnabled = msg.nerdStatsEnabled === true;
       updateNerdStatsHUD();
@@ -604,7 +574,7 @@
   // Merged into content.js's main settings read; applyStored() gets these
   // keys back right after applyTheme(), before applyResourceSaverState().
   P.storageDefaults = {
-    wheelVolumeEnabled: true, appleArtistArtEnabled: true, nerdStatsEnabled: false,
+    wheelVolumeEnabled: true, nerdStatsEnabled: false,
     spotifyCanvasPlacement: 'cover', lyricsLineBlur: 'low', canvasBlurPx: 3,
     canvasSourceOrder: '', canvasSourcesOn: '',
     ...LISTENBRAINZ_DEFAULTS,
@@ -616,7 +586,6 @@
     if (CS) canvasSet = CS.read(stored);
     applyBlurSettings(stored.lyricsLineBlur, stored.canvasBlurPx);
     wheelVolumeEnabled = stored.wheelVolumeEnabled !== false;
-    appleArtistArtEnabled = stored.appleArtistArtEnabled !== false;
     nerdStatsEnabled = stored.nerdStatsEnabled === true;
     updateNerdStatsHUD();
     // applyResourceSaverState() runs later in the same callback.

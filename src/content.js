@@ -1457,7 +1457,7 @@
       if (isAppleCdnHlsUrl(videoUrl)) {
         const fallbackToImage = () => {
           const alt = fallbackVideoUrl && fallbackVideoUrl !== videoUrl && makeMediaEl({ videoUrl: fallbackVideoUrl, imageUrl }, wrapper, options); // vivi+ hook: Apple's other rendition first
-          if (alt) { alt.style.opacity = frame.style.opacity || '1'; frame.replaceWith(alt); return; } // vivi+ hook
+          if (alt) { VP.takeOver(alt, frame); frame.replaceWith(alt); return; } // vivi+ hook
           if (imageUrl) {
             const img = makeMediaEl({ videoUrl: null, imageUrl }, wrapper, { appleOverlay });
             if (img) {
@@ -2074,11 +2074,12 @@
 
   }
 
-  function injectAppleArtwork({ videoUrl, imageUrl }, attempt = 0, token = canvasRenderToken, trackKey = currentTrackKey) {
+  function injectAppleArtwork({ videoUrl, imageUrl, fallbackVideoUrl }, attempt = 0, token = canvasRenderToken, trackKey = currentTrackKey) {
     if (token !== canvasRenderToken || trackKey !== currentTrackKey) return;
     if (!appleCanvasEnabled || document.hidden || !(isMainPlayerPageActive() || isFullscreenPlayerView())) return;
     if (isRealMusicVideo()) return;
 
+    fallbackVideoUrl = VP.otherRendition(videoUrl, fallbackVideoUrl); // vivi+ hook
     setBackgroundVar(imageUrl);
 
     // No real motion-Canvas video for this track — only a static iTunes cover
@@ -2104,12 +2105,12 @@
     const barImg = document.querySelector(APPLE_BAR_IMG_SELECTOR);
     if (!mainImg && !barImg) {
       if (attempt < 20) {
-        setTimeout(() => injectAppleArtwork({ videoUrl, imageUrl }, attempt + 1, token, trackKey), 120);
+        setTimeout(() => injectAppleArtwork({ videoUrl, imageUrl, fallbackVideoUrl }, attempt + 1, token, trackKey), 120);
       }
       return;
     }
 
-    activeAppleArtwork = { videoUrl, imageUrl };
+    activeAppleArtwork = { videoUrl, imageUrl, fallbackVideoUrl };
     startAppleOverlayObserver();
     if (mainImg) ensureAppleOverlayOnImage(mainImg, activeAppleArtwork);
     if (barImg) ensureAppleOverlayOnImage(barImg, activeAppleArtwork);
@@ -3046,7 +3047,6 @@
     // without redoing lyrics / SponsorBlock / title work for it.
     if (key !== currentTrackKey && !recover) {
       window.__viviLyricsUI?.handleTrack(track);
-      VP.newTrack?.(track); // vivi+ hook: Apple artist art
     }
     if (key === currentTrackKey && !recover) return;
     currentTrackKey = key;

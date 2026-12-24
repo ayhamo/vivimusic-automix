@@ -215,36 +215,11 @@
     return score(candidate, { title, artist, durationSec }) !== null;
   }
 
-  /** TrackMatcher.hasConflictingAlbums. */
-  function hasConflictingAlbums(candidates                  , target             )          {
-    if (target.album?.trim()) return false;
-    const comparable =
-      target.durationSec != null ? candidates.filter((c) => withinSeconds(c, target, DURATION_LIMIT_SEC)) : candidates;
-    if (target.durationSec != null && comparable.length === 0) return false;
-    return new Set(comparable.map((c) => albumKey(c.album)).filter((k)              => !!k)).size > 1;
-  }
-
-  /** TrackMatcher.uniquelyMostCreditedCloseMatch. */
-  function uniquelyMostCreditedCloseMatch                          (candidates     , target             )           {
-    const close = candidates.filter((c) => withinSeconds(c, target, DURATION_LIMIT_SEC));
-    if (close.length < 2) return null;
-    const counted = close.map((c) => ({ c, n: artistNames(c.artist).length }));
-    const top = Math.max(...counted.map((x) => x.n));
-    if (top < 2) return null;
-    const winners = counted.filter((x) => x.n === top);
-    return winners.length === 1 ? winners[0] .c : null;
-  }
-
   function withinSeconds(candidate                , target             , seconds        )          {
     const wanted = target.durationSec;
     const got = positive(candidate.durationSec);
     if (wanted == null || got === null) return false;
     return Math.abs(wanted - got) <= seconds;
-  }
-
-  function isSevereMismatch(expectedSec               , actualSec               )          {
-    if (expectedSec == null || actualSec == null) return false;
-    return Math.abs(actualSec - expectedSec) > DURATION_LIMIT_SEC;
   }
 
   /** secondsOf's `takeIf { it > 0 }`: an unstated runtime is null, not zero. */
@@ -571,7 +546,7 @@
     return [...wanted.context].some((w) => got.context.has(w)) ? CONTEXT_SHARED : 0;
   }
 
-  const api = { DURATION_LIMIT_SEC, isMashup, normalize, foldLatin, queries, searchableTitle, primaryArtist, sharesArtist, best, ranked, score, matches, hasConflictingAlbums, uniquelyMostCreditedCloseMatch, withinSeconds, isSevereMismatch, parseTitle, isTranslationMatch, hasFilingLatin, scriptMates, romajiOf, artistNames, albumVersionMarkers };
+  const api = { DURATION_LIMIT_SEC, isMashup, normalize, foldLatin, queries, searchableTitle, primaryArtist, sharesArtist, best, ranked, score, matches, withinSeconds, parseTitle, isTranslationMatch, hasFilingLatin, scriptMates, romajiOf, artistNames, albumVersionMarkers };
   globalThis.__viviTrackMatcher = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
 })();

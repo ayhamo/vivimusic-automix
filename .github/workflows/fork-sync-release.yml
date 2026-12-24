@@ -54,7 +54,7 @@ jobs:
           for v in "$gh_tag" "$amo_version"; do
             if ! [[ "$v" =~ ^[vV]?[0-9A-Za-z._-]+$ ]]; then echo "refusing an upstream version that isn't plain: '$v'"; exit 1; fi
           done
-          ours=$(gh api "repos/$GITHUB_REPOSITORY/commits/${GITHUB_REF_NAME}" --jq .sha)
+          ours="$GITHUB_SHA"   # the commit this run builds, whatever is pushed meanwhile
           # the build number before the commit: GitHub sorts same-day releases by tag name, and a bare
           # hash put 11.5.0.42 (e07f670) above 11.5.0.43 (1db61b0). b<run number, 5 digits> = the version's last part.
           tag="fork-${gh_tag}-amo${amo_version}-b$(printf %05d "$GITHUB_RUN_NUMBER")-${ours:0:7}"
@@ -199,12 +199,8 @@ jobs:
           OLD_TAG: ${{ needs.check.outputs.old_tag }}
         run: |
           set -euo pipefail
-          # force: this commit's earlier release goes (its tag had another build number)
-          for t in "$OLD_TAG" "$TAG"; do
-            if [ -n "$t" ] && gh release view "$t" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-              gh release delete "$t" -R "$GITHUB_REPOSITORY" --yes --cleanup-tag
-            fi
-          done
+          drop() { if [ -n "$1" ] && gh release view "$1" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then gh release delete "$1" -R "$GITHUB_REPOSITORY" --yes --cleanup-tag; fi; }
+          drop "$TAG"   # (this run started again: the same tag)
           {
             echo "Vivimusic Web+ ${VERSION}: this fork's patches on top of upstream, for Firefox and for Edge / Chrome."
             echo
@@ -224,3 +220,5 @@ jobs:
           gh release create "$TAG" "${files[@]}" -R "$GITHUB_REPOSITORY" \
             --title "Vivimusic Web+ ${VERSION} (upstream ${GH_TAG}, AMO ${AMO_VERSION})" \
             --notes-file notes.md --latest
+          # force: this commit's earlier release goes (its tag had another build number), once the new one is up
+          if [ "$OLD_TAG" != "$TAG" ]; then drop "$OLD_TAG"; fi

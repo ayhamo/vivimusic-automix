@@ -82,7 +82,7 @@
     if (r.videoUrl) {
       const id = 'vivi-artist-' + my;
       const frame = document.createElement('iframe');
-      frame.src = chrome.runtime.getURL(`src/apple-canvas-player.html?fit=cover&id=${encodeURIComponent(id)}&r=0#${encodeURIComponent(r.videoUrl)}`);
+      frame.src = chrome.runtime.getURL(`src/apple-canvas-player.html?fit=cover&id=${encodeURIComponent(id)}#${encodeURIComponent(r.videoUrl)}`);
       frame.setAttribute('allow', 'autoplay');
       frame.setAttribute('frameborder', '0');
       frame.style.cssText = 'position:absolute; inset:0; width:100%; height:100%; border:0; background:transparent; color-scheme:light; opacity:0; transition:opacity .4s;';

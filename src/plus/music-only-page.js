@@ -138,6 +138,20 @@
     return out;
   }
 
+  const failed = new Map();   // video id -> { n, until }: its search failed
+  // the playing entry: the selected one, unless another is the song that plays (a watch?v=X&list=… link can
+  // leave the selected index at 0 while X plays further down; crossfade-page.js playingAt)
+  function playingAt(q) {
+    const sel = q?.selectedItemIndex, playing = document.documentElement.dataset.viviPlayingId || '';
+    const is = (it) => {
+      const w = it?.playlistPanelVideoWrapperRenderer;
+      return [w?.primaryRenderer?.playlistPanelVideoRenderer, it?.playlistPanelVideoRenderer, w?.counterpart?.[0]?.counterpartRenderer?.playlistPanelVideoRenderer].some((r) => r?.videoId === playing);
+    };
+    if (!playing || !q?.items || is(q.items[sel])) return sel;
+    const at = q.items.findIndex(is);
+    return at < 0 ? sel : at;
+  }
+
   async function tick() {
     try {
       const playing = document.getElementById('movie_player')?.getVideoData?.()?.video_id || '';
@@ -146,7 +160,7 @@
     if (busy || document.documentElement.dataset.viviMusicOnly !== '1') return;
     const st = queueStore();
     const q = st?.getState?.()?.queue;
-    const sel = q?.selectedItemIndex;
+    const sel = playingAt(q);
     const item = q?.items?.[sel];
     if (!item || item.playlistPanelVideoWrapperRenderer?.counterpart) return;
     const pr = item.playlistPanelVideoWrapperRenderer?.primaryRenderer?.playlistPanelVideoRenderer || item.playlistPanelVideoRenderer;
@@ -155,25 +169,31 @@
     const vid = pr.videoId;
     let song = found.get(vid);
     if (song === undefined) {
+      const w = failed.get(vid);
+      if (w && Date.now() < w.until) return;
       busy = true;
       try {
         song = await findSong(text(pr.title), text(pr.shortBylineText || pr.longBylineText).split(' • ')[0], secs(text(pr.lengthText)));
       } catch (e) {
         log('song search failed:', e?.message || e);
-        return;   // not remembered: tried again on the next tick
+        // tried again after 30 s, then twice as long each time (up to 16 minutes): a rate limit isn't fed
+        failed.set(vid, { n: (w?.n || 0) + 1, until: Date.now() + 30e3 * 2 ** Math.min(w?.n || 0, 5) });
+        while (failed.size > 200) failed.delete(failed.keys().next().value);
+        return;
       } finally { busy = false; }
+      failed.delete(vid);
       found.set(vid, song);
       while (found.size > 200) found.delete(found.keys().next().value);
     }
     if (!song) return;
     // the queue may have moved on during the search
     const q2 = st.getState().queue;
-    const now = q2.items[q2.selectedItemIndex];
+    const at = playingAt(q2), now = q2.items[at];
     const pr2 = now?.playlistPanelVideoWrapperRenderer?.primaryRenderer?.playlistPanelVideoRenderer || now?.playlistPanelVideoRenderer;
     if (pr2?.videoId !== vid || now.playlistPanelVideoWrapperRenderer?.counterpart || document.documentElement.dataset.viviMusicOnly !== '1') return;
     st.dispatch({
       type: 'UPDATE_ITEMS',
-      payload: { items: [withPair(now, pr2, song), ...q2.items.slice(q2.selectedItemIndex + 1)], currentIndex: q2.selectedItemIndex - 1, shouldAssignIds: false, nextQueueItemId: q2.nextQueueItemId },
+      payload: { items: [withPair(now, pr2, song), ...q2.items.slice(at + 1)], currentIndex: at - 1, shouldAssignIds: false, nextQueueItemId: q2.nextQueueItemId },
     });
     log('paired', vid, 'with its song version', song.id, `'${song.title}'`, '(YouTube Music had no pair for it)');
   }

@@ -46,7 +46,7 @@ Vivimusic Web is made by **[Archimetrix](https://github.com/Archimetrix/VIVIMUSI
 - Canvas and artwork: pause with the song, sturdier Apple animated-art lookups, failed lookups no longer cached, a choice of where the Spotify Canvas plays.
 - Spotify Connect and Disconnect fixed (Disconnect no longer logs you out of Spotify).
 - **Prefer music-only version** (off by default): switches music videos to their song version, in place in the queue. When YouTube Music has no pair for a video, the extension finds the song itself.
-- Title cleaner, mouse-wheel volume, Apple Music artist colours, a Stats for Nerds HUD (Shift+D), and no donation links in the popup.
+- Title cleaner, mouse-wheel volume, a Stats for Nerds HUD (Shift+D), and no donation links in the popup.
 - Firefox: storage reads that retry, a CSP-safe analysis worker.
 - Update check points at this fork's releases.
 
@@ -82,6 +82,8 @@ This builds `vivimusic-automix-firefox.zip` and `vivimusic-automix-edge-chrome.z
 Added in this fork (licence texts in [`NOTICES-PLUS.md`](../NOTICES-PLUS.md)):
 
 - [Metrolist](https://github.com/MetrolistGroup/Metrolist) (GPL-3.0): Spotify canvas lookup, canvas settings, Apple artist images, lyrics timing and duet sides
+- [Morphe patches](https://github.com/MorpheApp/morphe-patches) (GPL-3.0): how the audio is asked for
+- [Mornye](https://github.com/mornyeapp/Mornye) (LGPL-3.0): lyrics drawn slightly ahead of the audio
 - [AutoMix](https://github.com/heydavidf/automix) by heydavidf (AGPL-3.0): the base of Automix
 - Song analysis: [Beat This!](https://github.com/CPJKU/beat_this) and [ONNX Runtime](https://github.com/microsoft/onnxruntime) (MIT), [FireRedVAD](https://github.com/FireRedTeam/FireRedVAD) (Apache-2.0), [Essentia](https://github.com/MTG/essentia.js) (AGPL-3.0)
 - [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) (MIT)

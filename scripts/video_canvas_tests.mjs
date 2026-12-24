@@ -235,8 +235,7 @@ const flat = (v) => new Array(W * H).fill(v);
   const relay = src('src/plus/video-canvas.js');
   check('video-canvas relay: https, no redirect, a time limit and a cap', /u\?\.protocol !== 'https:'/.test(relay) && /redirect: 'error', signal: AbortSignal\.timeout\(15000\)/.test(relay) && /readCapped\(r, FETCH_MAX\)/.test(relay) && /const FETCH_MAX = 8e6;/.test(relay));
   check('music-only search: 15 s, cleared after the answer is read', /const timer = setTimeout\(\(\) => ac\.abort\(\), 15000\);[\s\S]*signal: ac\.signal,[\s\S]*json = await res\.json\(\);\n\s+\} finally \{ clearTimeout\(timer\); \}/.test(src('src/plus/music-only-page.js')));
-  check('best part: known only with a part', /if \(cur\.auto != null\) cur\.knownAtMs = posMs\(\);/.test(src('src/plus/best-part.js')));
-  check('Apple artist art: a stale answer is dropped, a failed one forgotten', /if \(!res\?\.ok && appleArtistArtCache\.get\(cleanArtist\) === asked\) appleArtistArtCache\.delete\(cleanArtist\);\n[^\n]*\n\s+if \(C\.trackKey\(\) !== key\) return;/.test(cp));
+  check('best part: known only with a part, and not in an ad', /if \(cur\.auto != null && !inAd\(\)\) cur\.knownAtMs = posMs\(\);/.test(src('src/plus/best-part.js')));
   check('bg-canvas: the JSON read inside the time limit', /json: await readJson\(r\) \};\n\s+\} finally \{ clearTimeout\(t\); \}/.test(src('src/plus/bg-canvas.js')));
   check('captions: 6 s each, body and all', /await timed\(q\.href, \{ credentials: 'include' \}, 6000,/.test(src('src/plus/video-canvas-page.js')));
 }

@@ -44,7 +44,6 @@
       "https://music.apple.com/*",
       "https://www.last.fm/*",
       "https://*.scdn.co/*",
-      "https://*.spotifycdn.com/*",
       "https://*.ggpht.com/*",
       "https://*.ytimg.com/*"
     ]

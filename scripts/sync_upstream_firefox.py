@@ -18,7 +18,7 @@ differs from it, the difference is printed so it can be applied by hand, then
 recorded with --accept-manifest.
 
 Exit code 2 means something needs a human (conflict markers, new manifest
-changes, or an AMO entry pointing outside the repo); the CI workflow fails on it.
+changes, a changed AMO-only file, or an AMO entry pointing outside the repo); the CI workflow fails on it.
 
 Usage (from the repo root, with the upstream remote fetched):
     git fetch upstream --tags
@@ -29,6 +29,7 @@ Options: --tag v10.1.2 (default: "v" + AMO version), --remote upstream,
 """
 import argparse
 import difflib
+import hashlib
 import io
 import json
 import os
@@ -48,6 +49,8 @@ SKIP = {'src/gate.js', 'src/gate.css', 'src/stargate.js', 'src/loader.js', 'src/
 # (popup.js no longer: the update notice is drawn by plus/popup-plus.js through a hook line.)
 KEEP_OURS = {'src/background.js'}
 AMO_MANIFEST_BASELINE = os.path.join(ROOT, 'upstream-amo', 'manifest-last-synced.json')
+# files only the AMO build has and we changed: no base to merge with, so their hashes as last handled
+AMO_ONLY_BASELINE = os.path.join(ROOT, 'upstream-amo', 'amo-only-last-synced.json')
 TEXT_EXT = ('.js', '.css', '.html', '.json', '.md', '.txt')
 
 
@@ -81,7 +84,7 @@ def main():
 
     raw = urllib.request.urlopen(url, timeout=300).read()
     xpi = zipfile.ZipFile(io.BytesIO(raw))
-    conflicts, changed, added, outside = [], [], [], []
+    conflicts, changed, added, outside, amo_only = [], [], [], [], {}
     with tempfile.TemporaryDirectory(prefix='vivi-sync-') as tmp:
         for name in sorted(xpi.namelist()):
             if name.endswith(('/', '.orig')) or name.startswith('META-INF/') or name in SKIP:
@@ -99,6 +102,8 @@ def main():
                     if a.apply:
                         os.makedirs(os.path.dirname(local), exist_ok=True)
                         open(local, 'wb').write(theirs)
+                if name.endswith(TEXT_EXT):
+                    amo_only[name] = hashlib.sha256(lf(theirs)).hexdigest()
                 continue
             base = base_r.stdout
             if not name.endswith(TEXT_EXT):
@@ -127,7 +132,12 @@ def main():
     m_seen = open(AMO_MANIFEST_BASELINE, encoding='utf-8').read() if os.path.exists(AMO_MANIFEST_BASELINE) else ''
     diff = list(difflib.unified_diff(lf(m_seen.encode()).decode().splitlines(), lf(m_amo.encode()).decode().splitlines(),
                                      'last synced AMO manifest', f'amo-{ver}/manifest.json', lineterm=''))
+    seen = json.load(open(AMO_ONLY_BASELINE, encoding='utf-8')) if os.path.exists(AMO_ONLY_BASELINE) else {}
+    by_hand = [n for n, h in amo_only.items() if n not in added and seen.get(n) != h]
     if a.accept_manifest:
+        with open(AMO_ONLY_BASELINE, 'w', encoding='utf-8', newline='') as fh:
+            fh.write(json.dumps(amo_only, indent=2) + '\n')
+        by_hand = []
         open(AMO_MANIFEST_BASELINE, 'w', encoding='utf-8', newline='').write(m_amo)
         print('recorded the current AMO manifest as handled')
         diff = []
@@ -139,6 +149,8 @@ def main():
     print(f'new AMO-only files, {mode}: {added or "none"}')
     if outside:
         print(f'AMO entries pointing outside the repo, skipped (look at the AMO build): {outside}')
+    if by_hand:
+        print(f'AMO-only files changed upstream, no base to merge with: compare by hand, then rerun with --accept-manifest: {by_hand}')
     print()
     if diff:
         print('manifest.json: new upstream Firefox manifest changes, apply by hand, then rerun with --accept-manifest:')
@@ -146,7 +158,7 @@ def main():
             print('  ' + line)
     else:
         print('manifest.json: nothing new from upstream')
-    return 2 if (conflicts or diff or outside) else 0
+    return 2 if (conflicts or diff or outside or by_hand) else 0
 
 
 if __name__ == '__main__':

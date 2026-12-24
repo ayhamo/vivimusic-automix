@@ -24,6 +24,8 @@ ZIP_CHROMIUM = 'vivimusic-automix-edge-chrome.zip'
 SHIP_FILES = ['manifest.json', 'LICENSE', 'LICENSE-GPL-3.0', 'THIRD_PARTY_NOTICES.md', 'NOTICES-PLUS.md', 'readme.md']
 SHIP_DIRS = ['src', 'icons']
 SKIP_DIRS = {'__pycache__'}
+# upstream's own updater and a script nothing loads here
+SKIP_FILES = {'src/smooth-update.js', 'src/updater.html', 'src/updater.js', 'src/info-popover.js'}
 
 
 def chromium_manifest(manifest):
@@ -52,7 +54,9 @@ def files():
                 if f.endswith(('.tmp', '.orig')):
                     continue
                 p = os.path.join(d, f)
-                yield p, os.path.relpath(p, ROOT).replace(os.sep, '/')
+                name = os.path.relpath(p, ROOT).replace(os.sep, '/')
+                if name not in SKIP_FILES:
+                    yield p, name
 
 
 def build(out, manifest_text):

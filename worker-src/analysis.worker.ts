@@ -11,7 +11,7 @@ import Essentia from 'essentia.js/dist/essentia.js-core.es.js';
 import { fitGrid, normalizeTempo, findDownbeat } from './beatgrid';
 import { energyCurve, detectIntroOutro } from './energy';
 import { toCamelot } from './camelot';
-import { setUrls, trackBeats, vocalCurve, VOCAL_FPS, type ModelGrid } from './models';
+import { beatModelMissing, setUrls, trackBeats, vocalCurve, VOCAL_FPS, type ModelGrid } from './models';
 import type { BeatSide, LocalGrid, VocalWindow } from './types';
 
 /** The first message: where the extension keeps the wasm and the models. Answered with { type: 'ready' }. */
@@ -58,6 +58,8 @@ interface SongResult {
   tailGrid: LocalGrid | null;
   headBeats: BeatSide | null;
   tailBeats: BeatSide | null;
+  /** The beat model didn't load: the host doesn't keep this analysis. */
+  noBeatModel?: true;
 }
 
 const ready = new Promise<void>((resolve) => {
@@ -105,6 +107,7 @@ self.onmessage = async (ev: MessageEvent<InitRequest | AnalyzeRequest>) => {
     }
     if (result.tailBeats) result.tailGrid = localGrid(result.tailBeats);
 
+    if (beatWindows.length && beatModelMissing) result.noBeatModel = true;
     postMessage({ type: 'result', fileKey, result } satisfies AnalyzeResponse);
   } catch (e) {
     postMessage({ type: 'error', fileKey, message: String(e) } satisfies AnalyzeResponse);

@@ -21,7 +21,9 @@ were added in this fork and keep their own licences.
 | Project | Used for | License | Source |
 |---|---|---|---|
 | AutoMix, © 2026 David Finnegan (heydavidf) | the base of Automix: `src/automix/*`, `worker-src/*` (ported and changed) | AGPL-3.0 | https://github.com/heydavidf/automix |
-| Metrolist | Spotify canvas lookup, canvas settings, Apple artist images, lyrics timing and duet sides (ported and changed): `src/plus/*` | GPL-3.0 | https://github.com/MetrolistGroup/Metrolist |
+| Metrolist | Spotify canvas lookup, canvas settings, artist page images, lyrics timing and duet sides (ported and changed): `src/plus/*` | GPL-3.0 | https://github.com/MetrolistGroup/Metrolist |
+| Morphe patches | how the audio is asked for (clients, visitor ids, their order): `src/yt-clients-page.js`; Apple's catalog search order: `src/plus/bg-plus.js` | GPL-3.0 | https://github.com/MorpheApp/morphe-patches |
+| Mornye | lyrics drawn slightly ahead of the audio: `src/plus/lyrics-ui-plus.js` | LGPL-3.0 | https://github.com/mornyeapp/Mornye |
 
 Parts are based on Prism, GPL-3.0: https://github.com/Yigder/Prism
 

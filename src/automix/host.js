@@ -32,7 +32,8 @@
   // The model that made an analysis's vocal curves (analysis-cases.md "The singing model" rule 8). Curves of
   // an earlier one are redone from the song's audio, and nothing else of its analysis; Apple's (10 values a second) stay.
   const VOCAL_MODEL = 'fireredvad';
-  const oldVocals = (a) => a?.vocalModel !== VOCAL_MODEL && (a?.vocals || []).some((w) => w.fps > 20);
+  // (none at all, where the song has windows to read: the model didn't run that time)
+  const oldVocals = (a) => !!a && a.vocalModel !== VOCAL_MODEL && (a.vocals?.length ? a.vocals.some((w) => w.fps > 20) : vocalStartsOf(a.durationSec).length > 0);
   const AppleA = globalThis.__viviAppleAnalysis;
   let worker = null, fitWorker = null;
   const jobs = new Map();   // fileKey -> resolve, for songs analysed here
@@ -334,8 +335,9 @@
   async function redoVocals(id, fileKey, bytes) {
     const ctx = new OfflineAudioContext({ numberOfChannels: 2, length: 1, sampleRate: ANALYSIS_SR });
     const buffer = await ctx.decodeAudioData(bytes);
-    const { vocals } = await runWorker(fileKey, { samples: downmixToMono(buffer), vocalStarts: vocalStartsOf(buffer.duration), vocalsOnly: true });
-    if (!vocals.length) throw new Error('no vocal curves');
+    const vocalStarts = vocalStartsOf(buffer.duration);
+    const { vocals } = await runWorker(fileKey, { samples: downmixToMono(buffer), vocalStarts, vocalsOnly: true });
+    if (vocals.length < vocalStarts.length) throw new Error('no vocal curves');
     const saved = await getCached(id);
     if (saved) await putCached({ ...saved, vocals, vocalModel: VOCAL_MODEL });
     return { vocals, vocalModel: VOCAL_MODEL };
@@ -382,10 +384,11 @@
     if (!need.beats) beatWindows.length = 0;
 
     reply({ type: 'progress', fileKey, stage: 'models' });
-    const ours = await runWorker(fileKey, { samples: mono, beatWindows, vocalStarts: need.vocals ? vocalStarts : [] }, beatWindows.map((w) => w.pcm.buffer));
-    const analysis = { fileKey: id, durationSec, contentEndSec, ...low, ...(fromApple ? AppleA.merge(ours, fromApple) : ours), ...(need.vocals ? { vocalModel: VOCAL_MODEL } : {}), musicVideo: !!musicVideo, analysisVersion: fromApple ? APPLE_VERSION : ANALYSIS_VERSION };
+    const { noBeatModel, ...ours } = await runWorker(fileKey, { samples: mono, beatWindows, vocalStarts: need.vocals ? vocalStarts : [] }, beatWindows.map((w) => w.pcm.buffer));
+    const analysis = { fileKey: id, durationSec, contentEndSec, ...low, ...(fromApple ? AppleA.merge(ours, fromApple) : ours), ...(need.vocals && ours.vocals.length === vocalStarts.length ? { vocalModel: VOCAL_MODEL } : {}), musicVideo: !!musicVideo, analysisVersion: fromApple ? APPLE_VERSION : ANALYSIS_VERSION };
     reply({ type: 'progress', fileKey, stage: 'saving' });
-    await putCached(analysis);
+    // (the beat model didn't load: used now, and analysed again next time instead of kept without its beats)
+    if (!noBeatModel) await putCached(analysis);
     return appleWhy ? { ...analysis, appleWhy } : analysis;   // (appleWhy only for the log, not saved)
   }
 
@@ -447,11 +450,6 @@
         w.jobs.delete(d.fileKey);
         reply({ type: 'error', fileKey: d.fileKey, message: String(err?.message || err) });
       }
-    } else if (d.type === 'analyze') {
-      // a bare clip (the model warm-up): its own Beat This! window
-      const { fileKey, samples, sampleRate, offsetSec } = d;
-      if (!worker) { reply({ type: 'error', fileKey, message: 'analysis worker not running' }); return; }
-      worker.postMessage({ fileKey, samples, sampleRate, beatWindows: [{ offsetSec, pcm: samples }], vocalWindows: [] }, [samples.buffer]);
     }
   });
 

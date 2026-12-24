@@ -255,6 +255,7 @@
     const r = art();
     const id = songId();
     if (!btn) {
+      document.getElementById('vivi-canvas-menu-btn')?.remove();   // (an older copy of the extension's, after an update)
       btn = document.createElement('div');
       btn.id = 'vivi-canvas-menu-btn';
       btn.title = 'This song only';

@@ -88,12 +88,14 @@ async function singing() {
   const model = await InferenceSession.create(bytes('fireredvad_aed.onnx'), { executionProviders: ['wasm'] });
   const probs = (await model.run({ feat: new Tensor('float32', values, [1, frames, n]) })).probs.data;
   const curve = M.sungCurve(Float32Array.from(C.curve.probs.flat()), 4);
+  // an answer that is not a number is not sung
+  const nan = Math.max(...M.sungCurve(new Float32Array(300).fill(NaN), 4)) === 0;
   // 44.1 kHz to 16 kHz: a tone in the band comes through as it is, one above 8 kHz not at all
   const tone = (hz, sr, len) => Float32Array.from({ length: len }, (_, i) => Math.sin(2 * Math.PI * hz * i / sr));
   const mid = (a) => a.subarray(2000, 14000), want = mid(tone(5000, 16000, 16000));
   const kept = Math.max(...mid(M.to16k(tone(5000, 44100, 44100))).map((v, i) => Math.abs(v - want[i])));
   const cut = Math.max(...mid(M.to16k(tone(9000, 44100, 44100))).map(Math.abs));
-  return { frames: frames - C.frames, features: far(C.features, values, n), probs: far(C.probs, probs, 3), curve: Math.max(...C.curve.values.map((v, i) => Math.abs(v - curve[i]))), kept, cut };
+  return { frames: frames - C.frames, features: far(C.features, values, n), probs: far(C.probs, probs, 3), curve: Math.max(...C.curve.values.map((v, i) => Math.abs(v - curve[i]))), kept, cut, nan };
 }
 if (side === 'singing') {
   process.send(await singing(), () => process.exit(0));
@@ -108,7 +110,7 @@ if (side === 'singing') {
   });
   const [shipped, source, sung] = await Promise.all([run('shipped'), run('source'), run('singing')]);
   let bad = 0;
-  const near = sung.frames === 0 && sung.features < 0.001 && sung.probs < 0.01 && sung.curve < 1e-4 && sung.kept < 1e-3 && sung.cut < 1e-3;
+  const near = sung.frames === 0 && sung.features < 0.001 && sung.probs < 0.01 && sung.curve < 1e-4 && sung.kept < 1e-3 && sung.cut < 1e-3 && sung.nan;
   if (!near) bad++;
   console.log(`${near ? 'ok  ' : 'FAIL'} the singing model against singing-cases.json: features off by ${sung.features.toFixed(5)}, outputs ${sung.probs.toFixed(5)}, curve ${sung.curve.toFixed(6)}, resampler ${sung.kept.toExponential(1)} / ${sung.cut.toExponential(1)}`);
   for (const k in SONGS) {

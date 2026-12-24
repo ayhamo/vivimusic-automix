@@ -64,8 +64,11 @@
     const d = e.data;
     if (e.source !== window || d?.ch !== CHANNEL || d.dir !== 'out' || d.type !== 'bestpart' || d.id !== cur?.id) return;
     cur.auto = d.startMs ?? null; cur.from = d.from;
-    if (cur.knownAtMs == null && cur.auto != null) cur.knownAtMs = posMs();
+    if (cur.knownAtMs == null && cur.auto != null && !inAd()) cur.knownAtMs = posMs();
   });
+
+  // an ad plays in the song's place: its position says nothing of the song (known from the song's start then)
+  const inAd = () => !!window.__viviTrackInfo?.adIsShowing?.();
 
   function newSong(id) {
     cur = { id, auto: null, from: '', knownAtMs: null };
@@ -75,7 +78,7 @@
       if (cur?.id !== id || !r?.ok) return;
       cur.auto = r.startMs ?? null; cur.from = r.from || '';
       // (known only with a part: one that comes later, the chorus from the lyrics, starts the window then, §14 rule 3)
-      if (cur.auto != null) cur.knownAtMs = posMs();
+      if (cur.auto != null && !inAd()) cur.knownAtMs = posMs();
       console.info('[ViVi best part]', id, cur.auto == null ? `none (${cur.from})` : `${fmt(cur.auto)} (${cur.from})`);
     });
   }
@@ -108,6 +111,7 @@
   let btn = null;
   function button() {
     if (btn?.isConnected) return btn;
+    document.getElementById('vivi-best-part')?.remove();   // (an older copy of the extension's, after an update)
     btn = document.createElement('div');
     btn.id = 'vivi-best-part';
     btn.title = 'Skip to the best part (right-click: set your own)';
@@ -121,7 +125,7 @@
     const bar = document.querySelector('ytmusic-player-bar');
     const s = startMs(), d = durMs(), at = posMs();
     const b = button();
-    const up = buttonOn && !!bar && s != null && d > 0 && shows(at, s, cur?.knownAtMs ?? 0) && !editor;
+    const up = buttonOn && !!bar && s != null && d > 0 && !inAd() && shows(at, s, cur?.knownAtMs ?? 0) && !editor;
     if (up) {
       const r = bar.getBoundingClientRect();
       b.style.left = (r.left + r.width / 2) + 'px';

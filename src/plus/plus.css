@@ -478,7 +478,7 @@ ytmusic-player-bar:has(ytmusic-player-expanding-menu:not([aria-hidden="true"]):n
 .vivi-amx-ov-clock { margin-left: auto; color: rgba(255, 255, 255, 0.85); font-variant-numeric: tabular-nums; }
 .vivi-amx-ov-controls { display: flex; flex-direction: column; gap: 10px; }
 .vivi-amx-ov-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.vivi-amx-ov-label { width: 56px; font-size: 12px; color: rgba(255, 255, 255, 0.6); }
+.vivi-amx-ov-label { width: 72px; font-size: 12px; color: rgba(255, 255, 255, 0.6); }
 .vivi-amx-ov-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 /* §14 rule 10: Spotify's rounded-rectangle chips */
 .vivi-amx-ov-chip, .vivi-amx-ov-btn {
@@ -493,7 +493,6 @@ ytmusic-player-bar:has(ytmusic-player-expanding-menu:not([aria-hidden="true"]):n
 .vivi-amx-ov-chip:focus-visible, .vivi-amx-ov-btn:focus-visible, .vivi-amx-ov-close:focus-visible { outline: 2px solid #1ED760; outline-offset: 2px; }
 .vivi-amx-ov-actions { display: flex; align-items: center; gap: 12px; margin-top: 2px; }
 .vivi-amx-ov-note { font-size: 12px; color: rgba(255, 255, 255, 0.6); }
-.vivi-amx-ov-label { width: 72px; }
 .vivi-amx-ov-actions { flex-wrap: wrap; }
 .vivi-amx-ov-btn.vivi-on { background: #fff; color: #000; }   /* §14 rule 10: the chosen one white */
 .vivi-amx-ov-badge { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: #A779FF; color: #fff; }

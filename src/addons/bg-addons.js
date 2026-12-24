@@ -357,6 +357,10 @@
         return { none: 'the cached file is gone' };
       }
       const got = t.got;   // (what is downloaded: the ticket may move on meanwhile)
+      const key = cacheKey(got.addon, got.row, t.opt), direct = s.transport !== 'hls' && s.transport !== 'dash';
+      // (kept since this ticket opened it, the song played again: no second download, its URL may have run out)
+      const kept = direct && key ? await files.get(key).catch(() => null) : null;
+      if (kept) return { bytes: kept.bytes, mime: kept.meta?.mime || s.mimeType || mimeOf(s.codec), cached: true };
       const ctl = new AbortController();
       const timer = setTimeout(() => ctl.abort(), FILE_TIMEOUT_MS);
       try {
@@ -372,7 +376,11 @@
         // (redirected off https, or to this machine: refused before its body is read, like a bad row; client.offLimits)
         const off = C.offLimits?.(got.addon.base, r.url);
         if (off) { try { await r.body?.cancel(); } catch { /* gone */ } return { none: `the file was redirected: ${off}`, refused: true }; }
-        if (!r.ok) return { none: `the file answered ${r.status}` };
+        if (!r.ok) {
+          // (a URL that ran out: its answers are forgotten, so opening the song again gets a new one)
+          if ([401, 403, 404, 410].includes(r.status) && t.got === got) { t.opened = null; t.got = null; client.forget?.(t.song, t.found); return { none: `the file answered ${r.status}`, expired: true }; }
+          return { none: `the file answered ${r.status}` };
+        }
         const size = Number(r.headers.get('content-length'));
         if (size > FILE_MAX_BYTES) { try { await r.body?.cancel(); } catch { /* gone */ } return { none: `the file is too big (${Math.round(size / 1e6)} MB)` }; }
         const bytes = await readCapped(r, FILE_MAX_BYTES);   // (no Content-Length: counted as it comes)
@@ -384,7 +392,6 @@
         // kept for the next play (§8.1.6): the stream's facts, never its URL or headers; under the
         // downloaded row's own key, and not when the song was dropped meanwhile ("Upgrade quality"
         // forgot it while this ran: its files are gone and must not come back)
-        const key = cacheKey(got.addon, got.row, t.opt);
         if (key && tickets.get(ticket) === t) files.put(key, bytes, { mime, stream: outward(got).stream }).catch(() => {});
         return { bytes, mime };
       } catch (e) {

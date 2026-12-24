@@ -77,7 +77,7 @@
       if (v && !st?.ad && ((speedSet && v.playbackRate === speedSet) || (off1(want) && Math.abs(v.playbackRate - want) < 1e-3))) v.playbackRate = 1;
       speedSet = 0;
       songs.clear();   // the page lets its downloads go with it (dropAll): asked for again when it is back on
-      if (['playing', 'handed back'].includes(adeck?.state)) adeck = null;
+      if (['starting', 'fetching', 'fitting', 'playing', 'handed back'].includes(adeck?.state)) adeck = null;
     }
     else if (navigator.userActivation?.hasBeenActive) wake();
   }
@@ -271,7 +271,7 @@
       if (d.spare) { spareWaits.get(d.id)?.(d); return; }   // "Analyse the queue" (its own slot on the page)
       // dropped by the page, finished or not: forgotten here, so it is asked for again when wanted
       if (d.state === 'dropped') { if (songs.get(d.id)?.state !== 'failed') songs.delete(d.id); return; }
-      const f = songs.get(d.id) || { retried: false };
+      const f = songs.get(d.id) || {};
       songs.set(d.id, { ...f, state: d.state, why: d.why || '', client: d.client || '', at: performance.now() });
       if (analyseWhenIn.delete(d.id) && d.state === 'ready') window.__viviAutomix?.request(d.id, true);
     } else if (d.type === 'range') {
@@ -283,8 +283,8 @@
       let https = false;
       try { https = new URL(d.url).protocol === 'https:'; } catch { /* bad URL */ }
       if (!https || !host.endsWith('.googlevideo.com')) { reply({ ok: false, why: 'host not allowed' }); return; }
-      // (the page's own wait gives up after 30 s: so does the fetch, body and all)
-      fetch(d.url, { credentials: 'omit', signal: AbortSignal.timeout(30000) })
+      // (the page's own wait is a little longer: a whole song on a slow connection takes a while)
+      fetch(d.url, { credentials: 'omit', signal: AbortSignal.timeout(d.whole ? 110000 : 28000) })
         .then(async (r) => { const bytes = await r.arrayBuffer(); reply({ ok: true, status: r.status, bytes }, [bytes]); })
         .catch((e) => reply({ ok: false, why: String(e?.message || e) }));
     } else if (d.type === 'vivi-dev-test') {
@@ -348,7 +348,7 @@
   }
 
   function dropPlan() {
-    plan = null;
+    plan = null; reqId = '';   // (its outro is asked for again when it is wanted: a kept reqId left the song with no mix and no crossfade)
     const g = graph();
     if (tap && g) { try { g.source.disconnect(tap); } catch { /* already detached */ } }
     tap = null;
@@ -410,11 +410,10 @@
     return { saved, done };
   }
   // A mix file's overrides (spec/automix/mix-file.md rule 6), saved in one write as the editor saves
-  // each: savedAt now, all kept (no cap). list: [{ key, override }]. Returns { saved, refused }
-  // (refused stays empty since the caps went, 2026-12-11; its callers still show any).
+  // each: savedAt now, all kept (no cap). list: [{ key, override }]. Returns { saved, done }.
   function importPairPicks(list) {
     const A = window.__viviAutomix;
-    const changes = [], saved = [], refused = [];
+    const changes = [], saved = [];
     const now = Date.now();
     for (const { key, override } of list || []) {
       const ov = A.normalizeOverride(override);
@@ -424,7 +423,7 @@
     }
     const done = writePicks(changes);
     if (st && saved.includes(st.id + '>' + (st.next || ''))) replanPair(st.id + '>' + (st.next || ''));
-    return { saved, refused, done };
+    return { saved, done };
   }
   // "Play these mixes" (mix-file.md rule 7): a fresh queue of the songs, made by the page
   // (crossfade-page.js queueSongs), the first of them played. Resolves { ok, n } or { ok: false, why }.
@@ -737,7 +736,7 @@
   }
 
   // Whole-song downloads (crossfade-page.js) of the playing and next song:
-  // id → { state: loading|ready|failed, at, retried, why, client }
+  // id → { state: loading|ready|failed, at, tries, why, client }
   const songs = new Map();
   const analyseWhenIn = new Set();   // songs analysed once their download is in, paused or not (Best Mix's new next song)
   const MAX_MIX = 30;           // longest plain crossfade (s)
@@ -795,6 +794,7 @@
       amx.plan = m;
     }
     if (d.automix && amx.id === d.id && amx.state === 'waiting') amx.state = 'ready';
+    if (warmId === d.id) warmId = d.id + ' done';   // (no longer on its way: a Preview whose copy was dropped since asks again)
     if (d.automix && amx.plan && amx.plan.style !== 'loop') outgoingDeckReady(g, amx.plan);   // a speed-up or a song's speed: the stretch deck loads the copy now
   }
 
@@ -836,7 +836,7 @@
     const now = performance.now();
     let f = songs.get(id);
     if (!f) {
-      songs.set(id, { state: 'loading', at: now, retried: false, tries: 1, why: '' });
+      songs.set(id, { state: 'loading', at: now, tries: 1, why: '' });
       while (songs.size > 6) songs.delete(songs.keys().next().value);
       post({ type: 'prefetch', id });
       return;
@@ -844,9 +844,10 @@
     const tries = f.tries || 1;
     // a bot check ("Sign in to confirm you're not a bot") is asked of the network once a new visitor id was
     // tried (yt-clients-page.js): asking again soon only adds to it, so once more after 10 minutes, no more
-    const bot = /not a bot/i.test(f.why || '');
+    // (a download too slow for its time limit likewise: every try is the whole song again)
+    const bot = /not a bot|too slow/i.test(f.why || '');
     if (f.state === 'failed' && tries < (bot ? 2 : 4) && now - f.at > (bot ? 600000 : tries === 1 ? 20000 : 120000)) {
-      songs.set(id, { ...f, state: 'loading', retried: true, tries: tries + 1, at: now });
+      songs.set(id, { ...f, state: 'loading', tries: tries + 1, at: now });
       log('automix: download of', id, 'failed (' + f.why + '), trying again (' + (tries + 1) + ' of ' + (bot ? 2 : 4) + ')');
       post({ type: 'prefetch', id, retry: true });
       return;
@@ -891,7 +892,7 @@
     const started = L.t0 != null && now >= L.t0;
     const at = !started ? null
       : m.style === 'loop' ? (L.loopX?.elementTrackTime ?? m.mixInTrackTime)
-        : inTrackAt(m, L.t0, now);
+        : deckTrackAt(L, now);
     abortLive('skipped by you');
     if (onNew) {
       if (at != null) post({ type: 'seek', t: at });
@@ -900,6 +901,7 @@
       jumpTo = at != null && m.nextId ? { id: m.nextId, t: at, at: performance.now() } : null;
     } else {
       jumpTo = at != null && m.nextId ? { id: m.nextId, t: at, at: performance.now() } : null;
+      if (m.nextId) cameFrom = { id: m.nextId, from: L.oldId };   // (the new song comes all the same: at the speed this pair gives it)
       post({ type: 'next' });
     }
     return true;
@@ -1148,6 +1150,12 @@
     let k = 0;
     while (k + 1 < G.at.length && G.at[k + 1] <= dt) k++;
     return m.mixInTrackTime + k * G.beatInSec + Math.max(0, dt - G.at[k]) * G.inRate[k];
+  }
+  // The same for the mix that plays, its deck's glide back to the song's own speed after the blend counted in.
+  function deckTrackAt(L, t) {
+    let p = null;
+    for (const q of L.deckGlide?.points || []) { if (q.output > t) break; p = q; }
+    return p ? p.input + (t - p.output) * p.rate : inTrackAt(L.mix, L.t0, t);
   }
   // True once the deck holds this decoded copy (starts loading it otherwise).
   function outgoingDeckReady(g, m) {
@@ -1556,11 +1564,13 @@
     const g = graph(), L = live;
     live = null;
     g?.limit?.(false);
-    if (L?.cameBefore && st?.id === L.oldId) cameFrom = L.cameBefore;   // the song plays on: at the speed it came in at
+    if (L?.cameBefore && st?.id === L.oldId && !L.askedAt) cameFrom = L.cameBefore;   // the song plays on: at the speed it came in at
     const hadAddon = adeck?.state === 'playing';
     streamDeckBack('the mix was called off');   // (YouTube's own sound, before the gate is touched below)
     // (the addon deck went with the mix, not for a fault of its copy: it starts again, spec 8.6 keeps only refusals)
-    if (hadAddon && !sdeck) adeck = null;
+    // (a copy still being prepared gave up when the mix began: asked for again, its download reused)
+    if ((hadAddon && !sdeck) || ['starting', 'fetching', 'fitting'].includes(adeck?.state)) adeck = null;
+    if (amx.id === st?.id && amx.state === 'done') amx.state = 'idle';   // planned again, paused as well (editor.md §9 rule 5)
     // (the decks are stopped first; whatever happens there, the player's own sound comes back below)
     if (L?.mix) {
       try {
@@ -1571,7 +1581,7 @@
           // the deck already played the new song this far: the player goes on from there, not from its start
           const now = g?.ctx.currentTime ?? 0;
           if (g && L.askedAt && st?.id === L.mix.nextId && now > L.t0 && why !== 'seeked' && why !== 'ad') {   // (an ad: the song starts after it)
-            post({ type: 'seek', t: inTrackAt(L.mix, L.t0, now) });
+            post({ type: 'seek', t: deckTrackAt(L, now) });
           }
         } else if (L.mix.inDelaySec > 0 && g && L.askedAt && st?.id === L.mix.nextId && why !== 'seeked' && why !== 'ad') {
           // YouTube's player was placed early for a late entry (beginAutomix): called off during the wait,
@@ -1902,20 +1912,16 @@
       // page would refuse the blob: URL the library makes by default).
       SignalsmithStretch.moduleUrl = chrome.runtime.getURL('src/vendor/signalsmith-stretch.js');
       const stretch = await SignalsmithStretch(ctx);
-      const deck = new LoopDeck(ctx, stretch, destination);
-      deck.latencySec = await stretch.latency();
-      return deck;
+      return new LoopDeck(ctx, stretch, destination);
     }
     constructor(ctx, stretch, destination) {
       Object.assign(this, { ctx, stretch, pending: [], timer: null, regionStart: 0, loadedKey: '' });
       this.low = new BiquadFilterNode(ctx, { type: 'lowshelf', frequency: 250, gain: 0 });
-      this.mid = new BiquadFilterNode(ctx, { type: 'peaking', frequency: 1000, Q: 0.6, gain: 0 });
-      this.high = new BiquadFilterNode(ctx, { type: 'highshelf', frequency: 4000, gain: 0 });
       this.hp = new BiquadFilterNode(ctx, { type: 'highpass', frequency: 20, Q: 0.7 });
       this.lp = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 20000, Q: 0.7 });
       this.gain = new GainNode(ctx, { gain: 0 });
       stretch.connect(this.low);
-      this.low.connect(this.mid).connect(this.high).connect(this.hp).connect(this.lp).connect(this.gain).connect(destination);
+      this.low.connect(this.hp).connect(this.lp).connect(this.gain).connect(destination);
       stretch.setUpdateInterval(0.05);   // AutoMix: keeps inputTime current
     }
     // Loads [startSec, endSec) of a decoded song. Loads run one after another:
@@ -1968,7 +1974,7 @@
       this.timer = null;
       this.stretch.schedule({ active: false });
       const now = this.ctx.currentTime;
-      for (const [param, v] of [[this.gain.gain, 0], [this.low.gain, 0], [this.mid.gain, 0], [this.high.gain, 0], [this.hp.frequency, 20], [this.lp.frequency, 20000]]) {
+      for (const [param, v] of [[this.gain.gain, 0], [this.low.gain, 0], [this.hp.frequency, 20], [this.lp.frequency, 20000]]) {
         settle(param, v, now);   // (the gain may be mid-curve: a blend's fade)
       }
     }
@@ -1992,6 +1998,7 @@
       loopDecks?.forEach((d) => { d.stop(); earOff(d.lp); });
       try { deckOut.disconnect(); } catch { /* gone */ }
       deckOut = null; loopDecks = null;
+      if (loopPrep.state === 'ready') loopPrep = { key: '', state: 'idle' };   // (its songs were on the old decks)
     }
     if (!deckOut) { deckOut = g.ctx.createGain(); deckOut.connect(g.entry); }
     if (!loopDecks) {
@@ -2577,6 +2584,7 @@
       // the audio graph was rebuilt (a new player): the old deck goes with it
       if (inDeck) { inDeck.stop(); earOff(inDeck.lp); try { inBus.disconnect(); inDeck.gain.disconnect(); } catch { /* gone */ } }
       inDeck = null;
+      if (inPrep.state === 'ready') inPrep = { key: '', state: 'idle', end: 0, want: 0, why: '', retryAt: 0 };   // (its song was on the old deck)
       const bus = g.ctx.createGain();
       bus.connect(g.bassFilter);
       const d = await LoopDeck.create(g.ctx, bus);
@@ -3168,7 +3176,7 @@
       adeck = null;
     }).catch(() => {});
     d.follow({
-      clock: () => (st && st.id === id && !st.ad && graph() === g ? { pos: v.currentTime - st.off, playing: !v.paused && !v.seeking && v.readyState >= 3 } : null),
+      clock: () => (st && st.id === id && graph() === g ? { pos: v.currentTime - st.off, playing: !st.ad && !v.paused && !v.seeking && v.readyState >= 3 && Math.abs(v.playbackRate - 1) < 0.005 } : null),   // (an ad, or a speed set by the listener: YouTube's own sound meanwhile)
       level: () => (v.muted ? 0 : v.volume) * rec.k,   // the element's volume times the file's correction
       gate: g.gate.gain, tap: tp, takeAt, takeSec, startPos,
       onHandback: (why) => { if (sdeck === d) sdeck = null; d.dispose(); if (adeck === run) { say('handed back', { why }); run.ended = why === "the deck's audio ended"; } addonEvent('handback', { id, why }); },
@@ -3781,6 +3789,9 @@
       if (st.next && st.next !== st.id) wantSong(st.next);
       if (songs.get(st.id)?.state === 'ready') A.request(st.id, true, st.dur);   // the playing song's mix-out comes first
     } else if (amx.state !== 'fallback' && amx.state !== 'done') amx.state = 'off';
+    // back more than 2 s: planned again from there (a mix passed by the seek forward may be the right one again)
+    if (['waiting', 'ready'].includes(amx.state) && pos < amx.pos - 2) { amx.state = 'idle'; reqId = ''; }
+    amx.pos = pos;
     // a saved mix planned before its songs were analysed (automix.js planFor, unanalysed): planned
     // again once both are, as replanPair does, while there is still time before its hand-over
     if (amxOn && ['waiting', 'ready'].includes(amx.state) && amx.plan?.unanalysed && !live && A.get(st.id) && (!st.next || A.get(st.next))
@@ -3901,7 +3912,7 @@
   let warmId = '';
   function warmPreview() {
     const g = graph(), m = !live && st?.id && amx.id === st.id && amx.state === 'idle' ? amx.plan : null;
-    if (!g || !m || m.style === 'loop' || reqId === st.id || warmId === st.id || warmId === st.id + ' failed' || songs.get(st.id)?.state !== 'ready') return false;
+    if (!g || !m || m.style === 'loop' || reqId === st.id || warmId.split(' ')[0] === st.id || songs.get(st.id)?.state !== 'ready') return false;
     const id = st.id, t = previewTimes(m);
     if (outroInHand(id, t)) return false;
     warmId = id;

@@ -177,14 +177,6 @@
         </label>
       </div>
       <p class="theme-sub" style="margin-top:2px;">Scroll mouse wheel over the bottom player bar or album artwork to adjust volume smoothly in ±5% steps.</p>
-      <div class="row" style="margin-top:6px; padding-top:6px; border-top:1px solid rgba(255,255,255,0.08);">
-        <span class="row-label">Apple Artist Art & Palette</span>
-        <label class="switch">
-          <input type="checkbox" id="appleArtistArtToggle" checked/>
-          <span class="slider"></span>
-        </label>
-      </div>
-      <p class="theme-sub" style="margin-top:2px;">Fetches high-res artist photography and dynamic color palettes from Apple Music to tint backgrounds and panels.</p>
     </div>
 `, document.getElementById('crossfadeSeconds')?.parentElement, 'afterend');
 
@@ -592,16 +584,13 @@
 
   const nerdStatsToggle = document.getElementById('nerdStatsToggle');
   const wheelVolumeToggle = document.getElementById('wheelVolumeToggle');
-  const appleArtistArtToggle = document.getElementById('appleArtistArtToggle');
 
   chrome.storage.local.get({
     nerdStatsEnabled: false,
     wheelVolumeEnabled: true,
-    appleArtistArtEnabled: true,
   }, (r) => {
     if (nerdStatsToggle) nerdStatsToggle.checked = r.nerdStatsEnabled === true;
     if (wheelVolumeToggle) wheelVolumeToggle.checked = r.wheelVolumeEnabled !== false;
-    if (appleArtistArtToggle) appleArtistArtToggle.checked = r.appleArtistArtEnabled !== false;
   });
 
   nerdStatsToggle?.addEventListener('change', () => {
@@ -612,11 +601,6 @@
   wheelVolumeToggle?.addEventListener('change', () => {
     chrome.storage.local.set({ wheelVolumeEnabled: wheelVolumeToggle.checked });
     relay({ wheelVolumeEnabled: wheelVolumeToggle.checked });
-  });
-
-  appleArtistArtToggle?.addEventListener('change', () => {
-    chrome.storage.local.set({ appleArtistArtEnabled: appleArtistArtToggle.checked });
-    relay({ appleArtistArtEnabled: appleArtistArtToggle.checked });
   });
 
   // Placement of the Spotify Canvas; "Off" is the same as the switch above.

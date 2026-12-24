@@ -294,7 +294,7 @@
     const pill = el('select', 'vivi-amx-ov-pill');
     pill.setAttribute('aria-label', 'Length');
     for (const [v, t] of BARS) { const o = el('option', '', v ? `${t} bars` : 'Auto'); o.value = String(v); pill.append(o); }
-    pill.addEventListener('change', () => pick({ bars: Number(pill.value) || null }));
+    ofPair(pill, () => pick({ bars: Number(pill.value) || null }));
     pill.hidden = true;
     well.append(canvas, play, pill, msg);
     // editor.md §11: the progress row, under the drawing well: hidden until first shown, then it keeps its room
@@ -338,7 +338,11 @@
       sel.addEventListener('change', () => {
         if (sel.value === 'draw') { startDraw(k); return; }
         if (sel.value === 'auto') return;
+        const last = undo[undo.length - 1];
         if (!replaceDrawing(k)) { sig = ''; return; }
+        // (a shape picked after a drawing edit goes on the undo list too: the older undo took it away with it)
+        const s = xf()?.overview?.();
+        if (undo[undo.length - 1] === last && undo.some((u) => u.pair === s?.pairKey)) undoWhole(s);
         pickLanes({ ...lanesNow(), [k]: sel.value });
       });
       lab.append(sw, document.createTextNode(label), sel);
@@ -388,7 +392,7 @@
     lateIn.type = 'number'; lateIn.min = '0'; lateIn.max = '60'; lateIn.step = '0.1'; lateIn.value = '0';
     lateIn.title = lateIn.dataset.title = 'B comes in this long after the mix starts, silent until then (a late entry, as in a Spotify mix); 0: with the mix';
     // (an emptied or unreadable field is no number: nothing saved, the saved one shows again; Number('') was 0 and cleared it)
-    lateIn.addEventListener('change', () => setLate(lateIn.value.trim() === '' ? NaN : Number(lateIn.value)));
+    ofPair(lateIn, () => setLate(lateIn.value.trim() === '' ? NaN : Number(lateIn.value)));
     const late = el('label', 'vivi-amx-ov-repeat');
     late.append(document.createTextNode('B in after'), lateIn, document.createTextNode('s'));
     nudges.append(late);
@@ -413,7 +417,7 @@
     undoReplace.addEventListener('click', undoDraw);
     actions.append(lock, reset, undoReplace, badge, note);
     // mix files (spec/automix/mix-file.md rule 9): import ready-made mixes, export this pair's or all
-    const files = el('div', 'vivi-amx-ov-row vivi-amx-ov-files');
+    const files = el('div', 'vivi-amx-ov-row');
     files.append(el('span', 'vivi-amx-ov-label', 'Mix files'));
     const fileChips = el('div', 'vivi-amx-ov-chips');
     const fileBtn = (text, title, fn) => { const b = el('button', 'vivi-amx-ov-chip', text); b.type = 'button'; b.title = title; b.addEventListener('click', () => { if (!b.disabled) fn(); }); fileChips.append(b); return b; };
@@ -430,7 +434,7 @@
     const fileNote = el('span', 'vivi-amx-ov-note', '');
     files.append(fileChips, fileInput, fileNote);
     // Best Mix (spec/automix/best-mix.md): the upcoming songs reordered for the best transitions, and back
-    const queueRow = el('div', 'vivi-amx-ov-row vivi-amx-ov-files');
+    const queueRow = el('div', 'vivi-amx-ov-row');
     queueRow.append(el('span', 'vivi-amx-ov-label', 'Queue'));
     const queueChips = el('div', 'vivi-amx-ov-chips');
     const queueNote = el('span', 'vivi-amx-ov-note', '');
@@ -508,6 +512,7 @@
     ui = null;
     drag = null;   // (a drag the Esc key cut short is dropped, not saved)
     pdrag = null; drawKey = null; undo.length = 0; pendingDraw = null;
+    if (refused?.until) refused = null;
     cancelAnimationFrame(frame);
     frame = 0;
     document.removeEventListener('keydown', onKey, true);
@@ -517,9 +522,16 @@
   function onKey(e) {
     if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); hide(); return; }
     // Ctrl+Z: a drawing's last edit back (not while typing in a field)
-    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && undo.length && !/^(INPUT|SELECT|TEXTAREA)$/.test(e.target?.tagName || '')) {
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && undo.length && !/^(INPUT|TEXTAREA)$/.test(e.target?.tagName || '')) {
       e.stopPropagation(); e.preventDefault(); undoDraw();
     }
+  }
+  // A field's change, for the pair it was opened on: when the song moved on meanwhile, it isn't the new pair's
+  function ofPair(field, onChange) {
+    let pair = '';
+    const now = () => xf()?.overview?.()?.pairKey || '';
+    for (const t of ['focus', 'pointerdown', 'keydown']) field.addEventListener(t, () => { pair = now(); });
+    field.addEventListener('change', () => { if (pair === now()) onChange(); else sig = ''; });
   }
   function chipRow(label, items, onPick) {
     const row = el('div', 'vivi-amx-ov-row');
@@ -542,6 +554,7 @@
   // An edit of this pair's override (editor.md §1): merged into what is saved; a field set to its
   // Auto value goes; picking a preset drops a migrated pick's family. The planner gets it next tick.
   let refused = null;   // { pair, text }: a refused save, shown while that pair is on screen
+  const refuse = (pair, text) => { refused = { pair, text, until: performance.now() + 6000 }; };   // (said for 6 s; one that wasn't saved stays)
   let nudged = '';      // the pair a 10 ms nudge was saved for: its readout to the millisecond until the next edit
   function pick(change) {
     const s = xf()?.overview?.();
@@ -797,8 +810,8 @@
     const grid = gridFor(s, side);
     const now = ov?.window?.[side] || positionOf(side === 'out' ? s.mix.mixOutTrackTime : s.mix.mixInTrackTime, grid, false, false);
     const r = A().nudgeWindow(now, dir, limitsOf(s, side));
-    if (r.refused === 'max') { refused = { pair: s.pairKey, text: `Nudges reach ${NUDGE_MAX_MS / 1000} s at most: drag the song instead` }; return; }
-    if (r.refused) { refused = { pair: s.pairKey, text: `Held: ${LIMIT_WHY[side][r.refused === 'lo' ? 0 : 1]}` }; return; }
+    if (r.refused === 'max') { refuse(s.pairKey, `Nudges reach ${NUDGE_MAX_MS / 1000} s at most: drag the song instead`); return; }
+    if (r.refused) { refuse(s.pairKey, `Held: ${LIMIT_WHY[side][r.refused === 'lo' ? 0 : 1]}`); return; }
     pick({ window: windowWith(s, ov, side, r.pos) });
     nudged = s.pairKey;
   }
@@ -935,7 +948,7 @@
       i = pts.findIndex((q) => q[0] > p[0]);
       if (i < 0) i = pts.length;
       const pen = Math.abs(lineY(h) - h.py) > HIT_PX;
-      if (!added && !pen) { pdrag = null; if (pts.length >= MAX_POINTS) refused = { pair: s.pairKey, text: `${MAX_POINTS} points is the most for one line` }; return; }
+      if (!added && !pen) { pdrag = null; if (pts.length >= MAX_POINTS) refuse(s.pairKey, `${MAX_POINTS} points is the most for one line`); return; }
       if (pen) pdrag = { s, key: drawKey, side: h.side, k: h.k, d: h.d, base: pts, pen: [], px: h.px, py: h.py, click: added ? [i, p] : null, moved: false };
       else pts.splice(i, 0, p);
     }
@@ -994,7 +1007,7 @@
       add(h.px, h.py);
       const pts = penPoints(pdrag.base, pdrag.pen, CURVES[pdrag.key].norm);
       if (pts.length <= MAX_POINTS) pdrag.d = withPoints(pdrag.d, pdrag.key, pdrag.side, pts);
-      else refused = { pair: s.pairKey, text: `${MAX_POINTS} points is the most for one line` };
+      else refuse(s.pairKey, `${MAX_POINTS} points is the most for one line`);
     } else {
       const p = pointAt(h, e), x0 = pdrag.base[pdrag.at][0];
       // (the line's ends stay at the mix's: pulled inside, they swept every point on the way off; Shift moves them)
@@ -1027,7 +1040,7 @@
     pdrag = null;
     const h = hitOf(e, s);
     if (h.i == null) return;
-    if (drawKey === 'gain' && h.pts.length <= 1) { refused = { pair: s.pairKey, text: 'A volume line keeps at least one point' }; return; }
+    if (drawKey === 'gain' && h.pts.length <= 1) { refuse(s.pairKey, 'A volume line keeps at least one point'); return; }
     saveDrawing(s, CURVES[drawKey].lane, withPoints(h.d, drawKey, h.side, h.pts.filter((_, j) => j !== h.i)));
   }
   // Repeat (rule 6): the chosen curve's points in [from, from + len), both decks, copied every len
@@ -1047,10 +1060,10 @@
         out = out.filter(([x]) => x < a);
         out.push(...part.map(([x, v]) => [Math.round((x - from + a) * 1000) / 1000, v]));
         // (a tiny interval would copy without end: refused as soon as it is over)
-        if (out.length > MAX_POINTS) { refused = { pair: s.pairKey, text: `${MAX_POINTS} points is the most for one line` }; return; }
+        if (out.length > MAX_POINTS) { refuse(s.pairKey, `${MAX_POINTS} points is the most for one line`); return; }
       }
       out.push(...pts.filter(([x]) => x >= end - 1e-9 && x > out[out.length - 1][0]));
-      if (out.length > MAX_POINTS) { refused = { pair: s.pairKey, text: `${MAX_POINTS} points is the most for one line` }; return; }
+      if (out.length > MAX_POINTS) { refuse(s.pairKey, `${MAX_POINTS} points is the most for one line`); return; }
       d = withPoints(d, drawKey, side, out);
     }
     saveDrawing(s, lane, d);
@@ -1194,7 +1207,6 @@
     if (plan.same.length) parts.push(`${plan.same.length} already saved as they are`);
     const kept = r.mixes.length - plan.add.length - plan.replace.length - plan.same.length;
     if (kept > 0) parts.push(`${kept} kept as saved`);
-    for (const x of r2.refused) parts.push(`${x.key}: ${x.why}`);
     for (const x of r.skipped) parts.push(`mix ${x.n} skipped: ${x.why}`);
     for (const x of r.notes || []) parts.push(x);   // (a Spotify export: what didn't carry over)
     r.mixes.forEach((m) => {
@@ -1319,7 +1331,7 @@
       mark(b, key === (drawKey || ''));
     }
     if (canDraw) {
-      setIf(ui.repUnit, 'textContent', drawCtx(s).unit === 'sec' ? 's' : 'beats');
+      setIf(ui.repUnit, 'textContent', ((drawKey && drawingOf(s, CURVES[drawKey].lane)?.unit) || drawCtx(s).unit) === 'sec' ? 's' : 'beats');
       ui.repBtn.disabled = !drawKey;
       ui.undoBtn.disabled = !undo.some((u) => u.pair === s.pairKey);
       setIf(ui.drawHint, 'textContent', drawKey
@@ -1339,7 +1351,10 @@
       if (!v) setIf(o, 'textContent', preset === 'loop' && shown ? `${shown} bars` : shown ? `Auto · ${shown} bars` : secs || 'Auto');
       else setIf(o, 'textContent', v === (ov.bars || 0) && s?.mix && !shown && secs ? secs : `${v} bars`);
     }
-    if (document.activeElement !== pill) setIf(pill, 'value', String(ov.bars || 0));
+    // (a new pair: a field left focused shows its own values too)
+    const moved = ui.pair !== (s?.pairKey || '');
+    ui.pair = s?.pairKey || '';
+    if (moved || document.activeElement !== pill) setIf(pill, 'value', String(ov.bars || 0));
     pill.disabled = !s?.toId || preset === 'none';
     setIf(pill, 'title', isLoop ? 'A loop mix sets its own length' : 'Length');
     const winOn = windowEditable(s);
@@ -1351,7 +1366,7 @@
     lateIn.disabled = !winOn;
     setIf(winReset, 'title', winWhy || winReset.dataset.title);
     setIf(lateIn, 'title', winWhy || lateIn.dataset.title);
-    if (document.activeElement !== lateIn) setIf(lateIn, 'value', String(ov.window?.in?.delaySec || 0));
+    if (moved || document.activeElement !== lateIn) setIf(lateIn, 'value', String(ov.window?.in?.delaySec || 0));
     mark(winReset, !ov.window);
     lock.disabled = !has;
     lock.setAttribute('aria-pressed', String(!!ov.lock));
@@ -1376,6 +1391,7 @@
       ui.play.setAttribute('aria-label', ui.play.title);
     }
     const m = s?.mix;
+    if (refused?.until < performance.now()) refused = null;
     let n = '';
     if (!s) n = '';
     else if (drag?.pos) {

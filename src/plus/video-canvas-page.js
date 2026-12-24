@@ -10,8 +10,6 @@
  * Talks to the content script over window.postMessage on channel 'vivi-vcanvas':
  *   in : { op:'find', reqId, id, title, artist, album, durationSec, quality?, mode? }
  *        (quality 'auto'|'2160'|'1440'|'1080'|'720'|'480', mode 'clips'|'full': canvas.md §13 rules 6-7)
- *        { op:'prefetch', reqId?, ids:[{ id, title, artist, album, durationSec }] }
- *        { op:'clear', reqId? }
  *        { op:'chorus', id, lines:[{ start, text }], durationSec? }   (the song's synced lyrics, for §6 rule 11)
  *        { op:'videos', reqId, title, artist, rejected? } -> { reqId, ok, videos:[{ id, title, by }] }   (§15 rule 5)
  *        (find also takes choice: { picked?, part?: { video, startMs, others }, rejected?, only? }, §15)
@@ -1457,15 +1455,11 @@
     const part = song.choice && song.choice.part;
     if (part && part.video === video[0] && Number.isFinite(part.startMs)) { start = part.startMs / 1000; why = 'the listener\'s part'; }
     start = Math.max(0, Math.min(start, dur - CLIP_SEC));
-    // §15 rule 3: the part playing and up to 4 others
-    const startMs = Math.round(start * 1000);
-    const otherParts = part && part.video === video[0] && Array.isArray(part.others) ? part.others.slice(0, 4)
-      : wins == null ? [] : runnersUp(wins, startMs).slice(0, 4);
     log(video[0], `'${video[1]}'`, f.height + 'p itag ' + f.itag + ', part at', f1(start), 's of', Math.trunc(dur), 's (' + why + '), found in', Math.round(performance.now() - t0), 'ms');
 
     // Prism's second look, on real frames (a small copy of the same seconds): end on a cut, no flashing
     const low = pickFormat(sd, 240);
-    let end = start + CLIP_SEC;
+    let end = start + CLIP_SEC, flashing = null;   // ms
     if (low) {
       for (let attempt = 0; attempt < 2; attempt++) {
         const e = await refine(low, start);
@@ -1480,10 +1474,15 @@
           break;
         }
         log('the part flashes, trying another');
+        flashing = Math.round(start * 1000);
         start = next / 1000;
         end = start + CLIP_SEC;   // the window moved: its end with it
       }
     }
+    // §15 rule 3: the part playing (after any move) and up to 4 others, never the one that flashes
+    const startMs = Math.round(start * 1000);
+    const otherParts = (part && part.video === video[0] && Array.isArray(part.others) ? part.others
+      : wins == null ? [] : runnersUp(wins, startMs)).filter((ms) => ms !== startMs && ms !== flashing).slice(0, 4);
     // the loop starts on the key frame at or before [start]
     const c = await fetchCut(f, start, end);
     const out = buildClip(c.u, c.init, c.picked);
@@ -1619,29 +1618,24 @@
   }
 
   // ═════════════════════════════ the page: one at a time ═════════════════════════════
-  const queue = { hi: [], lo: [] };
+  const queue = [];
   const inflight = new Map();   // song id -> job
   let running = false;
 
-  function run(song, hi) {
+  function run(song) {
     song.ck = song.ck || cacheId(song.id);
     song.want = pref.want; song.full = pref.full;
     let job = inflight.get(song.ck);
-    if (job) {
-      if (hi && !job.started && queue.lo.includes(job)) { queue.lo.splice(queue.lo.indexOf(job), 1); queue.hi.push(job); }
-      return job.done;
+    if (job) return job.done;
+    // skipping through songs: only the newest song's lookup is still wanted
+    for (const old of queue.splice(0)) {
+      inflight.delete(old.song.ck);
+      old.resolve({ none: false, why: 'not this time (skipped)' });
     }
-    if (hi) {
-      // skipping through songs: only the newest song's lookup is still wanted
-      for (const old of queue.hi.splice(0)) {
-        inflight.delete(old.song.ck);
-        old.resolve({ none: false, why: 'not this time (skipped)' });
-      }
-    }
-    job = { song, started: false };
+    job = { song };
     job.done = new Promise((resolve, reject) => { job.resolve = resolve; job.reject = reject; });
     inflight.set(song.ck, job);
-    (hi ? queue.hi : queue.lo).push(job);
+    queue.push(job);
     pump();
     return job.done;
   }
@@ -1649,9 +1643,8 @@
   async function pump() {
     if (running) return;
     running = true;
-    while (queue.hi.length || queue.lo.length) {
-      const job = (queue.hi.length ? queue.hi : queue.lo).shift();
-      job.started = true;
+    while (queue.length) {
+      const job = queue.shift();
       try {
         const got = await clip(job.song);
         if (got.meta || (got.none && !(job.song.choice && job.song.choice.only))) await save(job.song.ck, got);
@@ -1810,44 +1803,10 @@
       log('cache hit (stored):', id, '->', saved.meta.videoId, Math.round(saved.size / 1024), 'KB');
       return answer(d.reqId, e, 'cache');
     }
-    const got = await run(song, true);
+    const got = await run(song);
     if (!got.meta) return { reqId: d.reqId, ok: false, none: !!got.none, why: got.why || 'not this time' };
     if (my === findSeq) lastShown = id;   // a stale answer must not shield its clip from eviction
     return answer(d.reqId, memPut(id, new Blob([got.bytes], { type: 'video/mp4' }), got.meta), 'net');
-  }
-
-  // Prism's CanvasAhead: the next two songs' loops, one at a time, 15 s after they show up next
-  // (skipping through songs asks for none). The phone waits for an unmetered network; the
-  // browser only tells about Data Saver.
-  const aheadAsked = new Set();
-  function prefetch(list) {
-    for (const s of (Array.isArray(list) ? list : []).slice(0, 2)) {
-      const id = s && String(s.id || '');
-      if (!id || !s.title || aheadAsked.has(id)) continue;
-      if (aheadAsked.size > 200) aheadAsked.clear();
-      aheadAsked.add(id);
-      setTimeout(async () => {
-        try {
-          if (typeof navigator !== 'undefined' && navigator.connection && navigator.connection.saveData) { aheadAsked.delete(id); return; }
-          const ck = cacheId(id);
-          if (mem.has(ck) || (await lookup(ck))) return;
-          const got = await run({ id, ck, title: String(s.title), artist: String(s.artist || ''), album: s.album || '', durationSec: Number(s.durationSec) || 0 }, false);
-          log('ahead:', `'${s.title}'`, got.meta ? 'loop cached' : got.none ? 'has no video' : 'not this time');
-        } catch (e) {
-          aheadAsked.delete(id);
-          log('ahead:', `'${s.title}'`, 'failed:', (e && e.message) || e);
-        }
-      }, 15000);
-    }
-  }
-
-  async function clearAll() {
-    for (const e of mem.values()) URL.revokeObjectURL(e.blobUrl);
-    mem.clear();
-    heats.clear();
-    aheadAsked.clear();
-    await tx('readwrite', (st) => st.clear());
-    log('caches cleared');
   }
 
   window.addEventListener('message', async (e) => {
@@ -1866,8 +1825,6 @@
       else if (d.op === 'videos') say({ reqId: d.reqId, ok: true, videos: await songVideos(String(d.title || ''), String(d.artist || ''), Array.isArray(d.rejected) ? d.rejected : []) });
       else if (d.op === 'bestpart') { bestAsked = String(d.id || ''); say({ reqId: d.reqId, ok: true, ...(await bestPartOf(bestAsked, d.durationSec, true)) }); }
       else if (d.op === 'length') say({ reqId: d.reqId, ok: true, songSec: playingLength(String(d.id || '')) });
-      else if (d.op === 'prefetch') { prefetch(d.ids); say({ reqId: d.reqId, ok: true }); }
-      else if (d.op === 'clear') { await clearAll(); say({ reqId: d.reqId, ok: true }); }
       else if (d.op === 'captions') { const lines = await captionsOf(String(d.id || ''), String(d.lang || '')); say({ reqId: d.reqId, ok: !!lines, lines }); }
       else if (d.op === 'ytlyrics') { const lines = await ytMusicLyricsOf(String(d.id || '')); say({ reqId: d.reqId, ok: !!lines, lines }); }
     } catch (err) {

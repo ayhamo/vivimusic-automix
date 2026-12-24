@@ -105,7 +105,16 @@ check('fetch: not an audio type: the codec\'s', (await msg({ type: 'VIVI_ADDONS_
 fileAnswer = { status: 200, type: 'audio/flac', size: 10, declared: 400e6 };
 check('fetch: a file over 300 MB is refused before reading', await msg({ type: 'VIVI_ADDONS_FETCH', ticket: f.ticket }), { none: 'the file is too big (400 MB)' });
 fileAnswer = { status: 403, type: 'text/html', size: 10 };
-check('fetch: an error status', await msg({ type: 'VIVI_ADDONS_FETCH', ticket: f.ticket }), { none: 'the file answered 403' });
+check('fetch: an error status', await msg({ type: 'VIVI_ADDONS_FETCH', ticket: f.ticket }), { none: 'the file answered 403', expired: true });
+fileAnswer = { status: 200, type: 'audio/flac', size: 10 };
+{
+  // the URL ran out: opening the song again asks for a new one
+  const rounds = openCalls.length;
+  openAnswer = (found) => ({ addon: found[0].addon, row: { id: 'r1', title: 'x', durationSec: 200 }, stream: { url: 'https://cdn.example/NEW.flac', codec: 'flac', transport: 'file' }, tried: [] });
+  check('fetch: after a URL that ran out, the song has to be opened again', await msg({ type: 'VIVI_ADDONS_FETCH', ticket: f.ticket }), { none: 'not opened' });
+  await msg({ type: 'VIVI_ADDONS_OPEN', ticket: f.ticket });
+  check('fetch: opened again with a new answer', [openCalls.length - rounds, (await msg({ type: 'VIVI_ADDONS_FETCH', ticket: f.ticket })).bytes?.byteLength], [1, 10]);
+}
 // ISRC first (protocol.md §7): the ISRC the lyrics lookup learned, by video id
 check('isrc: a bad ISRC is not kept', await msg({ type: 'VIVI_ADDONS_ISRC', videoId: 'v1', isrc: 'nope' }), { ok: false });
 check('isrc: kept, normalised', await msg({ type: 'VIVI_ADDONS_ISRC', videoId: 'v1', isrc: 'us-ug1-19-00001' }), { ok: true });

@@ -66,9 +66,14 @@ async function ensureSpotifyHeaderRule() {
 }
 // lyrics.md §7: lyrics show on music videos as on songs. Applied once; upstream's older "off" migration is marked done
 // with it, so it never turns them off again. The popup's switch stays.
-chrome.storage.local.get({ vivi_video_lyrics_on_2026_11: false }).then((s) => {
-  if (!s.vivi_video_lyrics_on_2026_11) chrome.storage.local.set({ lyricsShowForVideos: true, vivi_video_lyrics_default_off: true, vivi_video_lyrics_on_2026_11: true });
+const videoLyricsOn = chrome.storage.local.get({ vivi_video_lyrics_on_2026_11: false }).then((s) => {
+  if (!s.vivi_video_lyrics_on_2026_11) return chrome.storage.local.set({ lyricsShowForVideos: true, vivi_video_lyrics_default_off: true, vivi_video_lyrics_on_2026_11: true });
 }).catch(() => {});
+{
+  // (upstream's migration runs after it: on a fresh install the two ran at once, and its "off" could be written last)
+  const upstreams = migrateLyricsDefaults;
+  migrateLyricsDefaults = async function migrateLyricsDefaults() { await videoLyricsOn; return upstreams(); };
+}
 // spotify.js and bg-canvas.js keep one spotify_canvas_<artist>—<song> key per song, with no
 // limit: once a day the oldest beyond SPOTIFY_CANVAS_KEEP are dropped (they are asked again).
 const SPOTIFY_CANVAS_KEEP = 2000;
@@ -206,7 +211,8 @@ function sameName(a, b, exact = false) {
 // A found song is the wanted one: title and artist agree and the lengths are within 10 s where both are known. A
 // name in another script can't be compared: then the length has to tell (within 3 s), or the other name.
 function sameSong(want, got) {
-  const title = sameName(want.title, got.title), artist = sameName(want.artist, got.artist);
+  // (no artist to compare: only the whole title will do)
+  const title = sameName(want.title, got.title, !plainName(want.artist)), artist = sameName(want.artist, got.artist);
   if (title === false || artist === false) return false;
   const d = want.sec > 0 && got.sec > 0 ? Math.abs(want.sec - got.sec) : null;
   if (d != null && d > 10) return false;
@@ -216,122 +222,6 @@ function sameSong(want, got) {
 function cleanArtistForLyrics(artist) {
   if (!artist) return '';
   return String(artist).replace(/ - Topic$/i, '').trim() || String(artist).trim();
-}
-
-// ── Apple Music Artist Hero Art & Palette Extraction ──
-async function getAppleArtistArt(artistName) {
-  const cleanArtist = cleanArtistForLyrics(artistName);
-  if (!cleanArtist) return null;
-
-  try {
-    const searchUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(cleanArtist)}&entity=musicArtist&limit=5`;
-    const searchRes = await plusFetch(searchUrl);
-    if (!searchRes.ok) return null;
-    const searchData = await plusRead(searchRes, PLUS_JSON_MAX, 'json');
-    const results = searchData?.results || [];
-
-    const norm = (s) => (s || '').toLowerCase().normalize('NFD').replace(/[^\p{L}\p{N}]/gu, '');
-    const targetNorm = norm(cleanArtist);
-    // (another artist's art is worse than none; a name in another script can't be compared: iTunes' first)
-    const hit = results.find((r) => norm(r.artistName) === targetNorm) || results.find((r) => sameName(r.artistName, cleanArtist) === null);
-    if (!hit || !hit.artistLinkUrl) return null;
-
-    const pageUrl = hit.artistLinkUrl.split('?')[0];
-    // the link comes from iTunes' answer: only Apple Music's own https pages are opened
-    if (!/^https:\/\/music\.apple\.com\//.test(pageUrl)) return null;
-    const pageRes = await plusFetch(pageUrl, {
-      credentials: 'omit',
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
-      }
-    });
-    if (!pageRes.ok) return null;
-    const html = await plusRead(pageRes, PLUS_PAGE_MAX);
-
-    const marker = html.indexOf('id="serialized-server-data"');
-    if (marker < 0) return null;
-    const start = html.indexOf('>', marker) + 1;
-    const end = html.indexOf('</script>', start);
-    if (start <= 0 || end < 0) return null;
-
-    let jsonData = null;
-    try {
-      jsonData = JSON.parse(html.slice(start, end));
-    } catch {
-      return null;
-    }
-
-    function findHeader(node) {
-      if (Array.isArray(node)) {
-        for (const child of node) {
-          const f = findHeader(child);
-          if (f) return f;
-        }
-        return null;
-      }
-      if (node && typeof node === 'object') {
-        if ('artistLogo' in node || 'colorBackdropArtwork' in node) return node;
-        for (const child of Object.values(node)) {
-          const f = findHeader(child);
-          if (f) return f;
-        }
-      }
-      return null;
-    }
-
-    const header = findHeader(jsonData);
-    if (!header) return null;
-
-    const hero = header.artwork?.dictionary || header.colorBackdropArtwork?.dictionary;
-    const logo = header.artistLogo?.dictionary;
-
-    const fillUrl = (template, w, h, fmt) => {
-      if (!template || typeof template !== 'string' || !template.includes('{w}')) return null;
-      const u = template.replace('{w}', String(w)).replace('{h}', String(h)).replace('{c}', 'bb').replace('{f}', fmt);
-      // the art comes from Apple's page: only Apple's own https image hosts are shown (phone F5-6)
-      try { const x = new URL(u); return x.protocol === 'https:' && /(^|\.)(mzstatic\.com|apple\.com)$/i.test(x.hostname) ? u : null; } catch { return null; }
-    };
-
-    let heroUrl = null;
-    let heroAspect = 1.77;
-    if (hero && hero.url && hero.width && hero.height) {
-      const w = 1200;
-      const h = Math.round((1200 * hero.height) / hero.width);
-      heroUrl = fillUrl(hero.url, w, h, 'jpg');
-      heroAspect = hero.width / hero.height;
-    }
-
-    let logoUrl = null;
-    let logoAspect = 1;
-    if (logo && logo.url && logo.width && logo.height) {
-      const lw = 1000;
-      const lh = Math.round((1000 * logo.height) / logo.width);
-      logoUrl = fillUrl(logo.url, lw, lh, 'png');
-      logoAspect = logo.width / logo.height;
-    }
-
-    const hexColor = (val) => {
-      const s = String(val || '');
-      return /^[0-9a-f]{6}$/i.test(s) ? `#${s.toLowerCase()}` : null;
-    };
-
-    const background = hexColor(hero?.bgColor) || '#111111';
-    const accent = hexColor(hero?.textColor1) || '#fa2d48';
-    const keyColor = hexColor(header?.keyColor) || null;
-
-    return {
-      heroUrl,
-      heroAspect,
-      logoUrl,
-      logoAspect,
-      background,
-      accent,
-      keyColor,
-    };
-  } catch (err) {
-    console.warn('[Vivi] getAppleArtistArt failed:', err?.message || err);
-    return null;
-  }
 }
 
 // ── Paxsenix (Apple Music Synced TTML) ──
@@ -416,12 +306,6 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
     return true;
   }
-  if (msg?.type === 'VIVI_APPLE_ARTIST_ART') {
-    getAppleArtistArt(msg.artist || '')
-      .then((art) => sendResponse({ ok: !!art, art: art || null }))
-      .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
-    return true;
-  }
   if (msg?.type === 'VIVI_TRANSLATE') {
     // lyrics.md §10: Google's keyless endpoint (it answers any origin)
     if (typeof msg.body !== 'string' || msg.body.length > 20000) { sendResponse({ ok: false }); return undefined; }
@@ -460,7 +344,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
 // ── background.js: update check against this fork's releases ──
 {
-  // This fork's own releases (the repo is private: an unauthenticated check gets a 404).
+  // This fork's own releases.
   const REPO = 'ayhamo/vivimusic-automix';
   const RELEASES_API = `https://api.github.com/repos/${REPO}/releases/latest`;
   const RELEASES_PAGE = `https://github.com/${REPO}/releases/latest`;
@@ -471,7 +355,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       const res = await plusFetch(RELEASES_API, {
         headers: { Accept: 'application/vnd.github+json' },
       });
-      if (res.status === 404) throw new Error('the fork repo is private, open its releases page while signed in to GitHub');
+      if (res.status === 404) throw new Error('no release found on GitHub');
       if (!res.ok) throw new Error(`GitHub API ${res.status}`);
       const data = await res.json();
       // Fork release titles read "Vivimusic Web+ 10.2.0.12 (upstream …)"; the tag

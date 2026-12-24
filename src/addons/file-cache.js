@@ -81,6 +81,7 @@
           delete ix[k];
           await c.delete(urlOf(k));
         }
+        await save(ix);   // (before the write: if it fails, the index doesn't list files that are gone)
         await c.put(urlOf(key), new Response(bytes, { headers: { 'content-type': meta.mime || 'application/octet-stream' } }));
         ix[key] = { size, at: now(), meta };
         await save(ix);

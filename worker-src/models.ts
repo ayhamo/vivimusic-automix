@@ -168,6 +168,8 @@ const PEAK_WINDOW = 7;
 const MIN_BEATS = 8;
 
 let beatSession: Promise<ort.InferenceSession | null> | null = null;
+/** The model didn't load the last time it was asked for: the song has no beats for that reason alone. */
+export let beatModelMissing = false;
 
 function session(url: string): Promise<ort.InferenceSession | null> {
   return ort.InferenceSession.create(url, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' }).catch(
@@ -194,7 +196,8 @@ export async function trackBeats(pcm: Float32Array, offsetSec: number): Promise<
   if (!spec) return null;
   beatSession ??= session(beatModelUrl);
   const s = await beatSession;
-  if (!s) return null;
+  beatModelMissing = !s;
+  if (!s) { beatSession = null; return null; }   // (loaded again for the next song: a failed load isn't kept)
 
   const beatLogits = new Float32Array(spec.frames);
   const downLogits = new Float32Array(spec.frames);
@@ -417,7 +420,7 @@ export function sungCurve(probs: Float32Array, points: number): Float32Array {
   const frames = Math.floor(probs.length / 3);
   // the higher of speech (a rapped line) and singing; the model's 0.5 is the planner's 0.25 (VOCAL_SUNG)
   const sung = Float32Array.from({ length: frames }, (_, f) => {
-    const p = Math.max(probs[f * 3]!, probs[f * 3 + 1]!);
+    const p = Math.max(probs[f * 3]!, probs[f * 3 + 1]!) || 0;   // (not a number: not sung)
     return p < 0.5 ? p / 2 : 0.25 + (p - 0.5) * 1.5;
   });
   return Float32Array.from({ length: points }, (_, k) => {
@@ -437,7 +440,7 @@ export async function vocalCurve(song: Float32Array, startSec: number): Promise<
   if (!spec) return null;
   vocalSession ??= session(vocalModelUrl);
   const s = await vocalSession;
-  if (!s) return null;
+  if (!s) { vocalSession = null; return null; }
   const out = await s.run({ [s.inputNames[0]!]: new ort.Tensor('float32', spec.values, [1, spec.frames, VOCAL_MELS]) });
   const probs = out[s.outputNames[0]!]!.data as Float32Array;
   return sungCurve(probs, Math.min(VOCAL_FRAMES, Math.floor(pcm.length / 1024) + 1));

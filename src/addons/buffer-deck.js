@@ -295,7 +295,7 @@
       if (this.scheduled && now < this.settleUntil) return;
       // YouTube paused, seeking or buffering (its time stands still): the deck stops too, and the
       // sound is YouTube's until the deck finds its place again on what YouTube then plays
-      if (!c.playing) { this.playingSince = null; if (this.anchor) { this.lose(now); this.paused = true; } return; }
+      if (!c.playing) { this.playingSince = null; if (this.anchor) this.lose(now); return; }
       this.playingSince ??= now;
       if (!this.anchor) {
         if (now < this.retryAt || now - this.playingSince < FRESH_SEC) return;

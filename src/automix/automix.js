@@ -822,7 +822,7 @@
     if (n.preset !== 'loop') {
       if ([2, 4, 8, 16, 32].includes(o.bars)) n.bars = o.bars;
       // (no bar: a position in seconds only, as a mix file from another app gives it: editor.md §6)
-      const pos = (p) => p && Number.isFinite(p.sec) && (Number.isInteger(p.bar) || p.bar == null)
+      const pos = (p) => p && Math.abs(p.sec) <= 3600 && Number.isFinite(p.sec) && (Number.isInteger(p.bar) || p.bar == null)
         ? { ...(Number.isInteger(p.bar) ? { bar: p.bar, ...([1, 2, 3].includes(p.beat) ? { beat: p.beat } : {}) } : {}), ...(nudge(p.nudgeMs) ? { nudgeMs: nudge(p.nudgeMs) } : {}), sec: Math.round(p.sec * 1e3) / 1e3 } : null;
       // (B's late entry, mix-file.md rule 2: on the mix-in only, 1 ms to 60 s)
       const late = (p) => (Number.isFinite(p?.delaySec) && p.delaySec >= 0.001 ? { delaySec: Math.round(Math.min(p.delaySec, 60) * 1e3) / 1e3 } : {});
@@ -853,7 +853,7 @@
   const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
   const textOf = (t) => (typeof t === 'string' && t.trim() ? t.trim().slice(0, 200) : null);
   function mixSong(s) {
-    if (!s || typeof s !== 'object' || !VIDEO_ID.test(s.videoId)) return null;
+    if (!s || typeof s !== 'object' || typeof s.videoId !== 'string' || !VIDEO_ID.test(s.videoId)) return null;
     const title = textOf(s.title), artist = textOf(s.artist);
     return { videoId: s.videoId, ...(title ? { title } : {}), ...(artist ? { artist } : {}) };
   }
@@ -1053,7 +1053,18 @@
       // points at one x (a segment with start == end, Spotify's instant jump, or steps closer than the
       // rounding): the first and the last, a jump from the value before to the value after (a drawing
       // keeps two points at one x, editor.md §10 rule 2; its third was dropped and the jump lost)
-      return out.filter((p, i, a) => !(i > 0 && i < a.length - 1 && a[i - 1][0] === p[0] && a[i + 1][0] === p[0]));
+      const kept = out.filter((p, i, a) => !(i > 0 && i < a.length - 1 && a[i - 1][0] === p[0] && a[i + 1][0] === p[0]));
+      // more points than a line holds: the ones nearest the line between their neighbours go (the end was cut off)
+      while (kept.length > DRAW_MAX_POINTS) {
+        let at = 1, least = Infinity;
+        for (let i = 1; i < kept.length - 1; i++) {
+          const [a, p, b] = [kept[i - 1], kept[i], kept[i + 1]];
+          const off = Math.abs(p[1] - (b[0] > a[0] ? a[1] + (b[1] - a[1]) * (p[0] - a[0]) / (b[0] - a[0]) : a[1]));
+          if (off < least) { least = off; at = i; }
+        }
+        kept.splice(at, 1);
+      }
+      return kept;
     };
     const gain = Object.assign((y) => clamp(y, 0, 1), { linear: true });
     const amount = gain, amountAbove = Object.assign((y) => clamp((y - 0.5) / 0.5, 0, 1), { linear: true });
@@ -1787,8 +1798,9 @@
       if (i % step === 0) levels.push(Math.log1p(level * 1e4));
     }
     const values = levels.map((v, i) => (i >= 10 ? Math.max(0, v - levels[i - 10]) : 0));
-    const origin = side.origin + a / r;
-    return (t) => { const i = Math.round((t - origin) / KICK_HOP); return i >= 0 && i < values.length ? values[i] : null; };
+    // (a step is whole samples: at 44.1 kHz's 3150 Hz it is 3, 0.952 ms and not KICK_HOP's 1 ms)
+    const origin = side.origin + a / r, hop = step / r;
+    return (t) => { const i = Math.round((t - origin) / hop); return i >= 0 && i < values.length ? values[i] : null; };
   }
   // A side for kickLock from decoded channels: downmixed, low-passed under
   // 400 Hz twice and kept every few samples (about 3 kHz), so the next song's
@@ -3017,7 +3029,7 @@
     const clean = (pts, c) => {
       if (!Array.isArray(pts)) return null;
       const ok = pts.filter((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]))
-        .map(([x, v]) => [Math.max(0, r3(x)), c.hz ? Math.round(clamp(v, c.lo, c.hi)) : r3(clamp(v, c.lo, c.hi))])
+        .map(([x, v]) => [clamp(r3(x), 0, 1e5), c.hz ? Math.round(clamp(v, c.lo, c.hi)) : r3(clamp(v, c.lo, c.hi))])
         .map((p, i) => [p, i]).sort((a, b) => a[0][0] - b[0][0] || a[1] - b[1]).map(([p]) => p);
       const kept = [];
       for (const p of ok) {
@@ -3500,26 +3512,6 @@
     };
   }
 
-  // The model loads on the first analysis (~1-15 s); run a throwaway one
-  // early so the first real song only does its own work.
-  let warm = null;
-  function warmup() {
-    if (warm || !enabled || frameDead) return;
-    warm = (async () => {
-      const t0 = performance.now();
-      await ensureFrame();
-      const samples = new Float32Array(ANALYSIS_SR * 4);
-      for (let i = 0; i < samples.length; i++) samples[i] = (Math.random() - 0.5) * 1e-3;
-      const fileKey = 'warmup:' + (++seq);
-      await new Promise((resolve) => {
-        pending.set(fileKey, { resolve, reject: resolve });
-        setTimeout(() => { if (pending.delete(fileKey)) resolve(); }, 60000);
-        frame.contentWindow.postMessage({ ch: 'vivi-automix', type: 'analyze', fileKey, samples, sampleRate: ANALYSIS_SR, offsetSec: 0 }, HOST_ORIGIN, [samples.buffer]);
-      });
-      log('analysis model loaded in', Math.round(performance.now() - t0), 'ms');
-    })().catch((e) => { warm = null; log('warm-up failed:', e?.message || e); });
-  }
-
   window.__viviAutomix = {
     isEnabled: () => enabled,
     getBars: () => barsSetting,
@@ -3556,7 +3548,6 @@
     meta: songMeta,
     loopSchedule,
     djShape,
-    glideBack,
     glideSteps,
     trimmed,
     dropInTrim,
@@ -3564,17 +3555,15 @@
     kickLock,
     kickSource,
     loopOrBlend,
-    presetCurves, migratePick, normalizeOverride, readMixFile, writeMixFile, exportOverride, mixChanges, importPlan, mixQueue, foldOverride, foldNote, MIX_FORMAT, MIX_VERSION, SPOTIFY_FORMAT, SPOTIFY_VERSION, editorGrid, windowLimits, nudgeWindow, beatMatchOf,
+    presetCurves, migratePick, normalizeOverride, readMixFile, writeMixFile, exportOverride, mixChanges, importPlan, mixQueue, foldOverride, foldNote, editorGrid, windowLimits, nudgeWindow, beatMatchOf,
     isRoll, rollEdit, cuedAt, hold,
-    pointCurves, drawSec, drawX, shapeDrawing, normalizeDrawing, DRAW_MAX_POINTS, songSpeed, normalizeSpeed,
+    pointCurves, drawSec, drawX, shapeDrawing, normalizeDrawing, songSpeed,
     BASS_KILL_DB, BASS_BOOST_DB, BASS_PEAK, BASS_DIP, bassDbOfY, yOfBassDb, bassStages, BASS_STAGE_DB: BASS_STAGES.map((r) => r[0]),
     resolveWindow,
     PRESET_LANES,
-    PRESET_BARS,
     LANE_VALUES,
     FX_SHAPES,
     LOOP: { OUT_REGION_SEC, IN_REGION_SEC, LOOP_SETUP_SEC },
-    warmup,
     setStatus,
     getLiveState: () => ({ ...live }),
     // the addon copy's fit and level in the analysis frame's worker (addons/fit.worker.js);
