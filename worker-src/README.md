@@ -11,6 +11,7 @@ and onnxruntime-web 1.31.1. The extension ships only the bundle.
 | `energy.ts`, `camelot.ts` | energy curve, intro and outro; the key's wheel position |
 | `types.ts`, `essentia.d.ts` | types |
 | `vite.config.mjs` | builds the bundle |
+| `package.json`, `package-lock.json` | the exact versions it is built with |
 
 ## Changed from AutoMix
 
@@ -24,7 +25,7 @@ and onnxruntime-web 1.31.1. The extension ships only the bundle.
 In a copy of this folder, so nothing is installed in the repo:
 
 ```bash
-npm install --ignore-scripts vite@8 essentia.js@0.1.3 onnxruntime-web@1.31.1
+npm ci --ignore-scripts
 npx vite build
 ```
 
@@ -33,7 +34,7 @@ npx vite build
 
 `vite.config.mjs` also replaces five functions of essentia.js that call `Function()`, which an extension page may not do. The build stops if one is missing or a call is left.
 
-The minifier picks new names on every build, so a new bundle can differ from the shipped one in its text. Check the behaviour instead:
+With the locked versions the build gives the shipped file byte for byte. After an update the minifier picks new names, so check the behaviour:
 
 ```bash
 node scripts/worker_source_tests.mjs
