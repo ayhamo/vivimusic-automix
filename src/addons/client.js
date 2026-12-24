@@ -207,9 +207,11 @@
     const JSON_MAX_BYTES = 4e6;
     async function getJson(base, url, { manifest = false, retry429 = true } = {}) {
       for (let attempt = 0; ; attempt++) {
-        const wait = (quietUntil.get(base) ?? 0) - now();
-        if (wait > SIT_OUT_MS) throw new AddonError('limit', `rate limited, free in ${Math.ceil(wait / 1000)} s`);
-        if (wait > 0) await sleep(wait);
+        // (looked at again after the sleep: another request's 429 can have made the wait longer meanwhile)
+        for (let wait; (wait = (quietUntil.get(base) ?? 0) - now()) > 0;) {
+          if (wait > SIT_OUT_MS) throw new AddonError('limit', `rate limited, free in ${Math.ceil(wait / 1000)} s`);
+          await sleep(wait);
+        }
         let r, body = null;
         const ctl = new AbortController();
         const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);   // (until the body is read too)
@@ -371,7 +373,8 @@
       return shared('t|' + url, TTL.stream, async () => {
         const { b, wait } = budgetOf(base, man);
         if (wait > 0) throw new AddonError('limit', `stream limit, free in ${Math.ceil(wait / 1000)} s`);
-        b.calls.push(now());
+        const at = now();
+        b.calls.push(at);
         try {
           const j = await getJson(base, url, { retry429: false });
           // §4: a blank url or an error field is a miss like a 404: the row's streamURL, else the next source
@@ -380,7 +383,7 @@
           if (!s.cached) b.uncached.push(now());
           return s;
         } catch (e) {
-          if (e.kind === 'limit') { b.calls.pop(); throw e; }   // never sent: the addon's wait still runs
+          if (e.kind === 'limit') { const i = b.calls.indexOf(at); if (i >= 0) b.calls.splice(i, 1); throw e; }   // never sent: the addon's wait still runs
           if (e.status === 429) {
             b.perMinute = Math.max(1, b.calls.length - 1);
             b.until = now() + Math.max(1, Math.min(3600, e.retryAfterSec ?? 60)) * 1000;

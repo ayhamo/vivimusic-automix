@@ -1321,8 +1321,8 @@
     if (!toGrid || next.gridConfidence < MIN_GRID_CONFIDENCE) return unmatchedMix(cur, next, fromGrid, null, pos, earliest, 'next song has no beat grid');
 
     const ratio = playedRatio(fromGrid, toGrid);
-    // v2: never more than V2_MAX_STRETCH of speed-up (6% fine, 11.8% forced),
-    // and never two 808 styles at once; either way it can't beatmatch, so it does nothing
+    // v2: never more than V2_MAX_STRETCH of speed-up (6% fine, 11.8% forced):
+    // past that it can't beatmatch
     if (!asked && stretchOf(ratio) > V2_MAX_STRETCH) {
       const why = `tempos ${Math.round(stretchOf(ratio) * 100)}% apart (v2 stretches at most ${Math.round(V2_MAX_STRETCH * 100)}%)`;
       // (a length alone, "Auto, 8 bars": Auto's own move at that length, editor.md §6 "A length picked is kept")
@@ -1535,8 +1535,7 @@
 
   // ───────── keeping two voices apart ─────────
   // The
-  // vocal mask decides whether a blend has both songs singing at once, and
-  // a blend that does is moved to a cleaner point when one exists.
+  // vocal mask decides whether a blend has both songs singing at once.
   const VOCAL_SUNG = 0.25;          // VOCAL_ACTIVE_THRESHOLD
   const MAX_DISCARD_SEC = 12;       // MAX_DISCARDED_MUSIC_SECONDS
   // Automix v2's last reach (2026-12-01): Spotify's mixes (331 pairs) leave the playing song a median
@@ -1548,8 +1547,8 @@
   // ───────── Automix v2: keys, loudness, kick lock ─────────
   // Keys: the two songs' keys on v2's table, 0.7 of
   // the score, and their whole-song pitch profiles (cosine), 0.3. With both
-  // keys trusted (0.65), a score under 0.2 is a severe clash (no beatmatched
-  // blend: the hand-over), under 0.55 a short length (SPOT_LENGTH).
+  // keys trusted (0.65), a score under 0.2 is a severe clash (no loop
+  // mix), under 0.55 a short length (SPOT_LENGTH).
   const KEY_ROOTS = { C: 0, 'B#': 0, 'C#': 1, DB: 1, D: 2, 'D#': 3, EB: 3, E: 4, FB: 4, F: 5, 'E#': 5, 'F#': 6, GB: 6, G: 7, 'G#': 8, AB: 8, A: 9, 'A#': 10, BB: 10, B: 11, CB: 11 };
   const TRUSTED_KEY = 0.65;
   function parsedKey(name) {
@@ -1997,7 +1996,7 @@
       const span = bars * g.barSec;
       // the entries: B's full-energy phrase at the blend's end, B's first downbeat, and both shifted
       const landing = fullEnergyPhrase(next, tg) - span * inPerOut, start = tg.downbeatSec;
-      const entries = [[landing, 0.4], [start, 0.3], ...SPOT_SHIFT_BARS.flatMap((n) => [[landing + n * tg.barSec, 0], [start + Math.abs(n) * tg.barSec, 0]])]
+      const entries = [[landing, 0.4], [start, 0.3], ...SPOT_SHIFT_BARS.flatMap((n) => [[landing + n * tg.barSec, 0], ...(n < 0 ? [[start - n * tg.barSec, 0]] : [])])]
         .filter(([t]) => t >= start - 1e-6 && t <= lastIn + 1e-6);
       const lastOut = downbeatAtOrBefore(g, Math.min(end + SPOT_PAST_SEC, cur.durationSec - 0.3) - span);
       // in the last 30% of the song; a length set or picked that is too long for that starts as late as it fits
@@ -2011,7 +2010,7 @@
           if (clash > V2_CLASH_MAX) continue;
           const score = exit + bonus - 5 * clash - 0.2 * full - 0.2 * Math.max(0, gap - 2)
             - 0.03 * Math.max(0, mixIn - start - 16) - 0.1 * Math.max(0, mixIn - 30);
-          spots.push({ bars, mixOut, mixIn, clash, gap, score: Math.round(score * 1e6) / 1e6 });   // (equal scores: the first one tried)
+          spots.push({ bars, mixOut, mixIn, clash, score: Math.round(score * 1e6) / 1e6 });   // (equal scores: the first one tried)
         }
       }
     }

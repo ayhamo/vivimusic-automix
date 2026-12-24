@@ -1082,7 +1082,7 @@
   //     level wins (priority order breaks ties). Plain is only a last resort.
   //  4. Spotify joins the scan when the best is plain, and is used on its own
   //     when nothing at all was found.
-  const sungOnly = (answer) => Promise.resolve(answer).then((r) => (window.__viviLyricsRules ? window.__viviLyricsRules.sungOnly(r) : r)); // vivi+
+  const sungOnly = (answer) => Promise.resolve(answer).then((r) => (globalThis.__viviLyricsRules ? globalThis.__viviLyricsRules.sungOnly(r) : r)); // vivi+
   async function resolveLyrics(track, excludeKeys, onUpdate) {
     const rawTrack = track; track = window.__viviPlus?.lyrics?.cleanTrack(track) ?? track; // vivi+ hook
     const jobDefs = [];

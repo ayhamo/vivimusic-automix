@@ -251,7 +251,7 @@ async function checkForUpdate() {
 }
 
 // One-time lyrics defaults: lrc.red becomes the 1st priority provider
-// (then Better Lyrics Unison, then Better Lyrics; vivi+) and every provider is on.
+// (then Better Lyrics, then Better Lyrics Unison; vivi+).
 // Respects existing choices: a user's own order is kept, with lrc.red just
 // slotted in at the top; priority is only switched on for users who never
 // configured an order.

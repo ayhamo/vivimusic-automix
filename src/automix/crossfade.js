@@ -882,6 +882,7 @@
       } else if (onNew) {
         e?.preventDefault();
         e?.stopImmediatePropagation();
+        jumpTo = null;
         post({ type: 'seek', t: 0 });
         post({ type: 'play' });
       } else if (!e) post({ type: 'previous' });   // a media key: YouTube's own Previous, pressed for it
@@ -891,11 +892,11 @@
     e?.stopImmediatePropagation();
     const started = L.t0 != null && now >= L.t0;
     const at = !started ? null
-      : m.style === 'loop' ? (L.loopX?.elementTrackTime ?? m.mixInTrackTime)
+      : m.style === 'loop' ? loopTrackAt(L, now)
         : deckTrackAt(L, now);
     abortLive('skipped by you');
     if (onNew) {
-      if (at != null) post({ type: 'seek', t: at });
+      if (at != null) goOnAt(at);
       post({ type: 'play' });
     } else if (coming) {
       jumpTo = at != null && m.nextId ? { id: m.nextId, t: at, at: performance.now() } : null;
@@ -906,6 +907,14 @@
     }
     return true;
   }
+  // The new song, on the player already, goes on from t. While it still loads the seek is lost: kept until it can take it.
+  function goOnAt(t) {
+    post({ type: 'seek', t });
+    const v = graph()?.video;
+    if (v && !(v.readyState >= 3)) jumpTo = { id: st.id, t, at: performance.now(), held: true };
+  }
+  // where a loop mix has brought the new song: to its take-over, then on from there
+  const loopTrackAt = (L, now) => (L.loopX ? L.loopX.elementTrackTime + Math.max(0, now - L.loopX.elementAt) : L.mix.mixInTrackTime);
 
   function onManualSkipRequested(e) {
     if (live?.mix && skipDuringMix(e, 'next')) return;
@@ -1575,19 +1584,24 @@
     if (L?.mix) {
       try {
         deck?.cancel();
-        if (L.mix.style === 'loop') stopLoopDecks(true);
+        if (L.mix.style === 'loop') {
+          stopLoopDecks(true);
+          // (its loop was heard, the player still waits at the song's start: on from there, as below)
+          const now = g?.ctx.currentTime ?? 0;
+          if (g && L.phase === 'asked' && L.loopX && L.askedAt && st?.id === L.mix.nextId && now > L.t0 && why !== 'seeked' && why !== 'ad') goOnAt(loopTrackAt(L, now));
+        }
         if (L.inDeck) {
           stopInDeck(true);
           // the deck already played the new song this far: the player goes on from there, not from its start
           const now = g?.ctx.currentTime ?? 0;
           if (g && L.askedAt && st?.id === L.mix.nextId && now > L.t0 && why !== 'seeked' && why !== 'ad') {   // (an ad: the song starts after it)
-            post({ type: 'seek', t: deckTrackAt(L, now) });
+            goOnAt(deckTrackAt(L, now));
           }
         } else if (L.mix.inDelaySec > 0 && g && L.askedAt && st?.id === L.mix.nextId && why !== 'seeked' && why !== 'ad') {
           // YouTube's player was placed early for a late entry (beginAutomix): called off during the wait,
           // the song goes on from its mix-in, never from before it (mix-file.md rule 2)
           const now = g.ctx.currentTime;
-          if (now < L.t0 + L.mix.inDelaySec) post({ type: 'seek', t: L.mix.mixInTrackTime });
+          if (now < L.t0 + L.mix.inDelaySec) goOnAt(L.mix.mixInTrackTime);
         }
         for (const t of L.toastTimers || []) clearTimeout(t);
         hideAutomixNotification();
@@ -2149,22 +2163,26 @@
     live.handoffAt = x.handoffAt;
   }
   // The new song is on YouTube's player: silent, held to the clock, it takes over at elementAt.
+  // The incoming deck's stop, moved from elementAt to `end` (at rate 1, past its loop). False: already due, or no music left.
+  const loopMusicEnd = (x, idk) => x.elementAt + idk.regionStart + window.__viviAutomix.LOOP.IN_REGION_SEC - x.elementTrackTime - 0.6;
+  function loopPlaysOn(x, end) {
+    const idk = loopDecks[1], ig = idk.gain.gain;
+    if (end > loopMusicEnd(x, idk) || !idk.pending.some((c) => c.output > x.elementAt && !c.active)) return false;
+    idk.pending = idk.pending.filter((c) => c.output <= x.elementAt);
+    idk.schedule([{ output: end + 0.1, input: x.elementTrackTime + (end - x.elementAt) + 0.1, rate: 1, active: false, loop: null }]);
+    ig.cancelScheduledValues(x.elementAt); ig.setValueAtTime(1, end); ig.linearRampToValueAtTime(0, end + x.HANDOVER_SEC);
+    return true;
+  }
   function loopTakeOver(g, v) {
     const now = g.ctx.currentTime, x = live.loopX, H = x.HANDOVER_SEC, L = live;
     const idk = loopDecks[1];
     // The player came late (slow start, far seek): the incoming deck plays on
     // past elementAt (at rate 1, past its loop) until the player is held in
     // time. Its stop is still queued here until just before it is due.
-    let tk = x.elementAt;
-    if (now + 1.6 > x.elementAt) {
-      tk = now + 1.6;
-      const regionEnd = idk.regionStart + window.__viviAutomix.LOOP.IN_REGION_SEC;
-      const queued = idk.pending.some((c) => c.output > x.elementAt && !c.active);
-      if (!queued || x.elementTrackTime + (tk - x.elementAt) + 0.6 > regionEnd) { abortLive('the player came too late for the loop mix'); return; }
-      idk.pending = idk.pending.filter((c) => c.output <= x.elementAt);
-      idk.schedule([{ output: tk + 0.1, input: x.elementTrackTime + (tk - x.elementAt) + 0.1, rate: 1, active: false, loop: null }]);
-      const ig = idk.gain.gain;
-      ig.cancelScheduledValues(now); ig.setValueAtTime(1, now); ig.setValueAtTime(1, tk); ig.linearRampToValueAtTime(0, tk + H);
+    // (after a slow load 4 s, as a blend: time to be matched by ear)
+    const tk = Math.max(x.elementAt, now + (L.waitAt - L.newAt > 1.2 ? 4 : 1.6));
+    if (tk > x.elementAt || L.loopEnd) {
+      if (!loopPlaysOn(x, tk)) { abortLive('the player came too late for the loop mix'); return; }
       L.mixEnd = tk + 0.15;
       log(`automix: the player came late; the incoming deck plays on, the player takes over ${(tk - x.elementAt).toFixed(2)} s later`);
     }
@@ -3312,7 +3330,16 @@
   const LATE_SONG_SEC = 20, SILENT_SONG_SEC = 5;
   function copyPlaysOn(L, v, now) {
     if (v.readyState >= 3 || now - L.newAt > LATE_SONG_SEC - SILENT_SONG_SEC) return false;
-    if (L.mix?.style === 'loop') return now + 1.6 < (L.loopX?.elementAt ?? 0);
+    if (L.mix?.style === 'loop') {
+      const x = L.loopX;
+      if (!x) return false;
+      // near its stop: that moves to the end of the wait, or of the deck's music
+      if (!L.loopEnd && now + 4.5 > x.elementAt) {
+        const end = Math.min(L.newAt + LATE_SONG_SEC, loopMusicEnd(x, loopDecks[1]));
+        if (end > x.elementAt && loopPlaysOn(x, end)) L.loopEnd = end;
+      }
+      return now + (L.loopEnd ? SILENT_SONG_SEC : 1.6) < (L.loopEnd ?? x.elementAt);
+    }
     return !!L.inDeck && deckTrackAt(L, now + SILENT_SONG_SEC) < inPrep.end;
   }
   function driveLive(g, v) {
@@ -3380,17 +3407,17 @@
       }
       if (!live.newId) { live.newId = st.id; live.newAt = now; }
       else if (st.id !== live.newId) { abortLive('skipped again'); return; }
-      if (st.ad) { if (adLong) abortLive('ad'); return; }
+      if (st.ad) { live.pausedAt = live.movedAt = null; if (adLong) abortLive('ad'); return; }
       // YouTube can switch the title before the <video> really plays the new
       // song. Fading the player back in then replays the old song's last
       // moments over the tail. Only bring it in once its position looks like
       // the start of the new song.
-      // (unpaused and then paused again for over 1 s: the listener's pause. YouTube's own state still says
-      // "unstarted" while the song loads)
-      if (!v.paused) { live.woke = true; live.pausedAt = null; } else if (live.woke) live.pausedAt ??= now;
-      if (live.pausedAt != null && now - live.pausedAt > 1) { abortLive('paused'); return; }
       const newPos = v.currentTime - (st.off || 0);
       const fresh = newPos >= 0 && newPos < (now - live.askedAt) + 2;
+      // (unpaused and then paused again for over 1 s: the listener's pause. YouTube's own state still says
+      // "unstarted" while the song loads; the old song still on the player says nothing of the new one)
+      if (!v.paused) { live.woke ||= fresh; live.pausedAt = null; } else if (live.woke) live.pausedAt ??= now;
+      if (live.pausedAt != null && now - live.pausedAt > 1) { abortLive('paused'); return; }
       // (at the song's start, and then elsewhere for over 1 s: the listener moved it, and it stays there)
       if (fresh) { live.began = true; live.movedAt = null; } else if (live.began) live.movedAt ??= now;
       if (live.movedAt != null && now - live.movedAt > 1) { abortLive('seeked'); return; }
@@ -3723,8 +3750,8 @@
     // Next pressed during a mix, before the player had moved on: the new song
     // goes on from where the mix had brought it, once it really plays (a seek
     // while YouTube still loads it is lost)
-    if (jumpTo && (performance.now() - jumpTo.at > 10000 || live)) jumpTo = null;
-    if (jumpTo && v && st?.id === jumpTo.id && !v.paused && v.readyState >= 3) {
+    if (jumpTo && (performance.now() - jumpTo.at > 30000 || live)) jumpTo = null;
+    if (jumpTo && v && st?.id === jumpTo.id && (!v.paused || jumpTo.held) && v.readyState >= 3) {
       const pos = v.currentTime - (st.off || 0);
       if (pos < jumpTo.t - 1) post({ type: 'seek', t: jumpTo.t });
       jumpTo = null;

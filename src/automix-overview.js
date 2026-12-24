@@ -568,6 +568,8 @@
       lanes: lanesNow(s),
       window: { out: positionOf(s.mix.mixOutTrackTime, gridFor(s, 'out'), false, false), in: positionOf(s.mix.mixInTrackTime, gridFor(s, 'in'), false, false) },
     }));
+    // a window placed on a plain blend keeps the length shown (§6): Auto picks it together with the place, and would change it
+    if (change.window && !next.bars && !next.cues && !('bars' in change) && s.mix.style === 'blend' && !s.mix.shape && [2, 4, 8, 16, 32].includes(s.mix.bars)) next.bars = s.mix.bars;
     // (a build-up's own drawings go with its roll: asked first, unless the preset row did)
     if (kept.lanes && !next.lanes && !('preset' in change) && !replaceDrawing(null)) { ui.pill.value = String(was.bars || 0); sig = ''; return; }   // (the pill has the focus: setControls leaves it)
     if (next.preset !== 'custom') delete next.lanes;

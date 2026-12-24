@@ -60,7 +60,7 @@ Get the zips from this repo's **Releases**.
 
 **Edge / Chrome.** Unzip `vivimusic-automix-<version>-edge-chrome.zip`. Open `edge://extensions` (or `chrome://extensions`), turn on Developer mode, then Load unpacked → the folder. To update, replace the folder's contents and press Reload.
 
-Then open the popup → **Audio playback**, turn **Crossfade** on, and turn on Automix.
+**Crossfade** and Automix are on by default. To change them, open the popup → **Audio playback**.
 
 ## Staying in sync with upstream
 

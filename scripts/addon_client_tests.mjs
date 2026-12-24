@@ -134,6 +134,21 @@ for (const [name, value, free] of [['seconds', '30', 30], ['an HTTP date', new D
   check(`429 for ${name}: the last seconds are waited out`, [await ask('q3'), slept], [1, 5000]);
   check(`429 for ${name}: the unsent /stream is not counted`, await c.stream(a, { id: 'a' }, man).then((s) => s.codec, (e) => e.message), 'flac');
 }
+// two requests to one addon: the first sleeps out 5 s, and meanwhile the other is told 60 s
+{
+  let T = 3_000_000_000_000, n = 0, wake = null;
+  behaviour.busier = { search: (u, send) => send(429, {}, { 'retry-after': ++n === 1 ? '5' : '60' }), stream: (u, send, id) => send(200, { url: fileUrl('busier', id), codec: 'flac' }) };
+  let asleep; const sleeping = new Promise((r) => { asleep = r; });
+  const c = C.create({ now: () => T, sleep: (ms) => new Promise((r) => { wake = () => { T += ms; r(); }; asleep(); }) });
+  const a = { base: base('busier') }, man = await c.manifest(a.base);
+  const first = c.search(a, song, 'one', man).then(() => 'ok', (e) => e.kind);
+  await sleeping;
+  // (sent before the first answer came: straight to the wait's end, as a request already on its way)
+  const wasT = T; T += 5000; const second = await c.search(a, song, 'two', man).then(() => 'ok', (e) => e.kind); T = wasT;
+  const sent = hitsOf('busier', 'search').length;
+  wake();
+  check('429: a longer wait learnt during a sleep is kept to', [second, await first, hitsOf('busier', 'search').length - sent], ['down', 'limit', 0]);
+}
 behaviour.e404 = { search: (u, send) => send(404, {}) };
 behaviour.e500 = { search: (u, send) => send(503, {}) };
 behaviour.e401 = { search: (u, send) => send(401, {}) };
