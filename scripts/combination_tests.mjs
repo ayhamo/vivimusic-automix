@@ -240,3 +240,40 @@ test('Drawing: freehand takes the place of the points under it, in few points', 
   const d = drawing(), pen = Array.from({ length: 81 }, (_, k) => [4 + k / 10, k / 80]);
   assert.deepEqual(d.pen([[0, 1], [6, 0.9], [9, 0.1], [16, 0]], pen), [[0, 1], [4, 0], [12, 1], [16, 0]]);
 });
+
+// ── saved analyses and a new vocal model ──
+test('A new vocal model: a saved song gets its sung parts again and keeps the rest; Apple\'s curves stay; a failure keeps the old', async () => {
+  const curve = (fps) => [{ startSec: 0, fps, curve: [0.9] }];
+  const saved = {
+    ours: { fileKey: 'ours', analysisVersion: '8.v2', bpm: 120, headBeats: {}, vocals: curve(43.07) },
+    apple: { fileKey: 'apple', analysisVersion: '8.v1+apple3', bpm: 90, vocals: curve(10) },
+    mixed: { fileKey: 'mixed', analysisVersion: '8.v1+apple3', bpm: 100, vocals: curve(43.07) },
+    fresh: { fileKey: 'fresh', analysisVersion: '8.v2', vocalModel: 'fireredvad', bpm: 110, vocals: curve(43.07) },
+  };
+  const asked = [], replies = new Map();
+  let hear = null, answer = () => ({ type: 'result', result: { vocals: curve(43.07).map((w) => ({ ...w, curve: [0.1] })) } });
+  const request = (result) => { const r = { result }; setImmediate(() => r.onsuccess?.()); return r; };
+  const store = { get: (id) => request(saved[id]), put: (a) => { saved[a.fileKey] = plain(a); }, clear() {} };
+  const window = { addEventListener: (_, f) => { hear = f; } };
+  run({
+    window, parent: { postMessage: (m) => { replies.get(m.fileKey)?.(m); } }, console, setTimeout, clearTimeout,
+    indexedDB: { open: () => request({ transaction: () => ({ objectStore: () => store }) }) },
+    chrome: { runtime: { getURL: (p) => p }, storage: { onChanged: { addListener() {} } } },
+    OfflineAudioContext: class { async decodeAudioData() { return { duration: 100, length: 441, numberOfChannels: 1, getChannelData: () => new Float32Array(441) }; } },
+    Worker: class { postMessage(m) { if (m.type === 'init') return; asked.push(m); setImmediate(() => this.onmessage({ data: { fileKey: m.fileKey, ...answer() } })); } },
+  }, src('automix/host.js'));
+  let n = 0;
+  const ask = (type, id) => new Promise((r) => { const fileKey = `${id}:${++n}`; replies.set(fileKey, r); hear({ origin: 'https://music.youtube.com', data: { ch: 'vivi-automix', type, id, fileKey, bytes: new ArrayBuffer(8) } }); });
+  const old = {};
+  for (const id in saved) old[id] = !!(await ask('cached', id)).result.oldVocals;
+  assert.deepEqual(old, { ours: true, apple: false, mixed: true, fresh: false });
+  answer = () => ({ type: 'result', result: { vocals: [] } });
+  assert.equal((await ask('vocals', 'ours')).type, 'error', 'the model gave none');
+  assert.deepEqual(saved.ours.vocals[0].curve, [0.9]);
+  answer = () => ({ type: 'result', result: { vocals: [{ startSec: 0, fps: 43.07, curve: [0.1] }] } });
+  const got = (await ask('vocals', 'ours')).result;
+  assert.deepEqual([got.vocals[0].curve[0], got.vocalModel], [0.1, 'fireredvad']);
+  assert.deepEqual([saved.ours.bpm, saved.ours.analysisVersion, saved.ours.vocals[0].curve[0], saved.ours.oldVocals], [120, '8.v2', 0.1, undefined]);
+  assert.equal((await ask('cached', 'ours')).result.oldVocals, undefined);
+  assert.ok(asked.every((m) => m.vocalsOnly && !m.beatWindows && m.vocalStarts.length === 4), 'the beats are left alone');
+});

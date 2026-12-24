@@ -9,7 +9,7 @@ were added in this fork and keep their own licences.
 | Component | Where | License | Copyright / source |
 |---|---|---|---|
 | Signalsmith Stretch v1.3.2 | `src/vendor/signalsmith-stretch.js` (modified: a copy-loop fix for multi-buffer loads, marked in the file) | MIT | © 2022 Geraint Luff / Signalsmith Audio Ltd. https://github.com/Signalsmith-Audio/signalsmith-stretch |
-| Open-Unmix `umxhq` vocals model | `src/vendor/automix/vocals_umxhq_int8.onnx` (int8 ONNX) | MIT | © 2019 Inria (Fabian-Robert Stöter, Antoine Liutkus). https://github.com/sigsep/open-unmix-pytorch |
+| FireRedVAD audio event model | `src/vendor/automix/fireredvad_aed.onnx` (unmodified), its feature normalisation in `analysis.worker.js` | Apache-2.0 | © FireRedTeam. https://github.com/FireRedTeam/FireRedVAD |
 | Beat This! `final0` model | `src/vendor/automix/beat_this_final0_q8.onnx` (int8 ONNX) | MIT | © 2024 Institute of Computational Perception, JKU Linz, Austria. https://github.com/CPJKU/beat_this |
 | ONNX Runtime Web 1.31.1 | `src/vendor/automix/ort-wasm-simd-threaded.wasm`, and its JavaScript in `analysis.worker.js` | MIT | © Microsoft Corporation. https://github.com/microsoft/onnxruntime |
 | Essentia.js 0.1.3 | in `src/vendor/automix/analysis.worker.js` (modified: five embind functions replaced by equivalents without `Function()`) | AGPL-3.0 | © Music Technology Group, Universitat Pompeu Fabra. https://github.com/MTG/essentia.js |
@@ -27,11 +27,10 @@ Parts are based on Prism, GPL-3.0: https://github.com/Yigder/Prism
 
 ## Licence texts
 
-AGPL-3.0 is in `LICENSE`, GPL-3.0 in `LICENSE-GPL-3.0`. The MIT License, for each of these notices:
+AGPL-3.0 is in `LICENSE`, GPL-3.0 in `LICENSE-GPL-3.0`, Apache-2.0 in section 4 of `THIRD_PARTY_NOTICES.md`. The MIT License, for each of these notices:
 
 ```
 Copyright (c) 2022 Geraint Luff / Signalsmith Audio Ltd.
-Copyright (c) 2019 Inria (Fabian-Robert Stöter, Antoine Liutkus)
 Copyright (c) 2024 Institute of Computational Perception, JKU Linz, Austria
 Copyright (c) Microsoft Corporation
 

@@ -16,7 +16,7 @@
  *     crossfade.js puts them on the audio clock and plays them.
  *
  *   • The loop mix, when both songs have
- *     instrumental bars to loop (the open-unmix vocal mask says where they
+ *     instrumental bars to loop (the vocal mask says where they
  *     are sung); the planning is here, the stretch decks in crossfade.js.
  *
  * The model runs in a Worker inside a hidden extension frame (host.html):
@@ -210,7 +210,7 @@
     peeked.add(id);
     const a = await askHostWhenReady({ type: 'cached', id }).catch(() => null);
     if (!a || status.get(id) === 'done' || status.get(id) === 'tooLong') return;
-    if (a.contentEndSec === undefined || a.loudnessCurve === undefined) return;
+    if (a.contentEndSec === undefined || a.loudnessCurve === undefined || a.oldVocals) return;
     if (status.get(id) === 'pending') { const at = queue.indexOf(id); if (at >= 0) queue.splice(at, 1); }
     else if (status.get(id) === 'analyzing') return;   // (its own read is under way)
     keep(id, a);
@@ -278,6 +278,15 @@
           cached.subBassRatio = got?.subBassRatio ?? null;
           for (const k of ['bassCurve', 'chroma', 'chromaCurve', 'loudnessCurve']) cached[k] = got?.[k] ?? null;
         } catch { /* not downloaded (yet): the song's length, as before */ }
+      }
+      // Its vocal curves are an earlier model's (host.js oldVocals): those again, nothing else.
+      if (cached.oldVocals) {
+        try {
+          const { bytes } = await songBytes(id);
+          Object.assign(cached, await askHost({ type: 'vocals', id, bytes }, [bytes]));
+          log(`analysis of ${id}: its sung parts found again with the new model`);
+        } catch (e) { log(`analysis of ${id}: its sung parts stay the old model's for now (${e?.message || e})`); }
+        delete cached.oldVocals;
       }
       return cached;
     }
@@ -2054,7 +2063,7 @@
   }
 
   // Sung or not at song second t: 1/0 from lyric lines when the song has
-  // them, else the vocal mask (open-unmix, 0..1 per ~23 ms frame); null
+  // them, else the vocal mask (0..1 per ~23 ms frame); null
   // where neither knows. A mask value that isn't a number doesn't know either
   // (NaN gets past clamp's Math.min/Math.max, and voiceRisk read it as sung).
   function vocalAt(a, t, spans = null) {

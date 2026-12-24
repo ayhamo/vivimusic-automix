@@ -708,7 +708,7 @@
           const known = A.statusOf(id);
           if (known === 'tooLong') { aq.tooLong++; aq.checked++; aqTell(); continue; }
           const had = await A.saved(id).catch(() => null);
-          if (had?.durationSec > 0) { aq.saved++; aq.checked++; aqTell(); continue; }
+          if (had?.durationSec > 0 && !had.oldVocals) { aq.saved++; aq.checked++; aqTell(); continue; }
           await aqWaitForQuiet();
           if (aqStopped()) break;
           aqTell();

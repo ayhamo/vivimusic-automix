@@ -31,7 +31,7 @@ async function startWorker(file = pathToFileURL(VENDOR + 'analysis.worker.js').h
     return new Response(readFileSync(VENDOR + s.slice(7)), { headers: { 'content-type': s.endsWith('.wasm') ? 'application/wasm' : 'application/octet-stream' } });
   };
   await import(file);
-  self.onmessage({ data: { type: 'init', wasmUrl: 'vendor:ort-wasm-simd-threaded.wasm', modelUrl: 'vendor:beat_this_final0_q8.onnx', vocalModelUrl: 'vendor:vocals_umxhq_int8.onnx' } });
+  self.onmessage({ data: { type: 'init', wasmUrl: 'vendor:ort-wasm-simd-threaded.wasm', modelUrl: 'vendor:beat_this_final0_q8.onnx', vocalModelUrl: 'vendor:fireredvad_aed.onnx' } });
   for (let t = 0; !out.some((m) => m.type === 'ready'); t++) {
     const bad = out.find((m) => m.type === 'fatal' || m.type === 'error');
     if (bad || t > 600) throw new Error('worker: ' + (bad?.message || 'no ready'));
@@ -57,11 +57,7 @@ export async function analyse(key, left, right, mono22, file) {
   if (from >= BEAT_WINDOW_SEC) beatWindows.push({ offsetSec: from - BEAT_WINDOW_SEC, pcm: mono22.slice(Math.round((from - BEAT_WINDOW_SEC) * BEAT_SR), Math.round(from * BEAT_SR)) });
   const starts = [0, VOCAL_WINDOW_SEC].filter((s) => s + VOCAL_WINDOW_SEC <= sec);
   for (let k = 1; k <= 3; k++) { const s = sec - k * VOCAL_WINDOW_SEC; if (s >= 2 * VOCAL_WINDOW_SEC) starts.push(s); }
-  const vocalWindows = starts.map((s) => {
-    const a = Math.round(s * ANALYSIS_SR), b = Math.min(left.length, a + Math.floor(VOCAL_WINDOW_SEC * ANALYSIS_SR));
-    return { offsetSec: s, left: left.slice(a, b), right: right.slice(a, b) };
-  });
-  self.onmessage({ data: { fileKey: key, samples: mono, sampleRate: ANALYSIS_SR, beatWindows, vocalWindows } });
+  self.onmessage({ data: { fileKey: key, samples: mono, sampleRate: ANALYSIS_SR, beatWindows, vocalStarts: starts } });
   while (!w.out.some((m) => m.fileKey === key)) await new Promise((r) => setTimeout(r, 100));
   const m = w.out.splice(w.out.findIndex((x) => x.fileKey === key), 1)[0];   // (taken out: a long run keeps no results)
   if (m.type !== 'result') throw new Error(key + ': ' + (m.message || m.type));

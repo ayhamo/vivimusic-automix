@@ -30,31 +30,34 @@ export interface AnalyzeRequest {
   sampleRate: number;
   /** Mono 22,050 Hz windows for Beat This!: the opening, the end, and the one before the end. */
   beatWindows?: { offsetSec: number; pcm: Float32Array }[];
-  /** Stereo 44.1 kHz windows for the vocal mask. */
-  vocalWindows?: { offsetSec: number; left: Float32Array; right: Float32Array }[];
+  /** Where the vocal mask's windows start in [samples], seconds. */
+  vocalStarts?: number[];
+  /** Only the vocal mask: a saved analysis whose curves an older model made. */
+  vocalsOnly?: boolean;
 }
 
 export interface AnalyzeResponse {
   type: 'result' | 'error';
   fileKey: string;
   message?: string;
-  result?: {
-    bpm: number | null;
-    beatIntervalSec: number | null;
-    firstDownbeatSec: number | null;
-    gridConfidence: number;
-    camelot: { num: number; letter: 'A' | 'B' } | null;
-    keyName: string | null;
-    keyConfidence: number;
-    energy: number;
-    energyCurve: number[];
-    introEndSec: number | null;
-    outroStartSec: number | null;
-    tailGrid: LocalGrid | null;
-    headBeats: BeatSide | null;
-    tailBeats: BeatSide | null;
-    vocals: VocalWindow[];
-  };
+  result?: { vocals: VocalWindow[] } & Partial<SongResult>;
+}
+
+interface SongResult {
+  bpm: number | null;
+  beatIntervalSec: number | null;
+  firstDownbeatSec: number | null;
+  gridConfidence: number;
+  camelot: { num: number; letter: 'A' | 'B' } | null;
+  keyName: string | null;
+  keyConfidence: number;
+  energy: number;
+  energyCurve: number[];
+  introEndSec: number | null;
+  outroStartSec: number | null;
+  tailGrid: LocalGrid | null;
+  headBeats: BeatSide | null;
+  tailBeats: BeatSide | null;
 }
 
 const ready = new Promise<void>((resolve) => {
@@ -70,11 +73,20 @@ self.onmessage = async (ev: MessageEvent<InitRequest | AnalyzeRequest>) => {
     postMessage({ type: 'ready' });
     return;
   }
-  const { fileKey, samples, sampleRate, beatWindows = [], vocalWindows = [] } = ev.data;
+  const { fileKey, samples, sampleRate, beatWindows = [], vocalStarts = [], vocalsOnly = false } = ev.data;
   try {
+    const vocals: VocalWindow[] = [];
+    for (const startSec of vocalStarts) {
+      const curve = await vocalCurve(samples, startSec).catch(() => null);
+      if (curve) vocals.push({ startSec, fps: VOCAL_FPS, curve: Array.from(curve) });
+    }
+    if (vocalsOnly) {
+      postMessage({ type: 'result', fileKey, result: { vocals } } satisfies AnalyzeResponse);
+      return;
+    }
     await ready;
     essentia ??= new Essentia(EssentiaWASM);
-    const result = analyze(essentia, samples, sampleRate)!;
+    const result = { ...analyze(essentia, samples, sampleRate), vocals };
 
     // Beat This! replaces essentia's grids
     // wherever it finds one; essentia's stay as the fallback.
@@ -93,17 +105,13 @@ self.onmessage = async (ev: MessageEvent<InitRequest | AnalyzeRequest>) => {
     }
     if (result.tailBeats) result.tailGrid = localGrid(result.tailBeats);
 
-    for (const w of vocalWindows) {
-      const curve = await vocalCurve(w.left, w.right).catch(() => null);
-      if (curve) result.vocals.push({ startSec: w.offsetSec, fps: VOCAL_FPS, curve: Array.from(curve) });
-    }
     postMessage({ type: 'result', fileKey, result } satisfies AnalyzeResponse);
   } catch (e) {
     postMessage({ type: 'error', fileKey, message: String(e) } satisfies AnalyzeResponse);
   }
 };
 
-function analyze(ess: Essentia, samples: Float32Array, sampleRate: number): AnalyzeResponse['result'] {
+function analyze(ess: Essentia, samples: Float32Array, sampleRate: number): SongResult {
   const durationSec = samples.length / sampleRate;
   const vec = ess.arrayToVector(samples);
   try {
@@ -143,7 +151,6 @@ function analyze(ess: Essentia, samples: Float32Array, sampleRate: number): Anal
       tailGrid,
       headBeats: null,
       tailBeats: null,
-      vocals: [],
     };
   } finally {
     vec.delete();

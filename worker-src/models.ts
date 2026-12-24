@@ -1,12 +1,13 @@
 /*
- * Beat This! beat and downbeat tracking and the open-unmix vocal mask.
- * AGPL-3.0 (LICENSE in the repo root). Both models' weights are MIT
- * (Beat This!: CP JKU; open-unmix umxhq: Inria / sigsep; NOTICES-PLUS.md).
+ * Beat This! beat and downbeat tracking, and FireRedVAD for the sung parts.
+ * AGPL-3.0 (LICENSE in the repo root). The weights: Beat This! MIT (CP JKU),
+ * FireRedVAD Apache-2.0 (FireRedTeam); NOTICES-PLUS.md.
  *
  * Runs inside the analysis worker. Everything here is optional: a model that
  * won't load or infer resolves to null and the caller keeps essentia's answer.
  */
 import * as ort from 'onnxruntime-web/wasm';
+import { VOCAL_MEAN, VOCAL_SCALE } from './cmvn';
 
 // Set by the host's init message (the .wasm must be the package's own, so it matches the JS).
 let beatModelUrl = '';
@@ -300,68 +301,144 @@ export function gridConfidence(beats: number[], peakLogits: number[]): number {
   return Math.max(0, Math.min(0.95, 0.35 + 0.4 * regular + 0.25 * strength));
 }
 
-// ---- open-unmix vocal mask --------------------------
+// ---- FireRedVAD: where a song is sung --------------------------
+// (spec/automix/analysis-cases.md "The singing model")
 
-export const VOCAL_SR = 44100;
-const VOCAL_FFT = 4096;
-const VOCAL_HOP = 1024;
-const VOCAL_BINS = VOCAL_FFT / 2 + 1;
-export const VOCAL_FPS = VOCAL_SR / VOCAL_HOP;
-/** The model's fixed input width, ~22.3 s. */
-export const VOCAL_FRAMES = 960;
-export const VOCAL_WINDOW_SEC = ((VOCAL_FRAMES - 2) * VOCAL_HOP) / VOCAL_SR;
+const VOCAL_SR = 16000;
+const VOCAL_FRAME = 400;   // 25 ms
+const VOCAL_HOP = 160;     // 10 ms
+const VOCAL_FFT = 512;
+const VOCAL_MELS = VOCAL_MEAN.length;
+const VOCAL_LOG_FLOOR = 1.1920929e-7;
+/** The curve's values a second, and how many a full window has. */
+export const VOCAL_FPS = 44100 / 1024;
+const VOCAL_FRAMES = 959;
+
+/** 44.1 kHz to 16 kHz (160 : 441): a Kaiser-windowed sinc, flat to 7.3 kHz, closed at 8 kHz. */
+const UP = 160;
+const DOWN = 441;
+const SINC_HALF = 176;     // input samples either side
+let sincPhases: Float64Array[] | null = null;
+function bessel0(x: number): number {
+  let sum = 1;
+  let term = 1;
+  for (let k = 1; term > sum * 1e-12; k++) {
+    term *= (x / (2 * k)) ** 2;
+    sum += term;
+  }
+  return sum;
+}
+function resamplePhases(): Float64Array[] {
+  const cutoff = 7680 / 44100;   // of the input rate
+  const beta = 8;
+  return Array.from({ length: UP }, (_, phase) => {
+    const taps = new Float64Array(2 * SINC_HALF);
+    let sum = 0;
+    for (let i = 0; i < taps.length; i++) {
+      const x = i - SINC_HALF + 1 - phase / UP;
+      const w = Math.abs(x) >= SINC_HALF ? 0 : bessel0(beta * Math.sqrt(1 - (x / SINC_HALF) ** 2));
+      const arg = 2 * Math.PI * cutoff * x;
+      taps[i] = w * (Math.abs(arg) < 1e-9 ? 1 : Math.sin(arg) / arg);
+      sum += taps[i]!;
+    }
+    return taps.map((v) => v / sum);
+  });
+}
+export function to16k(samples: Float32Array): Float32Array {
+  sincPhases ??= resamplePhases();
+  const out = new Float32Array(Math.floor((samples.length * UP) / DOWN));
+  for (let n = 0; n < out.length; n++) {
+    const at = n * DOWN;
+    const taps = sincPhases[at % UP]!;
+    const first = Math.floor(at / UP) - SINC_HALF + 1;
+    let v = 0;
+    for (let i = Math.max(0, -first), end = Math.min(taps.length, samples.length - first); i < end; i++) v += samples[first + i]! * taps[i]!;
+    out[n] = v;
+  }
+  return out;
+}
+
+/** Kaldi's mel filters over the FFT's bins, 20 Hz to 8 kHz. */
+let vocalFilters: { first: number; weights: Float64Array }[] | null = null;
+function kaldiFilters() {
+  if (vocalFilters) return vocalFilters;
+  const mel = (hz: number) => 1127 * Math.log(1 + hz / 700);
+  const lo = mel(20);
+  const step = (mel(VOCAL_SR / 2) - lo) / (VOCAL_MELS + 1);
+  vocalFilters = Array.from({ length: VOCAL_MELS }, (_, m) => {
+    const left = lo + m * step;
+    const centre = left + step;
+    const right = centre + step;
+    const weights: number[] = [];
+    let first = 0;
+    for (let b = 0; b < VOCAL_FFT / 2; b++) {
+      const at = mel((b * VOCAL_SR) / VOCAL_FFT);
+      if (at <= left || at >= right) continue;
+      if (!weights.length) first = b;
+      weights.push(at <= centre ? (at - left) / step : (right - at) / step);
+    }
+    return { first, weights: Float64Array.from(weights) };
+  });
+  return vocalFilters;
+}
+
+/** [frames][80] normalised log-mel features of mono PCM at 16 kHz (-1 to 1), as Kaldi's fbank gives them. */
+export function vocalFeatures(samples: Float32Array): { values: Float32Array; frames: number } | null {
+  if (samples.length < VOCAL_FRAME) return null;
+  const frames = 1 + Math.floor((samples.length - VOCAL_FRAME) / VOCAL_HOP);
+  const filters = kaldiFilters();
+  const povey = Float64Array.from({ length: VOCAL_FRAME }, (_, i) => (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (VOCAL_FRAME - 1))) ** 0.85);
+  const values = new Float32Array(frames * VOCAL_MELS);
+  const x = new Float64Array(VOCAL_FRAME);
+  const re = new Float64Array(VOCAL_FFT);
+  const im = new Float64Array(VOCAL_FFT);
+  for (let f = 0; f < frames; f++) {
+    let mean = 0;
+    for (let i = 0; i < VOCAL_FRAME; i++) {
+      x[i] = Math.max(-32768, Math.min(32767, samples[f * VOCAL_HOP + i]! * 32768));   // the model's scale: 16-bit
+      mean += x[i]! / VOCAL_FRAME;
+    }
+    re.fill(0);
+    im.fill(0);
+    for (let i = 0; i < VOCAL_FRAME; i++) re[i] = (x[i]! - mean - 0.97 * (x[Math.max(0, i - 1)]! - mean)) * povey[i]!;
+    fft(re, im);
+    for (let m = 0; m < VOCAL_MELS; m++) {
+      const { first, weights } = filters[m]!;
+      let e = 0;
+      for (let k = 0; k < weights.length; k++) e += (re[first + k]! ** 2 + im[first + k]! ** 2) * weights[k]!;
+      values[f * VOCAL_MELS + m] = (Math.log(Math.max(e, VOCAL_LOG_FLOOR)) - VOCAL_MEAN[m]!) * VOCAL_SCALE[m]!;
+    }
+  }
+  return { values, frames };
+}
+
+/** The model's speech, singing and music values, frame by frame, as the planner's curve of `points` values. */
+export function sungCurve(probs: Float32Array, points: number): Float32Array {
+  const frames = Math.floor(probs.length / 3);
+  // the higher of speech (a rapped line) and singing; the model's 0.5 is the planner's 0.25 (VOCAL_SUNG)
+  const sung = Float32Array.from({ length: frames }, (_, f) => {
+    const p = Math.max(probs[f * 3]!, probs[f * 3 + 1]!);
+    return p < 0.5 ? p / 2 : 0.25 + (p - 0.5) * 1.5;
+  });
+  return Float32Array.from({ length: points }, (_, k) => {
+    const at = Math.max(0, Math.min(frames - 1, (k / VOCAL_FPS) * 100 - 1.25));   // frame i stands for (i + 1.25) x 10 ms
+    const i = Math.min(frames - 2, Math.floor(at));
+    return i < 0 ? sung[0]! : sung[i]! + (sung[i + 1]! - sung[i]!) * (at - i);
+  });
+}
 
 let vocalSession: Promise<ort.InferenceSession | null> | null = null;
 
-/**
- * How vocal each STFT frame of a stereo window (44.1 kHz, at most
- * VOCAL_WINDOW_SEC) is, 0–1: the model's vocal mask averaged over 200 Hz–4 kHz.
- */
-export async function vocalCurve(left: Float32Array, right: Float32Array): Promise<Float32Array | null> {
-  const pad = VOCAL_FFT / 2;
-  if (left.length <= pad + 1 || left.length !== right.length) return null;
-  const frames = Math.floor((left.length + 2 * pad - VOCAL_FFT) / VOCAL_HOP) + 1;
-  if (frames > VOCAL_FRAMES) return null;
+/** How sung each moment of the window at [startSec] of a mono song (44.1 kHz) is, 0-1. Null when the model can't run. */
+export async function vocalCurve(song: Float32Array, startSec: number): Promise<Float32Array | null> {
+  const from = Math.round(startSec * 44100);
+  const pcm = song.subarray(from, from + (VOCAL_FRAMES - 1) * 1024);
+  const spec = vocalFeatures(to16k(pcm));
+  if (!spec) return null;
   vocalSession ??= session(vocalModelUrl);
   const s = await vocalSession;
   if (!s) return null;
-
-  // [1, 2, bins, VOCAL_FRAMES], bin-major, zero-padded tail; raw |DFT| (normalized=False).
-  const input = new Float32Array(2 * VOCAL_BINS * VOCAL_FRAMES);
-  const window = hann(VOCAL_FFT);
-  const re = new Float64Array(VOCAL_FFT);
-  const im = new Float64Array(VOCAL_FFT);
-  [left, right].forEach((channel, c) => {
-    const padded = reflectPad(channel, pad);
-    for (let f = 0; f < frames; f++) {
-      const start = f * VOCAL_HOP;
-      for (let i = 0; i < VOCAL_FFT; i++) {
-        re[i] = padded[start + i]! * window[i]!;
-        im[i] = 0;
-      }
-      fft(re, im);
-      for (let b = 0; b < VOCAL_BINS; b++) input[(c * VOCAL_BINS + b) * VOCAL_FRAMES + f] = Math.hypot(re[b]!, im[b]!);
-    }
-  });
-
-  const out = await s.run({ [s.inputNames[0]!]: new ort.Tensor('float32', input, [1, 2, VOCAL_BINS, VOCAL_FRAMES]) });
-  const target = out[s.outputNames[0]!]!.data as Float32Array;
-  const lowBin = Math.max(0, Math.floor((200 * VOCAL_FFT) / VOCAL_SR));
-  const highBin = Math.min(VOCAL_BINS - 1, Math.ceil((4000 * VOCAL_FFT) / VOCAL_SR));
-  const curve = new Float32Array(frames);
-  for (let f = 0; f < frames; f++) {
-    let sum = 0;
-    let count = 0;
-    for (let c = 0; c < 2; c++) {
-      for (let b = lowBin; b <= highBin; b++) {
-        const i = (c * VOCAL_BINS + b) * VOCAL_FRAMES + f;
-        const mix = input[i]!;
-        if (mix <= 1e-6) continue;
-        sum += Math.max(0, Math.min(1, target[i]! / mix)) || 0;   // a NaN gets past the clamp
-        count++;
-      }
-    }
-    curve[f] = count ? sum / count : 0;
-  }
-  return curve;
+  const out = await s.run({ [s.inputNames[0]!]: new ort.Tensor('float32', spec.values, [1, spec.frames, VOCAL_MELS]) });
+  const probs = out[s.outputNames[0]!]!.data as Float32Array;
+  return sungCurve(probs, Math.min(VOCAL_FRAMES, Math.floor(pcm.length / 1024) + 1));
 }

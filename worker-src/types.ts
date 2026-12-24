@@ -25,7 +25,7 @@ export interface BeatSide {
   confidence: number;
 }
 
-/** The open-unmix vocal curve over one window: curve[i] is at startSec + i / fps. */
+/** The vocal curve over one window: curve[i] is at startSec + i / fps. */
 export interface VocalWindow {
   startSec: number;
   fps: number;

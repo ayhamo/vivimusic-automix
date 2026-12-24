@@ -6,7 +6,7 @@
  *
  * For a whole song this frame does the whole job itself
  * (decode at 44.1 kHz, mono mix, the Beat This! windows at 22.05 kHz, the
- * vocal-mask windows), off YouTube Music's main thread, and keeps every
+ * vocal mask), off YouTube Music's main thread, and keeps every
  * result in IndexedDB under its video id: a song is
  * analysed once, whatever browser session it comes back in.
  */
@@ -16,7 +16,7 @@
   const ANALYSIS_SR = 44100;          // RhythmExtractor2013 assumes 44.1 kHz
   const BEAT_SR = 22050;              // Beat This! input
   const BEAT_WINDOW_SEC = 59;         // two model chunks: the opening and the end
-  const VOCAL_WINDOW_SEC = (958 * 1024) / 44100;   // open-unmix's fixed input, ~22.2 s
+  const VOCAL_WINDOW_SEC = (958 * 1024) / 44100;   // one window of the vocal mask, ~22.2 s
   // The worker's version (8), plus ours: a change to either redoes the cache.
   // (v2, 2026-12-08: a beat window kept, analysis-cases.md "A beat window kept"; a v1 analysis is kept
   // unless a beat window of it came out empty, which v2 may fill)
@@ -29,6 +29,10 @@
   // 59 s' or none, §5.1; an +apple2 analysis is kept unless a grid of it is under 0.6)
   const APPLE_VERSION = '8.v1+apple3';
   const keptApple2 = (a) => versionOf(a) === '8.v1+apple2' && (a.gridConfidence ?? 0) >= 0.6 && (!a.tailGrid || (a.tailGrid.gridConfidence ?? 0) >= 0.6);
+  // The model that made an analysis's vocal curves (analysis-cases.md "The singing model" rule 8). Curves of
+  // an earlier one are redone from the song's audio, and nothing else of its analysis; Apple's (10 values a second) stay.
+  const VOCAL_MODEL = 'fireredvad';
+  const oldVocals = (a) => a?.vocalModel !== VOCAL_MODEL && (a?.vocals || []).some((w) => w.fps > 20);
   const AppleA = globalThis.__viviAppleAnalysis;
   let worker = null, fitWorker = null;
   const jobs = new Map();   // fileKey -> resolve, for songs analysed here
@@ -53,7 +57,7 @@
       type: 'init',
       wasmUrl: chrome.runtime.getURL('src/vendor/automix/ort-wasm-simd-threaded.wasm'),
       modelUrl: chrome.runtime.getURL('src/vendor/automix/beat_this_final0_q8.onnx'),
-      vocalModelUrl: chrome.runtime.getURL('src/vendor/automix/vocals_umxhq_int8.onnx'),
+      vocalModelUrl: chrome.runtime.getURL('src/vendor/automix/fireredvad_aed.onnx'),
     });
   }
 
@@ -306,6 +310,37 @@
     return { subBassRatio: subBassRatio(c), bassCurve: bassCurve(c), ...chromaEvidence(mono, sr), loudnessCurve: loudnessCurve(mono, sr) };
   }
 
+  // A job for the analysis worker, answered with its result. `samples` goes with it.
+  async function runWorker(fileKey, request, transfer = []) {
+    if (!worker) throw new Error('analysis worker not running');
+    const res = await new Promise((resolve) => {
+      jobs.set(fileKey, resolve);
+      worker.postMessage({ fileKey, sampleRate: ANALYSIS_SR, ...request }, [request.samples.buffer, ...transfer]);
+    });
+    if (res.type !== 'result' || !res.result) throw new Error(res.message || 'analysis failed');
+    return res.result;
+  }
+  // Where the vocal mask is read: the opening the incoming loop is looked for in (two windows) and the end
+  // the outgoing one is (up to three).
+  function vocalStartsOf(durationSec) {
+    const starts = [0, VOCAL_WINDOW_SEC].filter((s) => s + VOCAL_WINDOW_SEC <= durationSec);
+    for (let k = 1; k <= 3; k++) {
+      const s = durationSec - k * VOCAL_WINDOW_SEC;
+      if (s >= 2 * VOCAL_WINDOW_SEC) starts.push(s);
+    }
+    return starts;
+  }
+  // A saved analysis whose vocal curves an earlier model made: those again, from its bytes, saved with it.
+  async function redoVocals(id, fileKey, bytes) {
+    const ctx = new OfflineAudioContext({ numberOfChannels: 2, length: 1, sampleRate: ANALYSIS_SR });
+    const buffer = await ctx.decodeAudioData(bytes);
+    const { vocals } = await runWorker(fileKey, { samples: downmixToMono(buffer), vocalStarts: vocalStartsOf(buffer.duration), vocalsOnly: true });
+    if (!vocals.length) throw new Error('no vocal curves');
+    const saved = await getCached(id);
+    if (saved) await putCached({ ...saved, vocals, vocalModel: VOCAL_MODEL });
+    return { vocals, vocalModel: VOCAL_MODEL };
+  }
+
   const ANALYSIS_MAX_SEC = 900;
   // One song, from the song's compressed bytes.
   // apple: { id, durationSec, attrs } from bg-apple-analysis.js, or null (the models only)
@@ -330,15 +365,7 @@
       // the end grid then comes from the last music with a beat (analysis-cases.md "A beat window kept")
       if (from >= BEAT_WINDOW_SEC) beatWindows.push({ offsetSec: from - BEAT_WINDOW_SEC, pcm: mono22.slice(Math.round((from - BEAT_WINDOW_SEC) * BEAT_SR), Math.round(from * BEAT_SR)) });
     }
-    // The vocal mask over the opening the incoming loop is looked for in (two
-    // windows) and the end the outgoing one is (up to three).
-    const left = buffer.getChannelData(0);
-    const right = buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : left;
-    const vocalStarts = [0, VOCAL_WINDOW_SEC].filter((s) => s + VOCAL_WINDOW_SEC <= durationSec);
-    for (let k = 1; k <= 3; k++) {
-      const s = durationSec - k * VOCAL_WINDOW_SEC;
-      if (s >= 2 * VOCAL_WINDOW_SEC) vocalStarts.push(s);
-    }
+    const vocalStarts = vocalStartsOf(durationSec);
     // Apple's analysis in place of both models when its times sit on our copy (apple-analysis.md rules 3-5)
     let appleWhy = null, fromApple = null;
     if (apple?.attrs && AppleA) {
@@ -352,24 +379,11 @@
     }
     // §5.8: our models still run for what Apple gives none of
     const need = fromApple ? AppleA.missing(fromApple, durationSec) : { beats: true, vocals: true };
-    const vocalWindows = !need.vocals ? [] : vocalStarts.map((s) => {
-      const a = Math.round(s * ANALYSIS_SR);
-      const b = Math.min(left.length, a + Math.floor(VOCAL_WINDOW_SEC * ANALYSIS_SR));
-      return { offsetSec: s, left: left.slice(a, b), right: right.slice(a, b) };
-    });
     if (!need.beats) beatWindows.length = 0;
 
     reply({ type: 'progress', fileKey, stage: 'models' });
-    if (!worker) throw new Error('analysis worker not running');
-    const res = await new Promise((resolve) => {
-      jobs.set(fileKey, resolve);
-      worker.postMessage(
-        { fileKey, samples: mono, sampleRate: ANALYSIS_SR, beatWindows, vocalWindows },
-        [mono.buffer, ...beatWindows.map((w) => w.pcm.buffer), ...vocalWindows.flatMap((w) => [w.left.buffer, w.right.buffer])],
-      );
-    });
-    if (res.type !== 'result' || !res.result) throw new Error(res.message || 'analysis failed');
-    const analysis = { fileKey: id, durationSec, contentEndSec, ...low, ...(fromApple ? AppleA.merge(res.result, fromApple) : res.result), musicVideo: !!musicVideo, analysisVersion: fromApple ? APPLE_VERSION : ANALYSIS_VERSION };
+    const ours = await runWorker(fileKey, { samples: mono, beatWindows, vocalStarts: need.vocals ? vocalStarts : [] }, beatWindows.map((w) => w.pcm.buffer));
+    const analysis = { fileKey: id, durationSec, contentEndSec, ...low, ...(fromApple ? AppleA.merge(ours, fromApple) : ours), ...(need.vocals ? { vocalModel: VOCAL_MODEL } : {}), musicVideo: !!musicVideo, analysisVersion: fromApple ? APPLE_VERSION : ANALYSIS_VERSION };
     reply({ type: 'progress', fileKey, stage: 'saving' });
     await putCached(analysis);
     return appleWhy ? { ...analysis, appleWhy } : analysis;   // (appleWhy only for the log, not saved)
@@ -379,10 +393,17 @@
     if (e.origin !== PARENT_ORIGIN || !e.data || e.data.ch !== 'vivi-automix') return;
     const d = e.data;
     if (d.type === 'cached') {
-      reply({ type: 'result', fileKey: d.fileKey, result: await getCached(d.id) });
+      const a = await getCached(d.id);
+      reply({ type: 'result', fileKey: d.fileKey, result: a && oldVocals(a) ? { ...a, oldVocals: true } : a });
     } else if (d.type === 'analyzeSong') {
       try {
         reply({ type: 'result', fileKey: d.fileKey, result: await analyzeSong(d.id, d.fileKey, d.bytes, d.musicVideo, d.apple) });
+      } catch (err) {
+        reply({ type: 'error', fileKey: d.fileKey, message: String(err?.message || err) });
+      }
+    } else if (d.type === 'vocals') {
+      try {
+        reply({ type: 'result', fileKey: d.fileKey, result: await redoVocals(d.id, d.fileKey, d.bytes) });
       } catch (err) {
         reply({ type: 'error', fileKey: d.fileKey, message: String(err?.message || err) });
       }

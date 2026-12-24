@@ -6,7 +6,8 @@ and onnxruntime-web 1.31.1. The extension ships only the bundle.
 | File | What it does |
 |---|---|
 | `analysis.worker.ts` | takes a song, answers with its analysis |
-| `models.ts` | the two models: Beat This! for beats, Open-Unmix for the sung parts |
+| `models.ts` | the two models: Beat This! for beats, FireRedVAD for the sung parts |
+| `cmvn.ts` | the mean and scale FireRedVAD's features are normalised with |
 | `beatgrid.ts` | a constant beat grid from beat times, and where bar one is |
 | `energy.ts`, `camelot.ts` | energy curve, intro and outro; the key's wheel position |
 | `types.ts`, `essentia.d.ts` | types |
@@ -18,7 +19,7 @@ and onnxruntime-web 1.31.1. The extension ships only the bundle.
 - `fitGrid` finds the beat period on which the beat times line up best. AutoMix numbered them one by one, so a gap in the beat broke the fit.
 - The rhythm step runs twice, on the first 100 s and on the last 120 s, each with its own grid.
 - Essentia's confidence is read against 3.5, its documented "excellent", not against its maximum of 5.32.
-- Beat This! replaces both grids where it finds beats, and Open-Unmix adds the vocal curves.
+- Beat This! replaces both grids where it finds beats, and FireRedVAD adds the vocal curves.
 
 ## Building
 
