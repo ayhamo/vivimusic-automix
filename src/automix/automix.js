@@ -493,6 +493,9 @@
   // usual blend when the keys aren't trusted or clash, both would sing over it, or the song is short.
   const CURATOR_BARS = 8, CURATOR_LEAD_SEC = 31, CURATOR_MIN_SONG_SEC = 120;
   let curatorAsk = false;
+  // The quiet gap (versions.md "The quiet gap"): set while autoBlend() plans again with the search on;
+  // { maxBars } caps the usual blend's length for its second try
+  let gapAsk = null;
   const requestedBars = (cur, next, g, entrySec, filter) => pinnedBars || (barsSetting === 'auto' ? autoBars(cur, next, g, entrySec, filter) : barsSetting);
   // A length picked (editor.md §6 "A length picked is kept", ruled 2026-11-26 [all]): whichever move
   // Automix picks plays at it. In seconds of A: its bars on A's end grid, else on A's own tempo; null
@@ -591,7 +594,7 @@
   // (style 'blend', 'filter' or 'crossfade'; either may be null: Auto).
   // (an editor override, editor.md §9, or a pick from before the editor: migratePick)
   // speed: { out, in }, each song's speed in its playlist (spotify-mixes.md rule 10), or null (x1)
-  function plan({ fromId, toId, from, to, durationSec, pos, earliest, pick = null, fadeSec = null, speed = null, curator = false }) {
+  function plan({ fromId, toId, from, to, durationSec, pos, earliest, pick = null, fadeSec = null, speed = null, curator = false, gap = null }) {
     let ov = migratePick(pick);
     const notes = [];
     // a preset no longer offered plays as Automatic, and says so (editor.md §6)
@@ -618,6 +621,7 @@
     const sOut = speed?.out > 0 ? speed.out : 1, sIn = speed?.in > 0 ? speed.in : 1;
     planSpeed = Math.abs(sOut - 1) >= 1e-4 || Math.abs(sIn - 1) >= 1e-4 ? { out: sOut, in: sIn } : null;
     curatorAsk = !!curator;
+    gapAsk = gap;
     try {
       const warnings = [...notes];
       const p = planFor({ fromId, toId, from, to, durationSec, pos, earliest, pick: ov, warnings });
@@ -711,7 +715,7 @@
       }
       if (lateNotes.length) p.warnings = [...(p.warnings || []), ...lateNotes];
       return p;
-    } finally { pinnedBars = null; planSpeed = null; fallbackSec = FALLBACK_SEC; curatorAsk = false; }
+    } finally { pinnedBars = null; planSpeed = null; fallbackSec = FALLBACK_SEC; curatorAsk = false; gapAsk = null; }
   }
   // An override as saved (editor.md §1, override.schema.json): Auto fields dropped, null when nothing
   // but Auto is left (Auto is the reset). Picking a preset drops a migrated pick's family.
@@ -1410,7 +1414,7 @@
     const curator = curatorAsk && !forced && !pinnedBars && barsSetting === 'auto' && !pick?.window?.out && !pick?.window?.in
       && !keyClash && harmonic.confidence >= TRUSTED_KEY && musicEnd(cur).durationSec >= CURATOR_MIN_SONG_SEC;
     const usual = () => { curatorAsk = false; return planFor({ fromId, toId, from, to, durationSec, pos, earliest, pick, warnings }); };
-    const bars = curator ? CURATOR_BARS : keyClash && !pinnedBars ? keyClashBars(fromGrid) : requestedBars(cur, next, fromGrid, toGrid.downbeatSec, false);
+    const bars = curator ? CURATOR_BARS : keyClash && !pinnedBars ? keyClashBars(fromGrid) : Math.min(gapAsk?.maxBars || Infinity, requestedBars(cur, next, fromGrid, toGrid.downbeatSec, false));
     // a length picked on a grid too weak to beat-match that many bars (effectiveBlendBars would cut it):
     // the length kept, played without beat match, as for no grid (editor.md §6, ruled 2026-11-26)
     if (pinnedBars && effectiveBlendBars(bars, cur.gridConfidence, next.gridConfidence) < bars) {
@@ -1474,9 +1478,13 @@
       const clash = vocalOverlap(cur, next, mixOut, outSpan, mixIn, inPerOut, { out: lyricSpans(cur), in: lyricSpans(next) }) ?? 0;
       if (introShort || clash > V2_CLASH_MAX) return usual();
       dj = { clash, rerouted: null, by: null, mixOut, mixIn };
+      if (gapAsk) dj = closeQuietGap(cur, next, fromGrid, toGrid, dj, outSpan, inPerOut, effBars, Math.max(first, pos + rampSongSec));
+      mixOut = dj.mixOut;
+      mixIn = dj.mixIn;
     } else if (!wIn && !wOut) {
       mixIn = capIncomingSkip(next, toGrid, mixIn);
       dj = rerouteForVocals(cur, next, fromGrid, toGrid, mixOut, mixIn, outSpan, inPerOut, Math.max(first, pos + rampSongSec));
+      if (gapAsk) dj = closeQuietGap(cur, next, fromGrid, toGrid, dj, outSpan, inPerOut, effBars, Math.max(first, pos + rampSongSec));
       mixOut = dj.mixOut;
       mixIn = dj.mixIn;
     }
@@ -2323,6 +2331,114 @@
     return s / (i1 - i0 + 1);
   }
   const beatPresence = (a, t) => { const m = bassMean(a, t - 0.5, t + 0.5); return m == null ? null : clamp((m - 0.1) / 0.4, 0, 1); };
+  // ───────── the quiet gap (versions.md "The quiet gap") ─────────
+  // Song A's bass has stopped and song B's hasn't started: a hole in the mix. Auto's own blend or
+  // muffle with one of GAP_MIN_SEC or more is planned again with other exits and entries.
+  const GAP_BASS = 0.3, GAP_MIN_SEC = 4, GAP_STEP_SEC = 0.25, GAP_AFTER_SEC = 16;
+  const GAP_REACH_SEC = 24, GAP_ENTRY_BARS = 16, GAP_SHORT_BARS = 4;
+  const GAP_EXIT_COST = 0.5, GAP_ENTRY_COST = 0.25;   // per bar the exit moves earlier, the entry either way
+  const hasBass = (a) => !!a?.bassCurve?.values?.length;
+  // the longest run of steps, from the mix-out to GAP_AFTER_SEC past the blend, that quiet(x) says yes to
+  function longestQuiet(durationSec, quiet) {
+    let run = 0, best = 0;
+    for (let x = 0; x < durationSec + GAP_AFTER_SEC; x += GAP_STEP_SEC) {
+      run = quiet(x) ? run + GAP_STEP_SEC : 0;
+      if (run > best) best = run;
+    }
+    return best;
+  }
+  // As heard: both songs' bass through the plan's own bass EQ and faders, in seconds. null: not measured.
+  function heardGap(p, from, to) {
+    if (!hasBass(from) || !hasBass(to)) return null;
+    const bass = (a, t) => a.bassCurve.values[Math.floor((t - a.bassCurve.start) / a.bassCurve.step)] ?? 0;
+    // a curve's last point at or before x (its first one before that)
+    const at = (points, x, none) => {
+      if (!points?.length) return none;
+      let v = points[0][1];
+      for (const q of points) if (q[0] <= x) v = q[1];
+      return v;
+    };
+    const level = (c, x) => 10 ** (at(c?.bassDb, x, 0) / 20) * at(c?.gain, x, 1);
+    return longestQuiet(p.durationSec, (x) => {
+      const mixing = x < p.durationSec;
+      const a = mixing ? bass(from, p.mixOutTrackTime + x) * level(p.curves?.out, x) : 0;
+      const b = bass(to, p.mixInTrackTime + x * (p.rate || 1)) * (mixing ? level(p.curves?.in, x) : 1);
+      return a < GAP_BASS && b < GAP_BASS;
+    });
+  }
+  // The search's quick measure, before there are curves: A's bass until the swap, B's from it
+  function quickGap(cur, next, mixOut, mixIn, outSpan, inPerOut, swapAt) {
+    return longestQuiet(outSpan, (x) => {
+      const v = x < swapAt * outSpan ? bassMean(cur, mixOut + x, mixOut + x + GAP_STEP_SEC)
+        : bassMean(next, mixIn + x * inPerOut, mixIn + (x + GAP_STEP_SEC) * inPerOut);
+      return v != null && v < GAP_BASS;
+    });
+  }
+  // The blend's place dj ({ mixOut, mixIn, clash }) moved to the cheapest spot with half its gap or less
+  function closeQuietGap(cur, next, fromGrid, toGrid, dj, outSpan, inPerOut, bars, earliestOut) {
+    if (!hasBass(cur) || !hasBass(next)) return dj;
+    const swapAt = (mixOut) => (bars >= 2 ? vocalSafeSwap(cur, mixOut, outSpan, bars).at : 0.5);
+    const now = quickGap(cur, next, dj.mixOut, dj.mixIn, outSpan, inPerOut, swapAt(dj.mixOut));
+    if (now < GAP_MIN_SEC) return dj;
+    const sung = { out: lyricSpans(cur), in: lyricSpans(next) };
+    const maxClash = Math.max(REROUTE_OVERLAP, dj.clash ?? 0);
+    const lastIn = next.durationSec > 0 ? next.durationSec * MAX_IN_SKIP : Infinity;
+    let best = null;
+    for (let k = 0; k * fromGrid.barSec <= GAP_REACH_SEC; k++) {
+      const mixOut = dj.mixOut - k * fromGrid.barSec;
+      if (mixOut < earliestOut) break;
+      const swap = swapAt(mixOut);
+      for (let j = -GAP_ENTRY_BARS; j <= GAP_ENTRY_BARS; j++) {
+        const mixIn = dj.mixIn + j * toGrid.barSec;
+        if (mixIn < toGrid.downbeatSec - 1e-6 || mixIn > lastIn) continue;
+        const gap = quickGap(cur, next, mixOut, mixIn, outSpan, inPerOut, swap);
+        if (gap > now / 2) continue;
+        const cost = gap + k * GAP_EXIT_COST + Math.abs(j) * GAP_ENTRY_COST;
+        if (best && cost >= best.cost - 1e-9) continue;
+        const clash = vocalOverlap(cur, next, mixOut, outSpan, mixIn, inPerOut, sung);
+        if (clash == null || clash > maxClash) continue;
+        best = { cost, mixOut, mixIn, clash };
+      }
+    }
+    return best ? { ...dj, mixOut: best.mixOut, mixIn: best.mixIn, clash: best.clash } : dj;
+  }
+  // Auto's blend as it plays, from plan()'s answer p to args, once the loop mix is out: the curator
+  // blend where it fits, then the quiet-gap rule. The live path plans every tick, so the rule's
+  // answer is kept while p, the songs and their lyrics stay the same and its exit can still be reached.
+  let gapMemo = null;
+  function autoBlend(args, p) {
+    const withCurator = (q, extra = {}) => {
+      if (q.style !== 'blend' || q.shape) return q;
+      const k = plan({ ...args, ...extra, curator: true });
+      return k.curator ? k : q;
+    };
+    const auto = withCurator(p);
+    const movable = (q) => q.style === 'blend' && (!q.shape || q.shape === 'muffle') && !q.fallback && !q.handoff && !q.bridge;
+    if (args.pick || barsSetting !== 'auto' || !args.from || !args.to || !movable(auto)) return auto;
+    const key = JSON.stringify([args.fromId, args.toId, args.speed, auto.mixOutTrackTime, auto.mixInTrackTime, auto.durationSec, auto.shape, auto.swapAt, auto.clash, recentMoves, recentTools]);
+    const songs = [args.from, args.to, sungCache.get(args.from.fileKey)?.spans, sungCache.get(args.to.fileKey)?.spans];
+    const kept = gapMemo && gapMemo.key === key && songs.every((x, i) => x === gapMemo.songs[i]) && args.earliest >= gapMemo.earliest
+      && (!gapMemo.plan || gapMemo.plan.mixOutTrackTime >= args.earliest + (gapMemo.plan.rampSongSec || 0));
+    if (!kept) gapMemo = { key, songs, earliest: args.earliest, plan: withoutGap(args, auto, movable, withCurator) };
+    return gapMemo.plan ? { ...gapMemo.plan } : auto;
+  }
+  // auto planned again without its gap, or null: it has none, or nothing halves it
+  function withoutGap(args, auto, movable, withCurator) {
+    const was = heardGap(auto, args.from, args.to);
+    if (was == null || was < GAP_MIN_SEC) return null;
+    const maxClash = Math.max(REROUTE_OVERLAP, auto.clash ?? 0) + 1e-9;
+    const tries = [
+      () => withCurator(plan({ ...args, gap: {} }), { gap: {} }),
+      () => plan({ ...args, gap: { maxBars: GAP_SHORT_BARS } }),
+    ];
+    for (const again of tries) {
+      const q = again();
+      if (!movable(q) || q.clash > maxClash) continue;
+      const now = heardGap(q, args.from, args.to);
+      if (now <= was / 2) return { ...q, quietGap: { was, now } };
+    }
+    return null;
+  }
   function beatlessRun(a, from, limit, step) {
     let run = 0;
     for (let t = from; step > 0 ? t < limit : t > limit; t += step) {
@@ -3525,6 +3641,8 @@
     statusOf: (id) => status.get(id) ?? null,
     progressOf,
     plan,
+    autoBlend,
+    heardGap,
     withBarPhase,
     heard,
     recentMoves: () => [...recentMoves],

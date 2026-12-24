@@ -3685,12 +3685,9 @@
         mixInTrackTime: x.elementTrackTime, rate: 1, bars: lp.plan.totalBars, bpm: lp.plan.out.bpm, inBpm: lp.plan.in.bpm, nextId: st.next };
     }
     // Automix v2, Auto's blend and not the loop mix (decided on the usual blend's numbers): the curator
-    // blend, placed as Spotify's playlist editors place theirs (analysis-cases.md "The curator blend";
-    // the planner falls back to the usual blend where it doesn't fit)
-    if (p.style === 'blend' && !p.shape && !loopPending && !(lp && lpPick.loop)) {
-      const k = A.plan({ ...planArgs, curator: true });
-      if (k.curator) { k.nextId = p.nextId; p = k; }
-    }
+    // blend where it fits (analysis-cases.md "The curator blend"), then no hole where neither song has
+    // bass (versions.md "The quiet gap")
+    if (p.style === 'blend' && !loopPending && !(lp && lpPick.loop)) p = { ...A.autoBlend(planArgs, p), nextId: p.nextId };
     return { p, from, to, lp, loopPending };
   }
   // Paused before the mix (editor.md §1): an edit in the overview is planned at once, as it is in play, so
@@ -3832,7 +3829,7 @@
             log(`automix: ${p.style} planned from ${p.mixOutTrackTime.toFixed(2)} s for ${p.durationSec.toFixed(1)} s` +
               (p.style === 'crossfade' ? '' : `, ${p.bars} bars at ${p.bpm.toFixed(1)} BPM`) +
               `, next song ${p.nextId || '(none)'} from ${p.mixInTrackTime.toFixed(2)} s at x${p.rate.toFixed(3)}` +
-              (p.reason ? ` (${p.reason})` : '') + '; asking for the outro');
+              (p.reason ? ` (${p.reason})` : '') + (p.quietGap ? ` (placed off ${p.quietGap.was} s without bass: ${p.quietGap.now} s left)` : '') + '; asking for the outro');
             post({ type: 'prepare', id: st.id, sampleRate: g.ctx.sampleRate, needFrom, cover: p.durationSec * (p.outRate || 1) + lead + 3, automix: true });
           }
         }
