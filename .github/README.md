@@ -33,7 +33,7 @@ Vivimusic Web is made by **[Archimetrix](https://github.com/Archimetrix/VIVIMUSI
 - **Your own addons as the source.** Add an addon link (with your own token) in the popup's **Addons** card. When an addon has the playing song, its copy, lossless or Hi-Res when it has one, is lined up against YouTube's audio and takes over. YouTube's player still controls playback and the queue, and its sound comes back if the copy doesn't line up.
 - HLS and DASH streams are put together into one file. Played songs are kept in a local cache (up to 2 GB, your choice), so a replay needs no download.
 - A quality badge on the artwork shows what is playing; click it to ask your addons again.
-- Off by default. Needs Crossfade and Automix on. The rules are in [`spec/addons/protocol.md`](../spec/addons/protocol.md).
+- Off by default. Needs Crossfade and Automix on.
 
 ### Firefox and Edge / Chrome
 - Runs in Firefox 142+ (event-page background, Firefox's header handling) and in Edge / Chrome from the same code.
@@ -49,8 +49,6 @@ Vivimusic Web is made by **[Archimetrix](https://github.com/Archimetrix/VIVIMUSI
 - Title cleaner, mouse-wheel volume, a Stats for Nerds HUD (Shift+D), and no donation links in the popup.
 - Firefox: storage reads that retry, a CSP-safe analysis worker.
 - Update check points at this fork's releases.
-
-The full list, with the reasons for each change, is in [`README_CUSTOM.md`](../README_CUSTOM.md).
 
 ## Install
 
@@ -72,7 +70,7 @@ Get the zips from this repo's **Releases**.
 python scripts/build_zip.py
 ```
 
-This builds `vivimusic-automix-firefox.zip` and `vivimusic-automix-edge-chrome.zip` in the repo root. How upstream is merged, released and signed is in [`README_CUSTOM.md`](../README_CUSTOM.md#how-to-update-read-this-first-when-continuing).
+This builds `vivimusic-automix-firefox.zip` and `vivimusic-automix-edge-chrome.zip` in the repo root.
 
 ## Credits
 

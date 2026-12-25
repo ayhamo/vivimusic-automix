@@ -82,7 +82,7 @@ jobs:
   spec:
     needs: check
     if: needs.check.outputs.build == 'true'
-    uses: ./.github/workflows/spec-tests.yml
+    uses: ./.github/workflows/tests.yml
 
   build:
     needs: [check, spec]
@@ -127,7 +127,7 @@ jobs:
           if git diff --quiet "$GITHUB_SHA" HEAD && [ -z "$(git status --porcelain)" ]; then
             echo "same files as $GITHUB_SHA, which the spec job tested"
           else
-            bash scripts/run_spec.sh
+            bash scripts/run_tests.sh
           fi
 
       - name: set a higher version and build the zips
