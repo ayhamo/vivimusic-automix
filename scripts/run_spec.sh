@@ -4,9 +4,18 @@
 # is signed and published is the code that was tested.
 #
 #   bash scripts/run_spec.sh        (stops at the first failing suite)
+#
+# The two suites on the real analyser take most of the time (one thread each), so they run beside the
+# others; their output comes at the end.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 step() { echo; echo "== $*"; }
+
+logs=$(mktemp -d)
+node scripts/analysis_cases.mjs > "$logs/analysis" 2>&1 & analysis=$!
+node scripts/worker_source_tests.mjs > "$logs/worker" 2>&1 & worker=$!
+trap 'kill $analysis $worker 2> /dev/null || true; rm -rf "$logs"' EXIT
+finish() { local code=0; wait "$1" || code=$?; cat "$2"; return $code; }   # its output, and its result
 
 step "Automix planner against the golden plans";  node scripts/automix_fixtures.mjs
 step "Automix planner unit tests";                node --test scripts/test_automix_plan.mjs
@@ -31,6 +40,6 @@ node scripts/video_canvas_tests.mjs
 node scripts/canvas_spotify_tests.mjs
 node scripts/canvas_cases_tests.mjs
 step "Lyrics";                                    node scripts/lyrics_cases_tests.mjs
-step "Analysis, synthetic songs on the real analyser"; node scripts/analysis_cases.mjs
-step "The analysis worker's source against the shipped worker"; node scripts/worker_source_tests.mjs
 step "Upstream merge script";                     "$(command -v python3 || command -v python)" scripts/merge_upstream_tests.py
+step "Analysis, synthetic songs on the real analyser"; finish $analysis "$logs/analysis"
+step "The analysis worker's source against the shipped worker"; finish $worker "$logs/worker"
