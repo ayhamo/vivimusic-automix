@@ -568,6 +568,12 @@
       lanes: lanesNow(s),
       window: { out: positionOf(s.mix.mixOutTrackTime, gridFor(s, 'out'), false, false), in: positionOf(s.mix.mixInTrackTime, gridFor(s, 'in'), false, false) },
     }));
+    // the first change of the lanes keeps the mix where it is shown, at the length shown (§7): a Custom mix is
+    // never searched, so without its place it would move to the song's natural end
+    if (change.preset === 'custom' && !next.window) {
+      const window = placeShown(s, was);
+      if (window) next = { ...next, window, bars: next.bars || barsShown(s) };
+    }
     // a window placed on a plain blend keeps the length shown (§6): Auto picks it together with the place, and would change it
     if (change.window && !next.bars && !next.cues && !('bars' in change) && s.mix.style === 'blend' && !s.mix.shape && [2, 4, 8, 16, 32].includes(s.mix.bars)) next.bars = s.mix.bars;
     // (a build-up's own drawings go with its roll: asked first, unless the preset row did)
@@ -578,6 +584,17 @@
     if (!next.window) delete next.window;
     savePick(s.pairKey, next);
     sig = '';
+  }
+  // the length of the mix shown, in bars (none: a loop mix, and a fade, a bridge or a hand-over, measured in seconds)
+  function barsShown(s) {
+    const m = s?.mix;
+    return m && m.style !== 'crossfade' && m.style !== 'loop' && [2, 4, 8, 16, 32].includes(m.bars) ? m.bars : null;
+  }
+  // The place a first change of the lanes saves (null: Custom or placed already, no length in bars, or mixing now:
+  // Next may have started that mix anywhere)
+  function placeShown(s, ov) {
+    if (ov?.preset === 'custom' || ov?.window || !windowEditable(s) || !barsShown(s)) return null;
+    return { out: positionOf(s.mix.mixOutTrackTime, gridFor(s, 'out'), false, false), in: positionOf(s.mix.mixInTrackTime, gridFor(s, 'in'), false, false) };
   }
   // saved, and said when it could not be (the storage failed, or the extension was updated under this page)
   function savePick(pair, ov) {
@@ -590,7 +607,7 @@
   function pickLanes(lanes) {
     const s = xf()?.overview?.(), ov = A().migratePick(s?.pick) || {};
     const drawn = Object.values(lanes).some((v) => v && typeof v === 'object');
-    const bars = !ov.bars && drawn && s?.mix && [2, 4, 8, 16, 32].includes(s.mix.bars) && s.mix.style !== 'crossfade' && s.mix.style !== 'loop' ? s.mix.bars : null;
+    const bars = !ov.bars && drawn ? barsShown(s) : null;
     pick({ preset: 'custom', lanes, ...(bars ? { bars } : {}) });
   }
   // The lanes a change starts from: the custom ones, else the preset's; on Auto the plan's own curves,
@@ -876,8 +893,8 @@
   function saveDrawing(s, lane, d) {
     const ov = A().migratePick(s.pick) || {};
     // the length it was drawn for stays (rule 6): Auto would move it under the drawing
-    const bars = ov.bars || ([2, 4, 8, 16, 32].includes(s.mix.bars) && s.mix.style !== 'crossfade' ? s.mix.bars : null);
-    undo.push({ pair: s.pairKey, lanes: ov.lanes ? JSON.parse(JSON.stringify(ov.lanes)) : null, preset: ov.preset || null, bars: ov.bars || null, barsAfter: bars });
+    const bars = ov.bars || barsShown(s);
+    undo.push({ pair: s.pairKey, placed: placeShown(s, ov), lanes: ov.lanes ? JSON.parse(JSON.stringify(ov.lanes)) : null, preset: ov.preset || null, bars: ov.bars || null, barsAfter: bars });
     if (undo.length > UNDO_MAX) undo.shift();
     pick({ preset: 'custom', lanes: { ...lanesNow(), [lane]: d }, ...(bars ? { bars } : {}) });
   }
@@ -909,8 +926,10 @@
     if (!u) return;
     if (u.whole) { savePick(u.pair, u.whole); sig = ''; return; }
     // the length goes back only if this edit set it (one picked by hand since stays)
-    const now = A().migratePick(s.pick)?.bars || null;
-    pick({ ...(u.lanes && u.preset === 'custom' ? { preset: 'custom', lanes: u.lanes } : { preset: u.preset || 'auto' }), bars: now === u.barsAfter ? u.bars : now });
+    const ov = A().migratePick(s.pick), now = ov?.bars || null;
+    // (and so does the place)
+    const same = u.placed && ['out', 'in'].every((k) => ov?.window?.[k] && !ov.window[k].delaySec && Math.abs(ov.window[k].sec - u.placed[k].sec) < 0.005);
+    pick({ ...(u.lanes && u.preset === 'custom' ? { preset: 'custom', lanes: u.lanes } : { preset: u.preset || 'auto' }), bars: now === u.barsAfter ? u.bars : now, ...(same ? { window: null } : {}) });
   }
   // the point of the chosen curve under the pointer: { side, k, i } (i: null when none is near)
   function hitOf(e, s) {

@@ -1997,7 +1997,7 @@
       // the entries: B's full-energy phrase at the blend's end, B's first downbeat, and both shifted
       const landing = fullEnergyPhrase(next, tg) - span * inPerOut, start = tg.downbeatSec;
       const entries = [[landing, 0.4], [start, 0.3], ...SPOT_SHIFT_BARS.flatMap((n) => [[landing + n * tg.barSec, 0], ...(n < 0 ? [[start - n * tg.barSec, 0]] : [])])]
-        .filter(([t]) => t >= start - 1e-6 && t <= lastIn + 1e-6);
+        .filter(([t]) => t >= start - 1e-6 && t <= lastIn + 1e-6 && t + span * inPerOut <= next.durationSec - 0.3);   // (a long set length has to fit a short song)
       const lastOut = downbeatAtOrBefore(g, Math.min(end + SPOT_PAST_SEC, cur.durationSec - 0.3) - span);
       // in the last 30% of the song; a length set or picked that is too long for that starts as late as it fits
       const late = cur.durationSec * 0.7, firstOut = set ? Math.max(cur.durationSec / 2, Math.min(late, lastOut)) : late;

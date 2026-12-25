@@ -3720,8 +3720,9 @@
     const lp = !noLoop && loopPrep.key === pairKey && loopPrep.state === 'ready' ? loopPrep : null;
     if (lp && !lp.plan.none && lp.plan.out.loop[0] > pos + HAND_LEAD + 1) {
       const x = A.loopSchedule(lp.plan, 0);
-      // (the loop decks do the tempo: none of the blend's speed-up of the playing song)
-      p = { ...p, style: 'loop', loop: lp.plan, fallback: false, reason: '', outRate: 1, rampBeats: 0, rampSongSec: 0,
+      // (the loop decks do the tempo: none of the blend's speed-up of the playing song; its shape, echo and tools
+      // aren't played either, so they don't count as heard)
+      p = { ...p, shape: undefined, echo: undefined, tools: undefined, style: 'loop', loop: lp.plan, fallback: false, reason: '', outRate: 1, rampBeats: 0, rampSongSec: 0,
         mixOutTrackTime: lp.plan.out.loop[0], durationSec: x.elementAt,
         mixInTrackTime: x.elementTrackTime, rate: 1, bars: lp.plan.totalBars, bpm: lp.plan.out.bpm, inBpm: lp.plan.in.bpm, nextId: st.next };
     }

@@ -131,8 +131,7 @@
     const contrast = tail.subBass != null && head.subBass != null ? Math.abs(tail.subBass - head.subBass) : null;
     const gap = tempoGap(tail.bpm, head.bpm);
     let cost, base;
-    if (contrast != null && contrast >= STYLE_CLASH) cost = base = PLAY_OUT;
-    else if (gap != null && gap <= MAX_TEMPO_GAP) { base = BEAT_MATCH; cost = BEAT_MATCH + (0.5 * gap) / MAX_TEMPO_GAP; }
+    if (gap != null && gap <= MAX_TEMPO_GAP) { base = BEAT_MATCH; cost = BEAT_MATCH + (0.5 * gap) / MAX_TEMPO_GAP; }
     else cost = base = PLAY_OUT;
     if (tail.key && head.key) { const h = harmony(tail.key, head.key); if (h != null) cost += 0.5 * (1 - h); }
     if (contrast != null) cost += 0.4 * Math.min(1, contrast / STYLE_CLASH);
