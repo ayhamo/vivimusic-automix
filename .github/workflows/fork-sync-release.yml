@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       force:
-        description: "Rebuild and replace the release even if it exists"
+        description: "Release this commit again, as a new release"
         required: false
         default: false
         type: boolean
@@ -38,7 +38,6 @@ jobs:
       gh_tag: ${{ steps.ver.outputs.gh_tag }}
       amo_version: ${{ steps.ver.outputs.amo_version }}
       tag: ${{ steps.ver.outputs.tag }}
-      old_tag: ${{ steps.ver.outputs.old_tag }}
       build: ${{ steps.ver.outputs.build }}
     steps:
       - name: compare upstream versions with fork releases
@@ -64,11 +63,18 @@ jobs:
           echo "gh_tag=$gh_tag" >> "$GITHUB_OUTPUT"
           echo "amo_version=$amo_version" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "old_tag=$old_tag" >> "$GITHUB_OUTPUT"
           if [ -n "$old_tag" ] && [ "$FORCE" != "true" ]; then
             echo "$old_tag already released, nothing to do"
             echo "build=false" >> "$GITHUB_OUTPUT"
           else
+            # the release page shows .github/RELEASE_NOTES.md: it has to say what is new since the last release
+            notes() { gh api "repos/$GITHUB_REPOSITORY/contents/.github/RELEASE_NOTES.md?ref=$1" --jq .sha 2> /dev/null || true; }
+            last=$(gh release view -R "$GITHUB_REPOSITORY" --json tagName --jq .tagName 2> /dev/null || true)
+            now=$(notes "$ours")
+            if ! [[ "$now" =~ ^[0-9a-f]{40}$ ]]; then echo "no .github/RELEASE_NOTES.md on this commit"; exit 1; fi
+            if [ -n "$last" ] && [ "$FORCE" != "true" ] && [ "$(notes "$last")" = "$now" ]; then
+              echo "::error::.github/RELEASE_NOTES.md is still the text of $last: write what is new, push, then run again"; exit 1
+            fi
             echo "build=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -196,29 +202,28 @@ jobs:
           VERSION: ${{ steps.build.outputs.version }}
           GH_TAG: ${{ needs.check.outputs.gh_tag }}
           AMO_VERSION: ${{ needs.check.outputs.amo_version }}
-          OLD_TAG: ${{ needs.check.outputs.old_tag }}
         run: |
           set -euo pipefail
           drop() { if [ -n "$1" ] && gh release view "$1" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then gh release delete "$1" -R "$GITHUB_REPOSITORY" --yes --cleanup-tag; fi; }
           drop "$TAG"   # (this run started again: the same tag)
           {
-            echo "Vivimusic Web+ ${VERSION}: this fork's patches on top of upstream, for Firefox and for Edge / Chrome."
+            cat .github/RELEASE_NOTES.md
             echo
-            echo "- Upstream GitHub: ${GH_TAG} (https://github.com/${UPSTREAM_REPO}/releases/tag/${GH_TAG})"
-            echo "- Upstream Firefox (AMO): ${AMO_VERSION}"
-            echo "- Fork commit: ${GITHUB_SHA}"
+            echo "## Install or update"
             echo
             if [ -f "out/vivimusic-automix-${VERSION}-firefox.xpi" ]; then
-              echo "- Firefox: vivimusic-automix-${VERSION}-firefox.xpi, signed by AMO (unlisted). Open it in Firefox to install or update."
+              echo "- **Firefox:** download \`vivimusic-automix-${VERSION}-firefox.xpi\` below and open it in Firefox. Your settings stay."
             else
-              echo "- Firefox: vivimusic-automix-${VERSION}-firefox.zip. Sign it at https://addons.mozilla.org/en-US/developers/addons -> Vivimusic Web+ -> Upload New Version."
+              echo "- **Firefox:** \`vivimusic-automix-${VERSION}-firefox.zip\` below isn't signed yet. Sign it at https://addons.mozilla.org/en-US/developers/addons first."
             fi
-            echo "- Edge / Chrome: vivimusic-automix-${VERSION}-edge-chrome.zip. Unzip it, open edge://extensions (or chrome://extensions), turn on Developer mode, Load unpacked -> the unzipped folder. To update: replace the folder's contents, then press Reload on the extension."
+            echo "- **Edge / Chrome:** download \`vivimusic-automix-${VERSION}-edge-chrome.zip\` below and unzip it. Open \`edge://extensions\` or \`chrome://extensions\`, turn on Developer mode, press Load unpacked and pick the unzipped folder."
+            echo "- **Updating Edge / Chrome:** replace the files in that folder with the new ones, then press Reload on the extension."
+            echo
+            echo "Built on upstream [${GH_TAG}](https://github.com/${UPSTREAM_REPO}/releases/tag/${GH_TAG}) and its Firefox version ${AMO_VERSION}, from commit ${GITHUB_SHA:0:7}."
           } > notes.md
           files=("out/vivimusic-automix-${VERSION}-firefox.zip" "out/vivimusic-automix-${VERSION}-edge-chrome.zip")
           for f in "out/vivimusic-automix-${VERSION}-firefox.xpi" out/updates.json; do [ -f "$f" ] && files+=("$f"); done
           gh release create "$TAG" "${files[@]}" -R "$GITHUB_REPOSITORY" \
             --title "Vivimusic Web+ ${VERSION} (upstream ${GH_TAG}, AMO ${AMO_VERSION})" \
             --notes-file notes.md --latest
-          # force: this commit's earlier release goes (its tag had another build number), once the new one is up
-          if [ "$OLD_TAG" != "$TAG" ]; then drop "$OLD_TAG"; fi
+          # (earlier releases always stay)
