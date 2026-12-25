@@ -147,7 +147,58 @@
     return !lines.length ? null : lines.length === result.lines.length ? result : { ...result, lines };
   }
 
-  const api = { LEAD_MS, activeLines, offsetOf, sides, gaps, GAP_AHEAD_MS, lrcOffsetMs, withLrcOffset, sungOnly };
+  // ── an LRCLIB search answers with anything alike: which row is the song (lyrics.md §11.10) ──
+  const plain = (s) => String(s ?? '').toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replace(/['’`]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const baseTitle = (s) => plain(String(s ?? '').replace(/\s*[([][^)\]]*[)\]]/g, ' ').replace(/\s+-\s+[^-]*\b(remaster(ed)?|version|edit|mix)\b.*$/i, '')) || plain(s);
+  const OTHER_TAKE = /\b(live|remix|acoustic|instrumental|karaoke|cover|demo|unplugged|sped up|speed up|slowed|nightcore)\b/g;
+  const sameTitle = (row, song, raw) => {
+    if (plain(row) !== plain(song) && baseTitle(row) !== baseTitle(song)) return false;
+    const has = ` ${plain(raw || song)} `;
+    return (plain(row).match(OTHER_TAKE) ?? []).every((w) => has.includes(` ${w} `));   // a live cut or a remix only for one
+  };
+  const artistNames = (s) => String(s ?? '').split(/\s*[,&+;•/]\s*|\s+(?:feat\.?|ft\.?|featuring|with|and|x)\s+/i).map(plain).filter(Boolean);
+  const sameArtist = (row, want) => {
+    const a = artistNames(row), b = artistNames(want);
+    return (!!plain(row) && plain(row) === plain(want)) || a.some((x) => b.includes(x));
+  };
+  const wordsOf = (r) => new Set(plain(r.plainLyrics || String(r.syncedLyrics ?? '').replace(/\[[^\]]*\]/g, ' ')).split(' ').filter(Boolean));
+  const sameText = (a, b) => {
+    const x = wordsOf(a), y = wordsOf(b), both = [...x].filter((w) => y.has(w)).length;
+    return both >= 0.5 * Math.min(x.size, y.size);
+  };
+  const TIMED_SEC = 10, TITLE_ONLY_SEC = 3, PLAIN_PART = 0.4;
+  /**
+   * The row of an LRCLIB search that is the track { song, artist, rawSong?, rawArtist?, duration? }: the same title
+   * and one of its artists; without an artist (the last try, by the title alone) the same title within 3 s,
+   * and none when the search holds other songs of that title (a cover, with the same words, is no other song).
+   * { row, timed }: timed false when its length is over 10 s off, so only its plain text fits. null: none is the song.
+   */
+  function pickLrclib(rows, track) {
+    const sec = Number(track?.duration) || 0, artist = plain(track?.artist) ? track.artist : null;
+    if (!Array.isArray(rows) || (!artist && !sec)) return null;
+    const off = (r) => (sec ? Math.abs((Number(r.duration) || 0) - sec) : 0);
+    const fits = rows.filter((r) => r && (r.syncedLyrics || r.plainLyrics || r.instrumental) && sameTitle(r.trackName, track.song, track.rawSong)
+      && (artist ? sameArtist(r.artistName, artist) && off(r) <= Math.max(TIMED_SEC, sec * PLAIN_PART) : off(r) <= TITLE_ONLY_SEC));
+    const rank = (r) => [artist || sameArtist(r.artistName, track.rawArtist) ? 0 : 1, off(r) <= TIMED_SEC ? 0 : 1, r.syncedLyrics ? 0 : r.plainLyrics ? 1 : 2, off(r)];
+    let best = null;
+    for (const r of fits) {
+      if (!best) { best = r; continue; }
+      const a = rank(r), b = rank(best), i = a.findIndex((x, k) => x !== b[k]);
+      if (i >= 0 && a[i] < b[i]) best = r;
+    }
+    if (best && !artist && !sameArtist(best.artistName, track.rawArtist)
+      && rows.some((r) => r && (r.syncedLyrics || r.plainLyrics) && sameTitle(r.trackName, track.song, track.rawSong) && !sameText(r, best))) return null;
+    return best && { row: best, timed: off(best) <= TIMED_SEC };
+  }
+
+  /** How long a "too many requests" answer asks to wait, in ms: its Retry-After (seconds or a date), else a minute; at most an hour. */
+  function retryAfterMs(header, now = Date.now()) {
+    const s = String(header ?? '').trim();
+    const ms = /^\d+$/.test(s) ? Number(s) * 1000 : s ? Date.parse(s) - now : NaN;
+    return ms > 0 ? Math.min(ms, 3600e3) : 60e3;
+  }
+
+  const api = { LEAD_MS, activeLines, offsetOf, sides, gaps, GAP_AHEAD_MS, lrcOffsetMs, withLrcOffset, sungOnly, pickLrclib, retryAfterMs };
   globalThis.__viviLyricsRules = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
 })();

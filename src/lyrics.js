@@ -616,17 +616,42 @@
     return null;
   }
 
+  // vivi+ (lyrics.md §11.10): after "too many requests" LRCLIB is left alone, by every lookup of the page, for as
+  // long as it asks (else a minute) and a random bit more. A paused lookup says nothing about the song.
+  let lrclibPausedUntil = 0;
+  async function lrclibJson(path, qs) {
+    if (Date.now() < lrclibPausedUntil) { log('LRCLIB: paused after "too many requests"'); return null; }
+    try {
+      const res = await withTimeout(fetch(`${LRCLIB_BASE}/${path}?${qs}`), FETCH_TIMEOUT);
+      if (res.status === 429) {
+        const wait = globalThis.__viviLyricsRules.retryAfterMs(res.headers.get('Retry-After')) + Math.random() * 15000;
+        lrclibPausedUntil = Math.max(lrclibPausedUntil, Date.now() + wait);
+        log(`LRCLIB: too many requests, paused for ${Math.round(wait / 1000)} s`);
+        return null;
+      }
+      return res.ok ? await res.json() : null;
+    } catch (e) {
+      log('LRCLIB fetch failed', path, e.message);
+      return null;
+    }
+  }
+  // vivi+: the songs LRCLIB marks instrumental, for the panel's "nothing to sing" (isInstrumental)
+  const instrumentals = new Set();
+  const songKey = (track) => `${normKey(track.song)}|${normKey(track.artist)}`;
+  const isInstrumental = (track) => instrumentals.has(songKey(window.__viviPlus?.lyrics?.cleanTrack(track) ?? track));
+
   async function fromLrclib(track) {
     const qs = new URLSearchParams({ artist_name: track.artist, track_name: track.song });
     if (track.duration) qs.set('duration', String(track.duration));
-    let data = await safeFetchJson(`${LRCLIB_BASE}/get?${qs}`);
-    if (!data || (!data.syncedLyrics && !data.plainLyrics)) {
+    let data = track.artist ? await lrclibJson('get', qs) : null; // vivi+: /get needs an artist
+    if (!data || (!data.syncedLyrics && !data.plainLyrics && !data.instrumental)) {
       // Fall back to /search which is more forgiving about exact matches
       const searchQs = new URLSearchParams({ artist_name: track.artist, track_name: track.song });
-      const results = await safeFetchJson(`${LRCLIB_BASE}/search?${searchQs}`);
-      if (Array.isArray(results) && results.length) data = results[0];
+      const found = globalThis.__viviLyricsRules.pickLrclib(await lrclibJson('search', searchQs), track); // vivi+: the row that is this song, not the first one
+      data = found && (found.timed ? found.row : { ...found.row, syncedLyrics: null });
     }
     if (!data) return null;
+    if (track.artist && data.instrumental && !data.syncedLyrics && !data.plainLyrics) { instrumentals.add(songKey(track)); return null; } // vivi+
     if (data.syncedLyrics) {
       const parsed = parseLRC(data.syncedLyrics);
       if (parsed && isTimingPlausible(parsed, track)) { parsed.provider = 'LRCLIB'; return parsed; }
@@ -1133,6 +1158,7 @@
       }
     }
 
+    if (!best && instrumentals.has(songKey(track))) { log('instrumental, says LRCLIB: no further search'); return null; } // vivi+
     if (!best) best = await window.__viviPlus?.lyrics?.fallback(rawTrack, track, excludeKeys, onUpdate); // vivi+ hook
     // Nothing from any other provider: Spotify on its own.
     if (!best && spotifyOn) {
@@ -1160,6 +1186,6 @@
     return best;
   }
 
-  window.__viviLyrics = { fetchBestLyrics, parseTTML, parseLRC, parseEnhancedLRC, parseQRC, parsePlain, providerKeyForName };
+  window.__viviLyrics = { fetchBestLyrics, parseTTML, parseLRC, parseEnhancedLRC, parseQRC, parsePlain, providerKeyForName, isInstrumental };
   window.__viviPlus?.lyrics?.bind({ log, withTimeout, FETCH_TIMEOUT, checkTiming, parseTTML, parsePlain, buildWordsFromParts, repairTimings, raceProviders, sungOnly, fromLrcRed, fromBetterLyrics, fromLrclib, fromMusixmatch, fromBiniLyrics, providerSettings: () => providerSettings }); // vivi+ hook
 })();

@@ -616,10 +616,11 @@
   function renderNotFoundState(panel) {
     // "Show dancer on video songs" off: video songs get the plain text only.
     const dancerOffForThisTrack = currentIsVideo && settings.dancerForVideos === false;
+    const text = currentTrack && window.__viviLyrics.isInstrumental(currentTrack) ? 'Instrumental' : 'No lyrics found for this track.'; // vivi+
     if (settings.dancerOnNotFound && !settings.resourceSaverEnabled && !dancerOffForThisTrack) {
-      renderDancerState(panel, "No lyrics found for this track.", null);
+      renderDancerState(panel, text, null);
     } else {
-      panel.innerHTML = `<div class="vivi-lyrics-empty">No lyrics found for this track.</div>`;
+      panel.innerHTML = `<div class="vivi-lyrics-empty">${text}</div>`;
     }
   }
 

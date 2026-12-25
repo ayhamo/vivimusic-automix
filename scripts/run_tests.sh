@@ -27,6 +27,7 @@ node scripts/addon_page_tests.mjs
 step "Canvas"
 node scripts/video_canvas_tests.mjs
 node scripts/canvas_spotify_tests.mjs
+step "Lyrics lookups and refused likes"; node --test scripts/lyrics_lookup_tests.mjs
 step "Upstream merge script";             "$(command -v python3 || command -v python)" scripts/merge_upstream_tests.py
 if [ -n "$worker" ]; then
   step "The analysis worker's source against the shipped worker"

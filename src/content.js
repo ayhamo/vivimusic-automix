@@ -2262,7 +2262,7 @@
         type: 'VIVI_LASTFM_LOVE',
         track: { artist: track.artist, song: track.song },
         loved: state,
-      }).catch(() => {});
+      }).then((r) => { if (r?.tell) window.__viviPlus?.toast?.("Last.fm refused your like: it doesn't take likes from this app right now. Songs you play still count.", 9000); }).catch(() => {}); // vivi+: said once
     });
     lastfmLikeObserver.observe(target, { attributes: true, subtree: true, attributeFilter: ['aria-pressed', 'like-status'] });
   }

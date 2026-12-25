@@ -271,6 +271,11 @@
     </div>
 `, rowOrNote('canvasPrioritySelect'), 'afterend');
 
+  // Last.fm: a note under Send Likes/Unlikes once Last.fm has refused one (background.js)
+  chrome.runtime.sendMessage({ type: 'VIVI_LASTFM_STATUS' }).then((r) => {
+    if (r?.likesRefused) place('<p class="theme-sub">Last.fm doesn\'t take likes from this app right now. Songs you play still count.</p>', rowOrNote('lastfmLikesToggle'), 'afterend');
+  }).catch(() => {});
+
   // ── Canvas settings (spec/canvas/canvas.md §13; src/plus/canvas-settings.js) ──
   // The Canvas switch (#spotifyCanvasEnabled: the music video and Spotify) and the Apple
   // animated artwork switch (#enableToggle) are the two master switches; under them the source

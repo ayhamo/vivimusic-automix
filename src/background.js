@@ -464,13 +464,22 @@ async function lastfmWebOnTabEvent(tabId) {
 chrome.tabs.onUpdated.addListener((tabId, info) => { if (info.status === 'complete') lastfmWebOnTabEvent(tabId); });
 chrome.tabs.onRemoved.addListener((tabId) => { lastfmWebOnTabEvent(tabId); });
 
+// vivi+: Last.fm takes likes only from an app whose key's owner has Last.fm Pro (seen 2026-12-25; listens still count)
+const LASTFM_PRO_REQUIRED = 33;
+const lastfmLikesRefused = async () => !!(await chrome.storage.session.get('viviLastfmLikesRefused')).viviLastfmLikesRefused;
+
 async function handleLastfmLove(track, loved) {
   const session = await lastfmGetSession();
   if (!session) return { ok: false, error: 'Not logged in' };
+  if (await lastfmLikesRefused()) return { ok: false, refused: true }; // vivi+
   try {
     await lastfmLoveTrack(session.sessionKey, track, loved);
     return { ok: true };
   } catch (e) {
+    if (e.lastfmCode === LASTFM_PRO_REQUIRED) { // vivi+: told once, not asked again until the browser restarts
+      await chrome.storage.session.set({ viviLastfmLikesRefused: true });
+      return { ok: false, refused: true, tell: true };
+    }
     return { ok: false, error: e.message };
   }
 }
@@ -591,7 +600,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       handleLastfmLogout().then(sendResponse);
       return true;
     case 'VIVI_LASTFM_STATUS':
-      lastfmGetSession().then((s) => sendResponse({ loggedIn: !!s, username: s?.username || null }));
+      Promise.all([lastfmGetSession(), lastfmLikesRefused()]).then(([s, likesRefused]) => sendResponse({ loggedIn: !!s, username: s?.username || null, likesRefused })); // vivi+ likesRefused
       return true;
     case 'VIVI_LASTFM_NOWPLAYING':
       handleLastfmNowPlaying(msg.track).then(sendResponse);

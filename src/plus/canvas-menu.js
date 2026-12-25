@@ -72,14 +72,15 @@
       border-radius: 8px; background: rgba(28,28,28,.95); color: #fff; font: 13px Roboto, Arial, sans-serif; }`;
   (document.head || document.documentElement).append(css);
 
-  function toast(text) {
+  function toast(text, ms = 3500) {
     document.getElementById('vivi-canvas-toast')?.remove();
     const t = document.createElement('div');
     t.id = 'vivi-canvas-toast';
     t.textContent = text;
     document.body.append(t);
-    setTimeout(() => t.remove(), 3500);
+    setTimeout(() => t.remove(), ms);
   }
+  if (window.__viviPlus) window.__viviPlus.toast = toast;   // (content.js: a like Last.fm refused)
 
   const ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M10 9l5 3-5 3z"/></svg>';
   let btn = null, menu = null, menuSong = '';
