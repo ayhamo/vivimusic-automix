@@ -46,10 +46,10 @@ const visitorAnswer = () => ({ responseContext: { visitorData: 'V' + ++seq } });
 // a visitor id per client, kept, sent in the header and the body; no cookies
 {
   const p = page((e) => (e === 'visitor_id' ? visitorAnswer() : ok()));
-  const [vision2, vision3] = p.Y.CLIENTS;
-  await p.Y.player(vision2, 'aaa');
-  await p.Y.player(vision3, 'aaa');
-  await p.Y.player(vision2, 'bbb');
+  const [vision, androidVr] = p.Y.CLIENTS;
+  await p.Y.player(vision, 'aaa');
+  await p.Y.player(androidVr, 'aaa');
+  await p.Y.player(vision, 'bbb');
   const players = p.calls.filter((c) => c.endpoint === 'player');
   const ids = players.map((c) => c.headers['X-Goog-Visitor-Id']);
   check('each client asks with its own visitor id', ids[0] && ids[1] && ids[0] !== ids[1], ids);
@@ -59,7 +59,7 @@ const visitorAnswer = () => ({ responseContext: { visitorData: 'V' + ++seq } });
   check('the client name and version headers are sent', players[0].headers['X-YouTube-Client-Name'] === '101' && players[0].headers['X-YouTube-Client-Version'] === '1.02', players[0].headers);
   const c = players[0].body.context.client;
   check('visionOS as the app sends it', c.osVersion === '26.6.1' && /^com\.google\.visionosyoutube\/1\.02 \(RealityDevice14,1;/.test(c.userAgent) && c.id === undefined, c);
-  check('no visionOS 0.1', !p.Y.CLIENTS.some((x) => x.client.clientVersion === '0.1'));
+  check('the clients in order: visionOS 1.02, then Android VR', p.Y.CLIENTS.map((x) => x.name).join() === 'visionOS 1.02,Android VR', p.Y.CLIENTS.map((x) => x.name));
 }
 
 // a bot check on a visitor id over a minute old: a new one, asked once more

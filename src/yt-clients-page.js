@@ -2,7 +2,7 @@
  * YouTube's app clients, as the extension asks them for a song's plain stream URLs (MAIN world, before
  * crossfade-page.js and video-canvas-page.js, which use it as window.__viviYtClients).
  *
- * Follows Morphe's "Spoof video streams" (MorpheApp/morphe-patches, checked 2026-12-11 at c56421208:
+ * Follows Morphe's "Spoof video streams" (MorpheApp/morphe-patches, checked 2026-12-25 at bc520d4aa:
  * shared/spoof/ClientType.java, spoof/requests/StreamingDataRequest.java, innertube/VisitorIdRequester.java):
  *  - each client asks with a visitor id of its own, from YouTube's /visitor_id, kept 30 days. One visitor
  *    id across clients raises the bot score (Morphe issue #2283); the page's own one is never used, so the
@@ -12,27 +12,28 @@
  *    so it fails without asking again.
  *  - visionOS answers with streams marked pcm2=yes (an attestation test the real app answers on the
  *    device) stop after about a minute: another visitor id, at most 3 in all.
- *  - visionOS as the app sends it (visionOS 26.6.1, the visionosyoutube user agent), versions 1.02 and
- *    1.03; Android VR as Morphe's "Android VR Downgraded" (Pico 4, 1.64.34: plain stream URLs, no SABR),
- *    last, since signed out it may not play everything.
+ *  - visionOS 1.02 as the app sends it (visionOS 26.6.1, the visionosyoutube user agent); Morphe dropped
+ *    1.03 as no longer reliable (653aa6af3). Then Android VR as Morphe's "Android VR Downgraded" (Pico 4,
+ *    1.64.34: plain stream URLs, no SABR), last, since signed out it may not play everything.
  * Morphe's first client for YouTube Music, TV signed in, needs a JavaScript challenge solver and SABR,
  * which this extension does not have.
  */
 (() => {
   if (window.__viviYtClients) return;
-  const VISION = { id: 101, clientName: 'VISIONOS', deviceMake: 'Apple', osName: 'visionOS', osVersion: '26.6.1' };
-  const vision = (version, model) => ({
-    name: 'visionOS ' + version,
-    id: VISION.id,
-    client: { clientName: VISION.clientName, deviceMake: VISION.deviceMake, osName: VISION.osName, osVersion: VISION.osVersion, deviceModel: model, clientVersion: version,
-      userAgent: `com.google.visionosyoutube/${version} (${model}; U; CPU visionOS 26_6_1 like Mac OS X; en_US) gzip` },
-  });
   const CLIENTS = [
     // (visionOS URLs serve the whole file in one range: measured 2026-12-11 on 13 songs of 3.3-6.9 MB,
     // every one whole; where the page's fetch fails CORS after a redirect, the extension's relay gets it.
     // One request per song instead of one per 2 MB)
-    { ...vision('1.02', 'RealityDevice14,1'), range: Infinity },
-    { ...vision('1.03', 'RealityDevice17,1'), range: Infinity },
+    {
+      name: 'visionOS 1.02',
+      id: 101,
+      range: Infinity,
+      client: {
+        clientName: 'VISIONOS', clientVersion: '1.02', deviceMake: 'Apple', deviceModel: 'RealityDevice14,1',
+        osName: 'visionOS', osVersion: '26.6.1',
+        userAgent: 'com.google.visionosyoutube/1.02 (RealityDevice14,1; U; CPU visionOS 26_6_1 like Mac OS X; en_US) gzip',
+      },
+    },
     {
       name: 'Android VR',
       id: 28,
