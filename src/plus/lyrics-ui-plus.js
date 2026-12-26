@@ -389,7 +389,7 @@
 
   // ── lyrics.md §6: instrumental gaps. A mark sits before the line after each gap (and before the first line for an
   // intro): three dots that fill with the gap's progress while the position + 190 ms is inside it, appearing 300 ms
-  // in and fading over 200 ms, leaving over 800 ms (dots; Metrolist draws a ring). ──
+  // in and fading over 200 ms, leaving over 800 ms. ──
   const gapCss = document.createElement('style');
   gapCss.textContent = '.vivi-lyrics-gap{display:block;padding:6px 0;line-height:0;opacity:0;transform:scale(.85);transition:opacity .8s ease,transform .8s ease;pointer-events:none}'
     + '.vivi-lyrics-gap.vivi-lyrics-side-left{text-align:left}.vivi-lyrics-gap.vivi-lyrics-side-right{text-align:right}'
@@ -513,7 +513,7 @@
     });
   }
 
-  // lyrics.md §1.5 (Mornye a422ffd1): a frame reaches the screen about two refresh intervals after it is drawn, so
+  // lyrics.md §1.5, adapted from Mornye's lyricsDisplayLead (LGPL-3.0): a frame reaches the screen about two refresh intervals after it is drawn, so
   // playing lyrics are drawn that far ahead of the audio (8-40 ms), times the playback speed. Paused, seeking or
   // loading: the exact position. The refresh interval is measured from the lyrics tick's own frames (one per frame).
   let lastFrameAt = 0, frameMs = 1000 / 60;

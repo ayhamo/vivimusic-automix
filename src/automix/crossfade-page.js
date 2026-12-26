@@ -12,7 +12,7 @@
  *   3. Reports a little player state (video id, ad flag, repeat mode) and
  *      can press "next".
  *   4. For automix, downloads the whole current and next song through an app
- *      client (visionOS, with fallbacks, asked as Morphe does: yt-clients-page.js;
+ *      client (visionOS, with fallbacks, asked as yt-clients-page.js says;
  *      the web player only gets ~50 s ahead, often too late for the outro). The current song's
  *      outro is decoded from that copy, and both files go to automix for
  *      the analysis. It also reports which song the queue plays next
@@ -167,7 +167,7 @@
   // backoff; the file must decode before it counts. crossfade.js asks once
   // more later in the song if all of that failed, and the web player's own
   // buffer stays the last resort when automix asks for the outro.
-  // the clients, their visitor ids and the bot check: src/yt-clients-page.js (Morphe's way)
+  // the clients, their visitor ids and the bot check: src/yt-clients-page.js
   const YTC = window.__viviYtClients;
   const CLIENTS = YTC.CLIENTS;
   // id -> { id, state: loading|ready|failed, file, init, segs, why, done }:
@@ -194,7 +194,7 @@
       .sort((a, b) => (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0));
     // never YouTube's DRC ("Stable volume") variant while a plain one is there: the add-on copy's level
     // is measured against this file, and a compressed one would leave the add-on quieter (the phone,
-    // 2026-11-26: Morphe's "Disable DRC audio")
+    // 2026-11-26)
     const isDrc = (f) => f.isDrc === true || /(^|[;,])drc=1\b/.test(String(f.xtags || '')) || /drc/i.test(String(f.audioTrack?.id || ''));
     const plain = all.filter((f) => !isDrc(f));
     const audio = plain.length ? plain : all;
@@ -264,7 +264,7 @@
   }
 
   // One client: Opus then AAC. A refused URL gets a fresh one for the same file, with a new visitor id:
-  // three ids in all, as about one new id in four is refused too (measured by Prism).
+  // three ids in all, as about one new id in four is refused too.
   async function tryClient(id, c, wanted) {
     let formats = await resolveFormats(id, c), ids = 1;
     let lastErr = null;

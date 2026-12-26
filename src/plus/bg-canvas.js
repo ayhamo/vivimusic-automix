@@ -1,8 +1,10 @@
-// Vivimusic Web+: Spotify Canvas without a Spotify login, as on the phone (SpotifyCanvas.java,
-// Metrolist's DirectCanvasProvider): an anonymous web-player token (TOTP), the client token,
-// Spotify's search (pathfinder searchTopResultsList), Metrolist's match rules, and the canvas from
-// Spotify's own pathfinder `canvas` query (Metrolist 460a3168a; the public mirror now answers 402).
+// Vivimusic Web+: Spotify Canvas without a Spotify login, as on the phone
+// (SpotifyCanvas.java): an anonymous web-player token (TOTP), the client token,
+// Spotify's search (pathfinder searchTopResultsList), the match rules, and the canvas from
+// Spotify's own pathfinder `canvas` query (the public mirror now answers 402).
 // Only https scdn.co media is taken.
+// The search, the match rules and the canvas query are adapted from Metrolist's DirectCanvasProvider (GPL-3.0),
+// the token's code from spotlib, the library Metrolist uses for it.
 //
 // Loaded after spotify.js and background.js. It wraps upstream's spotifyCanvasForTrack (a global
 // function, called by background.js for VIVI_SPOTIFY_CANVAS), so upstream's file is unchanged:
@@ -18,7 +20,7 @@ const viviSpotifyCanvas = (() => {
   const CANVAS_HASH = '575138ab27cd5c1b3e54da54d0a7cc8d85485402de26340c2145f0f6bb5e7a9f';
   const APP_VERSION = '1.2.96.390.gd46a85db';
   const WEB_CLIENT_ID = 'd8a5ed958d274c2e8ee717e6a4b0971d';
-  // spotlib's Totp: the web player's secret (obfuscated), version 61, 30 s steps
+  // the web player's secret (obfuscated), version 61, 30 s steps
   const TOTP_SECRET = ',7/*F("rLJ2oxaKL^f+E1xvP@N';
   const TOTP_VERSION = 61;
   const TIMEOUT_MS = 8000;
@@ -29,7 +31,7 @@ const viviSpotifyCanvas = (() => {
   const misses = new Map();   // song key -> time of the miss (24 h, in memory)
 
   async function totp(nowMs) {
-    // the xor'd values joined as decimal digits (spotlib Totp.kt: joinToString), not as characters
+    // the xor'd values joined as decimal digits, not as characters
     let raw = '';
     for (let i = 0; i < TOTP_SECRET.length; i++) raw += String(TOTP_SECRET.charCodeAt(i) ^ (i % 33 + 9));
     const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(raw), { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']);
@@ -131,7 +133,7 @@ const viviSpotifyCanvas = (() => {
     throw new Error(`${operationName}: session expired`);
   }
 
-  // Metrolist's trustedMedia for Spotify: https on 443, no user info, a scdn.co host
+  // Spotify's own media: https on 443, no user info, a scdn.co host
   function trusted(url) {
     try {
       const u = new URL(url);
@@ -155,7 +157,7 @@ const viviSpotifyCanvas = (() => {
   }
   const same = (a, b) => a.size === b.size && [...a].every((w) => b.has(w));
 
-  // Metrolist's DirectCanvasProvider.matches: the artist (or the primary one) exactly, title words 75%,
+  // The match rules: the artist (or the primary one) exactly, title words 75%,
   // lengths (ms) within 10 s and album words 50%, each only when both sides know it
   function matches(title, artist, album, duration, foundTitle, foundArtist, foundAlbum, foundDuration, primary, foundPrimary) {
     const want = words(artist), got = words(foundArtist), wantP = words(primary), gotP = words(foundPrimary);
@@ -165,7 +167,7 @@ const viviSpotifyCanvas = (() => {
       && (!String(album || '').trim() || !String(foundAlbum || '').trim() || similarity(album, foundAlbum) >= 0.5);
   }
 
-  // the canvas URL in a pathfinder `canvas` answer, when trusted (Metrolist's spotifyTrackCanvas)
+  // the canvas URL in a pathfinder `canvas` answer, when trusted
   function canvasOf(answer) {
     const url = answer?.data?.trackUnion?.canvas?.url;
     return typeof url === 'string' && trusted(url) ? url : null;
@@ -176,7 +178,7 @@ const viviSpotifyCanvas = (() => {
     return canvasOf(await query('canvas', CANVAS_HASH, { trackUri: `spotify:track:${trackId}` }));
   }
 
-  // Metrolist's spotifyCanvas: the first matching track among the top 10 results that has a canvas
+  // the first matching track among the top 10 results that has a canvas
   async function canvasUrl(title, artist, album, durationMs) {
     const primary = artist.split(/\s*(?:,|&| x | X |\bfeat\.?|\bft\.?)\s*/)[0].trim();
     const search = await query('searchTopResultsList', SEARCH_HASH, {

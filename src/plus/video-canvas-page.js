@@ -1,11 +1,15 @@
 /* Vivimusic Web+ — video-canvas-page.js  (runs in the page's MAIN world)
  *
  * Canvas from the song's music video, ported from the phone app (VideoCanvas,
- * BestPart's pick, ClipJudge): a YT Music video search scored by Prism's
- * MusicVideoMatch rules finds the video, its "Most replayed" curve and the
+ * BestPart's pick, ClipJudge): a YT Music video search and
+ * the rules below find the video, its "Most replayed" curve and the
  * storyboard pick the part, only the DASH fragments of that part are fetched
  * (visionOS player URLs need no signature solving), and they are remuxed into a
  * small self-contained fragmented MP4 that loops muted over the art.
+ *
+ * Adapted from Prism (GPL-3.0, https://github.com/Yigder/Prism): the choice of the video with its word and
+ * label lists, the checks a video goes through, the best part, the videos and parts offered for one song,
+ * and the judging of the frames (still pictures, bars, the loop's window, cuts, flashes).
  *
  * Talks to the content script over window.postMessage on channel 'vivi-vcanvas':
  *   in : { op:'find', reqId, id, title, artist, album, durationSec, quality?, mode? }
@@ -42,7 +46,7 @@
   // ═════════════════════════════ finding the video (VideoCanvas.findVideo) ═════════════════════════════
 
   const VIDEOS = 'EgWKAQIQAWoMEA4QChADEAQQCRAF';
-  /** Never the song's video, whoever posted it (Prism's MusicVideoMatch). */
+  /** Never the song's video, whoever posted it. */
   const NEVER = ['lyric', 'lyrics', 'letra', 'letras', 'paroles', 'testo', 'traducida', 'traducción', 'sub español',
     'subtitulad', 'перевод', 'текст', 'karaoke', 'instrumental', 'reaction', 'tutorial', 'lesson', 'guitar', 'piano',
     'drum', 'bass', 'slowed', 'sped up', 'nightcore', '8d', 'fan made', 'fanmade', 'remix', 'highlights', 'edit audio',
@@ -143,7 +147,7 @@
   }
 
   /**
-   * The song's music video among search results [id, title, channel, durationSec] (Prism's MusicVideoMatch.pick):
+   * The song's music video among search results [id, title, channel, durationSec]:
    * the artist's (or their label's) upload within LOOSE_S of the song, not another take; else, for a song naming a
    * source in brackets ("SiriusXM Session"), that recording by whoever posted it, within TIGHT_S, naming the artist.
    * A studio song takes nobody else's upload. A length of 0 is unknown.
@@ -268,10 +272,10 @@
     return null;
   }
 
-  // ═════════════════════════════ one song's canvas (Prism's song menu, canvas.md §15) ═════════════════════════════
+  // ═════════════════════════════ one song's canvas (canvas.md §15) ═════════════════════════════
 
   /**
-   * The videos offered under Pick another video (§15 rule 5, Prism's musicVideoChoices and choices): the pairing first
+   * The videos offered under Pick another video (§15 rule 5): the pairing first
    * when the search found it, then the search's order, each once, at most 10; then none turned away.
    */
   function videoChoices(pairing, found, rejected, idOf = (x) => x) {
@@ -283,10 +287,10 @@
     return ordered.slice(0, 10).filter((x) => !away.has(idOf(x)));
   }
 
-  // ═════════════════════════════ the best part (Prism's BestParts, canvas.md §14) ═════════════════════════════
+  // ═════════════════════════════ the best part (canvas.md §14) ═════════════════════════════
 
   /**
-   * Pulls [targetMs] back to a natural start (Prism's BestPart.snap, §14 rule 2): the nearest lyric line from 4 s before
+   * Pulls [targetMs] back to a natural start (§14 rule 2): the nearest lyric line from 4 s before
    * to 1.5 s after (a line after counts 1.5 s farther), 250 ms before it; else the bar before it on a steady beat grid
    * (tempo { bpm, steady, firstBeatMs }); else a second before.
    */
@@ -306,13 +310,13 @@
     return Math.max(0, targetMs - 1000);
   }
 
-  /** Whether the Best part button is up (§14 rule 3, Prism's BestPartButton.shows). */
+  /** Whether the Best part button is up (§14 rule 3). */
   function bestPartShows(atMs, startMs, knownAtMs) {
     const until = Math.min(Math.max(30000, knownAtMs + 15000), 45000);
     return atMs < until && atMs < startMs - 3000;
   }
 
-  // ═════════════════════════════ the gate (Prism's ClipGate, ClipFinder.findOn; canvas.md §5 rules 7-11) ═════════════════════════════
+  // ═════════════════════════════ the gate (canvas.md §5 rules 7-11) ═════════════════════════════
 
   const GATE_WORDS = ['audio', 'karaoke', 'chords', 'performance', 'live', 'stage', 'cover', 'fancam', 'fan cam',
     'recording', 'jukebox', 'bgm', 'en vivo', 'ao vivo', 'en directo'].map(wordRe);
@@ -331,7 +335,7 @@
   }
 
   /**
-   * The video for a song, Prism's ClipFinder.findOn without the listener's picks: not a song -> none; the search's
+   * The video for a song: not a song -> none; the search's
    * video through the gate; refused for its title or type -> a second search, up to 2 of its videos; none passed ->
    * the first one as it is. net: { findVideo() -> v | null, otherVideos(notIds) -> [v], tryVideo(v, own) -> {ok} | {why} },
    * v = [id, title] (or an id). Answers { ok:true, ... } or { why, ... }, plus otherSearches.
@@ -361,7 +365,7 @@
   }
 
   /**
-   * The chorus from time-synced lyrics (Prism's BestPart.chorusMs, canvas.md §6 rule 11): the first line
+   * The chorus from time-synced lyrics (canvas.md §6 rule 11): the first line
    * of the most repeated lyric (from 5 s, not in the last 30 s), pulled back over up to 4 lines before it
    * that repeat nearly as often. lines: [{ timeMs | start, text }]; null when nothing repeats.
    */
@@ -386,8 +390,8 @@
   }
 
   /**
-   * Where the most replayed stretch begins, in seconds, or null when nothing stands out or the song is too short
-   * (Prism's BestPart.peakMs). [dur] is the song's length in seconds (0: the curve's own). Each moment of a ~9 s
+   * Where the most replayed stretch begins, in seconds, or null when nothing stands out or the song is too short.
+   * [dur] is the song's length in seconds (0: the curve's own). Each moment of a ~9 s
    * smoothed curve is measured against the median of the curve about 45 s either side (the opening left out); the
    * biggest rise, as a share over that trend, wins, pulled back to where the heat starts to rise.
    */
@@ -431,7 +435,7 @@
     return jump * seg / 1000;
   }
 
-  /** A video with no preview frames: its middle WINDOW_MS (Prism's FrameJudge.noFrames), [startMs, endMs]. */
+  /** A video with no preview frames: its middle WINDOW_MS, [startMs, endMs]. */
   function noFrames(lengthMs) {
     const w = Math.min(WINDOW_MS, lengthMs);
     const start = Math.max(0, Math.trunc((lengthMs - w) / 2));
@@ -441,10 +445,10 @@
   // ═════════════════════════════ frame judging (ClipJudge) ═════════════════════════════
 
   const W = 32, H = 18;
-  // Prism's BestPart: no part in the first 5 s (or 2 segments) or the last 30 s, none in a song under 60 s
+  // no part in the first 5 s (or 2 segments) or the last 30 s, none in a song under 60 s
   const PART_HEAD_MS = 5000, PART_TAIL_MS = 30000, MIN_SONG_MS = 60000, MIN_SEGMENTS = 10;
   const MIN_RISE = 0.08, MIN_LIFT = 0.03, TREND_HALF_MS = 45000, TREND_FLOOR = 0.05;
-  /** Fewer preview frames than this can't tell a still from a moving video (Prism's ClipFinder). */
+  /** Fewer preview frames than this can't tell a still from a moving video. */
   const MIN_FRAMES = 8;
   const WINDOW_MS = 8000, HEAD_MS = 12000, TAIL_MS = 15000, MIN_LOOP_MS = 5000, MAX_LOOP_MS = 9000;
   const BLACK = 24, LIT = 48;
@@ -578,7 +582,7 @@
   const better = (w, than) => than == null || w[2] > than[2] || (w[2] === than[2] && w[0] < than[0]);
 
   /**
-   * The loop's window (Prism's FrameJudge.choose): the best near the "Most replayed" peak (one in the first
+   * The loop's window: the best near the "Most replayed" peak (one in the first
    * HEAD_MS is the intro: ignored), else near the chorus, else in the middle third, each only from windows
    * scoring above 0 and at least GOOD_ENOUGH of the best; else the best anywhere, even at 0. Null without windows.
    * [peakMs] and [chorusMs]: -1 or null when unknown.
@@ -594,13 +598,13 @@
     let w = null;
     if (peakMs != null && peakMs >= HEAD_MS) w = pick((x) => x[0] >= peakMs - PEAK_BEFORE_MS && x[0] <= peakMs + PEAK_AFTER_MS);
     if (!w && chorusMs != null && chorusMs >= 0) w = pick((x) => Math.abs(x[0] - chorusMs) <= CHORUS_NEAR_MS);
-    // a third as Prism's Long division gives it
+    // a third, rounded down
     if (!w) w = pick((x) => x[0] >= Math.trunc(lengthMs / 3) && x[0] <= Math.trunc(lengthMs * 2 / 3));
     if (!w) for (const x of wins) if (better(x, w)) w = x;
     return w;
   }
 
-  /** Other good parts' starts (Prism's FrameJudge.runnersUp): scoring windows, best first, APART_MS from the chosen and each other. */
+  /** Other good parts' starts: scoring windows, best first, APART_MS from the chosen and each other. */
   function runnersUp(wins, chosenMs) {
     const taken = [chosenMs], out = [];
     for (const w of wins.filter((x) => x[2] > 0).sort((x, y) => (better(x, y) ? -1 : better(y, x) ? 1 : 0))) {
@@ -612,7 +616,7 @@
   }
 
   /**
-   * Prism's FrameJudge.judge on storyboard frames: null for a still upload (also when every window is left out),
+   * The verdict on storyboard frames: null for a still upload (also when every window is left out),
    * else the window { startMs, endMs, score }, the crop and bars, and every window (for another part later).
    */
   function judge(frames, intervalMs, lengthMs, peakMs, chorusMs) {
@@ -634,8 +638,8 @@
 
   /**
    * Where the square crop sits across the picture inside the bars (0 left, 0.5 centred, 1 right):
-   * the band of CROP_SHARE of its width (what a full-height upright crop of 16:9 keeps, as Prism's
-   * FrameJudge) that holds the most detail and movement, when it clearly leads the centre.
+   * the band of CROP_SHARE of its width (what a full-height upright crop of 16:9
+   * keeps) that holds the most detail and movement, when it clearly leads the centre.
    */
   function cropX(frames, b) {
     const a = area(b);
@@ -742,7 +746,7 @@
 
   // ═════════════════════════════ storyboard (VideoCanvas.board) ═════════════════════════════
 
-  /** Prism's Storyboard on the largest level: tile size, count, layout, interval and each sheet's URL. */
+  /** The storyboard's largest level: tile size, count, layout, interval and each sheet's URL. */
   function storyboardPlan(spec, lengthMs) {
     if (!spec) return null;
     const parts = String(spec).split('|');
@@ -1144,8 +1148,8 @@
 
 
   /**
-   * The video's player answer as YouTube's visionOS app (stream URLs need no signature solving), as Prism asks it;
-   * the clients, their visitor ids and the bot check as src/yt-clients-page.js (Morphe's way). When no client
+   * The video's player answer as YouTube's visionOS app (stream URLs need no signature solving);
+   * the clients, their visitor ids and the bot check as src/yt-clients-page.js. When no client
    * plays it: an answer with only the status, for the log.
    */
   let answered = null;   // the client that answered last
@@ -1169,7 +1173,7 @@
 
   /**
    * [videoId, title] of the song's music video, or null. Signed out, YouTube no longer pairs songs with their
-   * videos in `next`, so it is found as Prism does: a video search, and the result pick() takes (the song's title,
+   * videos in `next`, so it is found by a video search, and the result pick() takes (the song's title,
    * posted by the artist or their label within 150 s of the song, or the very session the song names).
    */
   async function findVideo(title, artist, durationSec, not = []) {
@@ -1242,7 +1246,7 @@
     return out;
   }
 
-  /** The storyboard's preview frames as grids (Prism's Storyboard, largest level, sheets up to 2 MB). */
+  /** The storyboard's preview frames as grids (largest level, sheets up to 2 MB). */
   async function board(player, lengthMs) {
     const r = player.storyboards && player.storyboards.playerStoryboardSpecRenderer;
     const plan = storyboardPlan(r && r.spec, lengthMs);
@@ -1287,7 +1291,7 @@
     return { u, init, picked, fetched: head.length + body.length };
   }
 
-  /** Real frames of the picked samples as grids, times in ms from the key frame (Prism's ClipDecode). */
+  /** Real frames of the picked samples as grids, times in ms from the key frame. */
   async function decodeFrames(init, u, picked) {
     if (typeof VideoDecoder === 'undefined' || !init.avcC) return null;
     const c = init.avcC;
@@ -1382,7 +1386,7 @@
   }
 
   /**
-   * One video through the gate (§5 rule 8, Prism's tryVideo): official type, title, playable, a stream, then the
+   * One video through the gate (§5 rule 8): official type, title, playable, a stream, then the
    * storyboard's first look (a still upload is refused). [own]: the song's own video with no better one found, so
    * its type and title are not held against it (rule 11). { ok:true, ... } or { why, text, none }.
    */
@@ -1411,10 +1415,10 @@
     const peak = heat == null ? null : partStart(heat, dur);
     let b = [0, 0, 0, 0], crop = 0.5, wins = null, judged = false;
     let length = Math.round(dur * 1000);
-    // no preview frames: the middle of the video, the curve unused (Prism's FrameJudge.noFrames)
+    // no preview frames: the middle of the video, the curve unused
     let start = noFrames(length)[0] / 1000;
     let why = 'no preview frames: the middle';
-    // Prism's first look: the storyboard (bars, a still upload, the best window near the peak, the crop)
+    // the first look: the storyboard (bars, a still upload, the best window near the peak, the crop)
     try {
       const sb = await board(player, length);
       if (sb && sb.frames.length >= MIN_FRAMES) {
@@ -1465,14 +1469,14 @@
     start = Math.max(0, Math.min(start, dur - CLIP_SEC));
     log(video[0], `'${video[1]}'`, f.height + 'p itag ' + f.itag + ', part at', f1(start), 's of', Math.trunc(dur), 's (' + why + '), found in', Math.round(performance.now() - t0), 'ms');
 
-    // Prism's second look, on real frames (a small copy of the same seconds): end on a cut, no flashing
+    // the second look, on real frames (a small copy of the same seconds): end on a cut, no flashing
     const low = pickFormat(sd, 240);
     let end = start + CLIP_SEC, flashing = null;   // ms
     if (low) {
       for (let attempt = 0; attempt < 2; attempt++) {
         const e = await refine(low, start);
         if (e > 0) { end = e; break; }
-        // another part of the same video, once (Prism's ClipRepository: the first runner-up)
+        // another part of the same video, once (the first runner-up)
         const next = wins == null ? null : runnersUp(wins, Math.round(start * 1000))[0];
         if (e === 0 || attempt === 1 || next == null) {
           if (e < 0) {
@@ -1507,7 +1511,7 @@
   }
 
   // YouTube serves some visitor ids only a file's first 1 MB: again with a new one, as the songs' download does.
-  // Three ids in all: about one new id in four is refused too (measured by Prism)
+  // Three ids in all: about one new id in four is refused too
   async function clipOrAgain(song) {
     for (let ids = 1; ; ids++) {
       answered = null;

@@ -17,7 +17,7 @@ const a = await c.totp(t);
 ok(/^\d{6}$/.test(a), 'totp six digits');
 ok(a === await c.totp(t - t % 30000 + 29999), 'totp same step');
 const secret = ',7/*F("rLJ2oxaKL^f+E1xvP@N';
-// the xor'd values joined as decimal digits, as spotlib Totp.kt (Spotify refuses the characters: HTTP 400)
+// the xor'd values joined as decimal digits (Spotify refuses the characters: HTTP 400)
 const key = Buffer.from([...secret].map((ch, i) => ch.charCodeAt(0) ^ (i % 33 + 9)).join(''), 'utf8');
 const msg = Buffer.alloc(8); msg.writeBigUInt64BE(BigInt(Math.floor(t / 30000)));
 const d = createHmac('sha1', key).update(msg).digest(); const o = d[19] & 15;

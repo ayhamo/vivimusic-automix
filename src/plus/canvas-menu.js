@@ -1,8 +1,9 @@
-// Vivimusic Web+: one song's canvas (spec/canvas/canvas.md §15, Prism's song menu): a small Canvas button on the
+// Vivimusic Web+: one song's canvas (spec/canvas/canvas.md §15): a small Canvas button on the
 // player page's art opens the song's rows: the Canvas, Spotify canvas and Animated cover switches, Pick another
 // part, Pick another video, Use, Not this video and Reset this song's canvas. YT Music's own song menu isn't ours, so the rows live here.
 // The choices are kept per song by src/plus/video-canvas.js (window.__viviCanvasSongs, storage.local
 // viviCanvasChoices); content.js's hook VP.reCheckCanvas shows a change at once.
+// The rows and their names are adapted from Prism (GPL-3.0).
 'use strict';
 
 (() => {

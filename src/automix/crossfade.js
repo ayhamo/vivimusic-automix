@@ -977,7 +977,7 @@
     else if (live?.mix && e.target.closest?.(PREV_BUTTONS)) skipDuringMix(e, 'prev');
   }, true);
 
-  // A key held down (idea from Prism): its first press ended the mix or asked for the skip, and the repeats would then
+  // A key held down: its first press ended the mix or asked for the skip, and the repeats would then
   // reach YouTube Music as presses of their own (the player starts again, the next song is skipped too).
   // (on window: YouTube Music takes Space on the document before a listener of ours there would get it)
   let takenKey = null;   // the key whose press we took, until the next fresh press

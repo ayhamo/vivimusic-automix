@@ -731,7 +731,8 @@ getSecretDict = async function getSecretDict() {
 
   // Upstream's search and scoring, with our own order per hit: its inline motion art is
   // taken before its album id is looked at, so a hit that names no album still counts.
-  // opts (canvas.md §3 rules 10-11, from Morphe 2.6.0's AppleMusicCatalog, 2026-12-15):
+  // opts (canvas.md §3 rules 10-11, with the order of the searches below adapted from Morphe's
+  // AppleMusicCatalog, GPL-3.0):
   //  - lengthSec: a hit whose durationInMillis is more than 5 s off the playing song's length is
   //    skipped (a live take, remix or edit of the same title); an unknown length never rejects;
   //  - albumInTerm: false leaves the album out of the search term (it still scores);
@@ -845,7 +846,7 @@ getSecretDict = async function getSecretDict() {
 
     let result = null;
     try {
-      // Morphe 2.6.0's order: the device's storefront, then us; in each, the term with the album
+      // the device's storefront, then us; in each, the term with the album
       // first, then once without it (the album in the term can push the right song out of the top
       // 10). Up to 4 searches on a miss; an album is read once per storefront (its motion art is
       // per storefront).
@@ -873,7 +874,7 @@ getSecretDict = async function getSecretDict() {
     return result;
   };
   // ── Apple artist image and video for the artist page's header (canvas.md §13 rule 8) ──
-  // Metrolist's fetchArtistArtwork (AnimatedArtworkService.kt:270-341, 736-785, 977-1050): the
+  // Adapted from Metrolist's fetchArtistArtwork (AnimatedArtworkService, GPL-3.0): the
   // artist id by an exact name match on iTunes (two or more exact matches: none), then the artist
   // from Apple's catalog: its artwork as the image, its motion video (wide 16:9, then fullscreen
   // 16:9, then square) at the quality asked. Hits 30 days, misses (and a video asked but none)

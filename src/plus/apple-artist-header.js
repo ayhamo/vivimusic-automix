@@ -1,5 +1,5 @@
 // Vivimusic Web+: Apple Music's artist image and artist video in YT Music's artist page header
-// (spec/canvas/canvas.md §13 rule 8; Metrolist's ArtistViewModel + fetchArtistArtwork). Off by
+// (spec/canvas/canvas.md §13 rule 8). Off by
 // default: two switches (images; videos follow images until set) and the video quality. The
 // lookup is the background's (VIVI_APPLE_ARTIST_HEADER in src/plus/bg-plus.js); the video plays
 // muted in upstream's Apple player page (src/apple-canvas-player.html, hls.js), over the image.

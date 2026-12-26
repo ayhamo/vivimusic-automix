@@ -1,4 +1,4 @@
-// Tests for src/yt-clients-page.js: the app clients as Morphe asks them (a visitor id per client, a new one
+// Tests for src/yt-clients-page.js: how the app clients are asked (a visitor id per client, a new one
 // after a bot check or an attestation answer, the headers), against a fake YouTube.
 //
 //   node scripts/yt_clients_tests.mjs        (exit 1 on a failure)
@@ -66,7 +66,7 @@ const visitorAnswer = () => ({ responseContext: { visitorData: 'V' + ++seq } });
   check('visionOS as the app sends it', c.osVersion === '26.6.1' && /^com\.google\.visionosyoutube\/1\.02 \(RealityDevice14,1;/.test(c.userAgent) && c.id === undefined, c);
   check('the clients in order: visionOS 1.02, visionOS 0.1', p.Y.CLIENTS.map((x) => x.name).join() === 'visionOS 1.02,visionOS 0.1', p.Y.CLIENTS.map((x) => x.name));
   const w = p.Y.CLIENTS[1].client;
-  check('visionOS 0.1 as Metrolist sends it', w.osName === 'VISION_OS' && w.osVersion === '1.3' && w.platform === 'MOBILE' && w.deviceModel === 'RealityDevice14,1' && /Version\/17\.5 Safari/.test(w.userAgent), w);
+  check('visionOS 0.1 with all its values', w.osName === 'VISION_OS' && w.osVersion === '1.3' && w.platform === 'MOBILE' && w.deviceModel === 'RealityDevice14,1' && /Version\/17\.5 Safari/.test(w.userAgent), w);
 }
 
 // a bot check on a visitor id over a minute old: a new one, asked once more

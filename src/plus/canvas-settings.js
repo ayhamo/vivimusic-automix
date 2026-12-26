@@ -10,6 +10,9 @@
  *                          within the cap (ties: higher bandwidth), else the fewest pixels
  *   capOf(quality)         '360' | '720' | '1080' | 'original' -> 360 | 720 | 1080 | null
  *
+ * Adapted: parseOrder, parseEnabled, storeEnabled and pickVariant from Metrolist (GPL-3.0), songMenu
+ * and pickPart from Prism (GPL-3.0).
+ *
  * Storage keys (chrome.storage.local) with their defaults: KEYS.
  * globalThis.__viviCanvasSettings
  */
@@ -64,7 +67,7 @@
   // ── one song's canvas (canvas.md §15): pure, for src/plus/canvas-menu.js ──
 
   /**
-   * Which of the music video's rows the song's menu shows (canvas.md §15 rules 1, 3, 5, 8, Prism's CanvasControls). s: { canvasOn,
+   * Which of the music video's rows the song's menu shows (canvas.md §15 rules 1, 3, 5, 8). s: { canvasOn,
    * useVideos, isSong, hasLoop, loopOff, loopShows }.
    */
   function songMenu(s) {
@@ -78,7 +81,7 @@
     return !!c && Object.values(c).some((v) => v != null && v !== false && !(Array.isArray(v) && !v.length));
   }
 
-  /** A part picked (§15 rule 4, Prism's ClipRepository.pickPart): it plays, and the part it was takes its place among the others. */
+  /** A part picked (§15 rule 4): it plays, and the part it was takes its place among the others. */
   function pickPart(startMs, others, pickMs) {
     const list = Array.isArray(others) ? others : [];
     if (pickMs === startMs) return { startMs, others: list.slice() };

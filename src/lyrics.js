@@ -376,7 +376,7 @@
           const chunk = src.slice(last, t.index);
           const at = parseTimeToMs(t[1]);
           if (curT !== null && chunk !== '') segs.push({ text: chunk, start: curT, end: at, bg });
-          // text before the first word tag starts at the line tag, never after that tag's word (Metrolist 0bc6ec068)
+          // text before the first word tag starts at the line tag, never after that tag's word
           else if (curT === null && chunk.trim() !== '') segs.push({ text: chunk, start: Math.min(lineStart, at), end: at, bg });
           curT = at;
           last = t.index + t[0].length;

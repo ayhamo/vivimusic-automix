@@ -350,7 +350,7 @@
   }
 
   /**
-   * A TTML line's singer (lyrics.md §5.1, Metrolist's BetterLyricsProvider): ttm:agent on the <p>, else inherited from
+   * A TTML line's singer (lyrics.md §5.1): ttm:agent on the <p>, else inherited from
    * its <div>; its type from head/metadata ttm:agent (person, group, other). {} when the line names none.
    */
   function agentOf(p, doc) {

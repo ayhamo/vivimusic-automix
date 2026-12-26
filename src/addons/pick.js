@@ -21,7 +21,7 @@
   const MAX_OPEN = 3;             // rows opened (stream asked, probed, fitted)
   const PREFER_SEC = 3;           // rows this close in length go first
   const DOWNLOAD_SLACK_SEC = 2;
-  const PREVIEW_MAX_SEC = 35, PREVIEW_SONG_SEC = 45;   // (Mornye) a clip this short of a longer song is a preview
+  const PREVIEW_MAX_SEC = 35, PREVIEW_SONG_SEC = 45;   // a clip this short of a longer song is a preview
 
   const text = (v) => (v == null ? '' : String(v));
   const num = (v) => { const n = typeof v === 'number' ? v : parseFloat(v); return Number.isFinite(n) ? n : null; };
@@ -68,14 +68,14 @@
     const slack = forDownload ? DOWNLOAD_SLACK_SEC : Math.min(10, Math.max(0, slackSec));
     const song = num(target?.durationSec) > 0 ? num(target.durationSec) : null;   // 0: unknown
     const rows = (Array.isArray(raws) ? raws : []).slice(0, MAX_ROWS).map(rowOf).filter((r) => r.id && r.title);
-    // Atmos (another mix than YouTube's) and previews (Mornye: a clip this short of a longer song) first
+    // Atmos (another mix than YouTube's) and previews (a clip this short of a longer song) first
     const preview = (r) => r.durationSec != null && song != null && r.durationSec <= PREVIEW_MAX_SEC && song > PREVIEW_SONG_SEC;
     const usable = rows.filter((r) => {
       const why = r.atmos ? 'atmos' : preview(r) ? 'preview' : null;
       if (why) refused.push({ id: r.id, why });
       return !why;
     });
-    // ISRC first (ours, from Mornye): an equal ISRC is the same recording, whatever the titles say
+    // ISRC first: an equal ISRC is the same recording, whatever the titles say
     const want = isrcOf(target?.isrc);
     const byIsrc = want ? usable.filter((r) => r.isrc === want) : [];
     const matched = M.ranked(usable.filter((r) => !byIsrc.includes(r)), song == null ? { ...target, durationSec: null } : target);

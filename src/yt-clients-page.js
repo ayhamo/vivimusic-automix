@@ -2,25 +2,23 @@
  * YouTube's app clients, as the extension asks them for a song's plain stream URLs (MAIN world, before
  * crossfade-page.js and video-canvas-page.js, which use it as window.__viviYtClients).
  *
- * Follows Morphe's "Spoof video streams" (MorpheApp/morphe-patches, checked 2026-12-25 at bc520d4aa:
- * shared/spoof/ClientType.java, spoof/requests/StreamingDataRequest.java, innertube/VisitorIdRequester.java):
+ * How they are asked (a visitor id per client, when it is replaced, what a request holds) is adapted from
+ * Morphe's "Spoof video streams" (github.com/MorpheApp/morphe-patches, GPL-3.0):
  *  - each client asks with a visitor id of its own, from YouTube's /visitor_id, kept 30 days. One visitor
- *    id across clients raises the bot score (Morphe issue #2283); the page's own one is never used, so the
+ *    id across clients raises the bot score; the page's own one is never used, so the
  *    listener's web session is not tied to these requests.
  *  - a "Sign in to confirm you're not a bot" answer to a visitor id at least 60 s old throws that id away
  *    and asks once more with a new one; a newer one asked the same means the network is asked, not the id,
  *    so it fails without asking again.
  *  - visionOS answers with streams marked pcm2=yes (an attestation test the real app answers on the
  *    device) stop after about a minute: another visitor id, at most 3 in all.
- *  - visionOS 1.02 as the app sends it (visionOS 26.6.1, the visionosyoutube user agent); Morphe dropped
- *    1.03 as no longer reliable (653aa6af3). Then visionOS 0.1 with the values Metrolist 14.2.1 sends
- *    (Morphe used it before 1.02), so the songs and the music-video canvas have a second one. Morphe's Android
+ *  - visionOS 1.02 as the app sends it (visionOS 26.6.1, the visionosyoutube user agent); 1.03 is no
+ *    longer reliable. Then visionOS 0.1, so the songs and the music-video canvas have a second one. Android
  *    VR isn't asked: every visitor id gets only a file's first 1 MB there (0 of 24 whole, 2026-12-26).
- *  - some visitor ids only ever get HTTP 400 or an empty answer (Metrolist: 2 of 48): the id is dropped and
+ *  - some visitor ids only ever get HTTP 400 or an empty answer: the id is dropped and
  *    the song asked once more with a new one, then the next client's turn comes. A new id answered the same
  *    says it isn't the id: that client gets no other one for 10 minutes. Nor does a live or SABR-only song.
- * Morphe's first client for YouTube Music, TV signed in, needs a JavaScript challenge solver and SABR,
- * which this extension does not have.
+ * TV signed in isn't asked: it needs a JavaScript challenge solver and SABR, which this extension does not have.
  */
 (() => {
   if (window.__viviYtClients) return;
@@ -48,7 +46,7 @@
     },
   ];
 
-  // ── a visitor id per client (Morphe's VisitorIdRequester) ──
+  // ── a visitor id per client ──
   const KEY = 'vivi-client-visitors', DAY = 864e5, KEEP_MS = 30 * DAY, MIN_AGE_TO_REPLACE_MS = 60e3;
   // (null when storage can't be read: the ids in memory then stand, so one client's id doesn't wipe the others')
   let memOnly = false;   // a save failed: what storage still holds is old, a dropped id among it
@@ -119,7 +117,7 @@
     delete ids[k]; save(ids);
     return true;
   }
-  // a new visitor id the answer hands out for this client (Morphe: updateVisitorIdIfNeed)
+  // a new visitor id the answer hands out for this client
   function adopt(c, j, asked) {
     const id = visitorOf(j?.responseContext?.visitorData);
     if (id && id !== asked) { ids = { ...fresh(), [keyOf(c)]: { id, at: Date.now() } }; save(ids); }

@@ -237,7 +237,7 @@
   // ── Per-track/per-provider offset "database" (chrome.storage.local) ──
   // Keyed by artist+song+provider so a re-fetch from a different, better-
   // timed provider doesn't inherit a correction that no longer applies.
-  // vivi+ (idea from Prism): a name with letters of another script keeps them. a-z alone made every such name of the
+  // vivi+: a name with letters of another script keeps them. a-z alone made every such name of the
   // same length one key. Latin names keep the key they have, so what is saved for them stays.
   function songDbKey(raw) {
     const latinOnly = !/(?![\p{Script=Latin}\p{Script=Common}])\p{L}/u.test(raw);

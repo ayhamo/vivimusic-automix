@@ -22,7 +22,7 @@ const ISRC_RE = /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/;
 const isrcCache = new Map(); // key -> { value: string[], expiresAtMs }
 const ISRC_CACHE_TTL_MS = 1000 * 60 * 60 * 6;
 
-// vivi+ (idea from Prism): the letters and digits of every script count; a-z alone left "" of 夜に駆ける, and any two
+// vivi+: the letters and digits of every script count; a-z alone left "" of 夜に駆ける, and any two
 // such titles were the same song. NFC puts back together what NFKD takes apart (が, 한). A name without any
 // letter outside brackets ("!!!", "(…)") stands as written.
 function lrcredNorm(s) {

@@ -25,7 +25,7 @@
   const PREFIX = 'https://vivi-addon-cache.invalid/';
   const urlOf = (key) => PREFIX + encodeURIComponent(key);
 
-  // §8.1.6: an HLS playlist or a DASH manifest is never kept and never served (Laya 33a710d1: a manifest read
+  // §8.1.6: an HLS playlist or a DASH manifest is never kept and never served (a manifest read
   // through the audio cache came back as another copy's audio). By its type or its first bytes: the MPD tag
   // in any case, after a BOM, an XML header, comments or a doctype. bg-addons' FETCH asks it too.
   const MANIFEST_MIME = /mpegurl|dash\+xml/i;

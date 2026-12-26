@@ -1,15 +1,16 @@
 // Vivimusic Web+: the lyrics rules (spec/lyrics/lyrics.md) as pure functions, for the lyrics panel
 // (src/plus/lyrics-ui-plus.js) and scripts/lyrics_cases_tests.mjs. Times in ms.
+// activeLines, sides, gaps and the reading of an LRC file's offset are adapted from Metrolist (GPL-3.0).
 'use strict';
 
 (() => {
-  /** §2.1: lines change this far ahead of the voice (Metrolist's DEFAULT_SUGGESTED_LINE_OFFSET_MS, 500 + 160). */
+  /** §2.1: lines change this far ahead of the voice (500 + 160). */
   const LEAD_MS = 660;
   /** §2.2: overlaps shorter than this are timing noise, not two voices (LINE_OVERLAP_MIN_MS). */
   const OVERLAP_MIN_MS = 250;
 
   /**
-   * The lines active at [pos] (§2.1-2.2, Metrolist's LyricsSyncEngine.updateByLookAhead read without its memory):
+   * The lines active at [pos] (§2.1-2.2):
    * a line is active from position + lead reaching its start; it ends at its end, or when the next line is active by
    * the same rule. A line starting while another is still active (a duet) uses the shorter overlap lead,
    * max(250, lead - 150) word-synced or max(250, lead - 250) line-synced, and both are active. An overlap under 250 is
@@ -55,7 +56,7 @@
   }
 
   /**
-   * The sides of a duet (§5.2, Metrolist's assignLineAlignments, the view's alignment centre): ids per line (null: no
+   * The sides of a duet (§5.2): ids per line (null: no
    * singer), types { id: 'person' | 'group' | 'other' } (else from the id: v1000 / g… a group, v2000 / o… other),
    * respect: the sides setting. Answers 'left' | 'right' | 'center' per line.
    */
@@ -86,11 +87,11 @@
   const GAP_MIN_MS = 7000, GAP_AHEAD_MS = 190;
 
   /**
-   * The instrumental gaps (§6.1, Metrolist's buildLyricsListItems): an intro from 0 to the first line - 800 when that
+   * The instrumental gaps (§6.1): an intro from 0 to the first line - 800 when that
    * line starts at 7000 or later; between lines, from the latest end so far + 310 to the next start - 800, when they
    * are 7000 or more apart. lines: [{ start, end }] in order. Answers [[start, end], ...] with each gap's line index
    * after it ([start, end, before]). A line with timed words starts at its first word when that is earlier than
-   * its tag (Metrolist 5f58b4081, timelineStartMs: words with end > start).
+   * its tag (words with end > start).
    */
   const lineStart = (l) => {
     const w = Array.isArray(l.words) ? l.words.filter((x) => x.end > x.start).map((x) => x.start) : [];
@@ -110,7 +111,7 @@
   }
 
   /**
-   * An LRC file's own [offset:+/-N] (§3.5, Metrolist LrcTiming.kt): the last such tag on a line of its own, in ms,
+   * An LRC file's own [offset:+/-N] (§3.5): the last such tag on a line of its own, in ms,
    * taken from every line and word time, none below 0 (the LRC standard: a positive offset shows the lyrics earlier).
    * A leading BOM doesn't hide a first-line tag.
    * result: a parsed { mode, lines } (lines [{ start, end, words? }]); answers it shifted, or as it was.
@@ -124,7 +125,7 @@
   function withLrcOffset(result, text) {
     const off = lrcOffsetMs(text);
     if (!off || !result || !Array.isArray(result.lines)) return result;
-    // lyrics.md §3.5: the LRC standard, a positive offset shows the lyrics earlier (Metrolist adds it instead)
+    // lyrics.md §3.5: the LRC standard, a positive offset shows the lyrics earlier
     const t = (x) => (Number.isFinite(x) ? Math.max(0, x - off) : x);
     const span = (o) => ({ ...o, start: t(o.start), end: t(o.end) });
     return {
@@ -142,7 +143,7 @@
    * is one that only says the song has no singing.
    */
   const isSung = (l) => /[\p{L}\p{N}]/u.test(String(l?.text ?? '') + (Array.isArray(l?.words) ? l.words.map((w) => w.text).join('') : ''));
-  // KuGou's and QQ Music's text for a song without singing: "Pure music, please enjoy" (idea from Prism)
+  // KuGou's and QQ Music's text for a song without singing: "Pure music, please enjoy"
   const NO_SINGING = /^[(（[【]?(?:[此本该該]歌曲[为為])?(?:[没沒]有填[词詞]的)?(?:[纯純]音[乐樂])[\s,，、。.]*[请請][您你]?欣[赏賞][\s。.!！~～]*[)）\]】]?$/;
   const lineText = (l) => String(l?.text || (Array.isArray(l?.words) ? l.words.map((w) => w.text).join('') : '')).trim();
   // (alone, or after credits like "作曲：…" and at most two other lines: the title, the artist)

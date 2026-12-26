@@ -886,7 +886,7 @@ async function spotifyListLikedTracks() {
       console.info('[Vivi Spotify] fetchLibraryTracks raw response (first 4000 chars):', JSON.stringify(root).slice(0, 4000));
     }
     for (const t of batch) { if (t?.spotifyId && !seen.has(t.spotifyId)) { seen.add(t.spotifyId); out.push(t); } }
-    // vivi+ (idea from Prism): on by the rows that came, to the total or an empty page. A page may be short, or hold
+    // vivi+: on by the rows that came, to the total or an empty page. A page may be short, or hold
     // only episodes, local files or songs already seen, and more songs come after it.
     const page = findGqlPage(root);
     const total = page ? page.totalCount : deepFindTotalCount(root);

@@ -155,7 +155,7 @@
   let queue = [];
   let running = false;
 
-  // Songs over 15 minutes aren't analysed (Laya 1a1f324b's 8, raised 2026-12-01 for extended versions;
+  // Songs over 15 minutes aren't analysed (raised from 8 on 2026-12-01 for extended versions;
   // versions.md "Analysis length"): "too long", a status of its own (not a failure, never retried); they
   // mix as songs without an analysis do. (The whole file is decoded: an hour-long set is about 1 GB.)
   const ANALYSIS_MAX_SEC = 900;
@@ -1797,8 +1797,7 @@
     return { ...a, durationSec: Math.max(end, a.durationSec - 20) };
   }
 
-  // Where a filter mix, an echo out or a ladder move leaves (versions.md "The exit search";
-  // compare Prism SongShape.outroStartMs): candidates over
+  // Where a filter mix, an echo out or a ladder move leaves (versions.md "The exit search"): candidates over
   // the playing song's last min(60 s, 40%), each a mix-out on its end grid, scored;
   // null when none fits (the natural point then).
   const ANCHOR_SEARCH_SEC = 60, ANCHOR_SEARCH_SHARE = 0.4, ANCHOR_SIDE_SEC = 2, ANCHOR_STEP_SEC = 0.5;
@@ -1894,7 +1893,7 @@
       const end = nearestDownbeat(p.t), stab = Math.max(steady(p.t - ANCHOR_SIDE_SEC), steady(p.t));
       cands.push({ kind: 'change', sec: end, end, conf: clamp(p.n * 0.65 + grid * 0.2 + stab * 0.15, 0, 1), stab });
     }
-    // the outro (Prism's finding): energy over 3 s under 0.6 of the body's median to the end, 6 s or
+    // the outro: energy over 3 s under 0.6 of the body's median to the end, 6 s or
     // more; the blend ENDS on the phrase that opens it (else the first beat in it), so the next song
     // is in by the time the playing one drops. Its music doesn't count as cut.
     const secs = [];
@@ -2154,7 +2153,7 @@
       ?? echoOut(cur, next, fromGrid, toGrid, lo, `${why}: an echo out (the song sings to its end)`, V2_LAST_REACH_SEC);
     return e ?? handoff(cur, next, earliest, `${why}, and no echo out fits`);
   }
-  // Echo out (Prism MixMoves ECHO_OUT; editor.md §5): the beat before the catch (a bar line,
+  // Echo out (editor.md §5): the beat before the catch (a bar line,
   // at an anchor) is fed to a 1-beat delay with feedback 0.53; the playing song's dry sound is
   // cut on the catch in 10 ms and the next song comes in there at full level on its first
   // downbeat (its first 10 s; else from its start), at its own speed, under 8 beats of echo.
@@ -2208,7 +2207,7 @@
     }
     return true;
   }
-  // Prism MixMoves.pick: an effect move isn't heard a third time running (versions.md "No effect
+  // An effect move isn't heard a third time running (versions.md "No effect
   // three times in a row"). The mixes as heard (crossfade.js finishLive reports each mix that played, at its end), the last 16.
   const RECENT_MOVES = 16, EFFECT_MOVES = ['filter', 'echo', 'dropin', 'muffle'];
   const recentMoves = [];

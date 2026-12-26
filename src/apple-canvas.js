@@ -122,7 +122,7 @@ async function ampGet(path, params) {
   }
 }
 
-// vivi+ (idea from Prism): the letters and digits of every script count; a-z alone left "" of 米津玄師, which matched
+// vivi+: the letters and digits of every script count; a-z alone left "" of 米津玄師, which matched
 // nobody. NFC puts back together what NFKD takes apart (が, 한). A name without any letter ("!!!") stands as written.
 function normalizeForComparison(s) {
   const raw = (s || '').normalize('NFKD').toLowerCase().replace(/[\u0300-\u036f\u20e3\ufe0e\ufe0f]/g, '').normalize('NFC').trim(); // strip accents
