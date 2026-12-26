@@ -22,29 +22,36 @@ const ISRC_RE = /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/;
 const isrcCache = new Map(); // key -> { value: string[], expiresAtMs }
 const ISRC_CACHE_TTL_MS = 1000 * 60 * 60 * 6;
 
+// vivi+ (idea from Prism): the letters and digits of every script count; a-z alone left "" of 夜に駆ける, and any two
+// such titles were the same song. NFC puts back together what NFKD takes apart (が, 한). A name without any
+// letter outside brackets ("!!!", "(…)") stands as written.
 function lrcredNorm(s) {
-  return String(s || '')
-    .toLowerCase()
-    .normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
-    .replace(/\(.*?\)|\[.*?\]/g, ' ')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim();
+  const raw = String(s || '').normalize('NFKD').toLowerCase().replace(/[\u0300-\u036f\u20e3\ufe0e\ufe0f]/g, '').normalize('NFC').trim();
+  return raw.replace(/\(.*?\)|\[.*?\]/g, ' ').replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim() || raw;
 }
+
+// vivi+: two names can only be told apart when both have Latin letters: Apple may write 米津玄師 "Kenshi Yonezu", and 周杰倫 周杰伦
+const lrcredComparable = (...names) => names.every((n) => /\p{Script=Latin}/u.test(lrcredNorm(n)));
 
 function lrcredArtistOk(wanted, got) {
   const w = lrcredNorm(wanted), g = lrcredNorm(got);
   if (!w || !g) return true; // can't verify — don't reject
   if (w.includes(g) || g.includes(w)) return true;
   const wt = new Set(w.split(' '));
-  return g.split(' ').some((t) => t.length > 2 && wt.has(t));
+  return g.split(' ').some((t) => t.length > (/[^\x00-\x7f]/.test(t) ? 1 : 2) && wt.has(t)); // vivi+: 李健 is a whole name
 }
 
 // Rank candidates: title similarity + closeness to the real duration.
 function lrcredScore(track, name, artist, durationSec) {
-  if (!lrcredArtistOk(track.artist, artist)) return -Infinity;
-  let score = 0;
   const a = lrcredNorm(track.song), b = lrcredNorm(name);
-  if (a === b) score += 20;
+  let score = 0;
+  if (!lrcredArtistOk(track.artist, artist)) {
+    // vivi+: such an artist needs the same title and length, and comes after one whose name fits
+    const off = Math.abs((Number(track.duration) || NaN) - durationSec);
+    if (lrcredComparable(track.artist, artist) || !a || a !== b || !(off <= 5)) return -Infinity;
+    score -= 5;
+  }
+  if (a && a === b) score += 20;
   else if (a && b && (a.includes(b) || b.includes(a))) score += 8;
   else score -= 15;
   const want = Number(track.duration) || 0;

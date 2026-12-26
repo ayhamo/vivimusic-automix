@@ -115,3 +115,11 @@ test('a like Last.fm refuses: told once, not sent again until the browser restar
   const again = await ctx.love({}, true);
   assert.deepEqual([again.refused, again.tell, sent], [true, undefined, 2]);
 });
+
+test('KuGou says "pure music": no lyrics, "Instrumental", and no search by the title alone', async () => {
+  const { L, calls } = page((p) => (p === 'getLyrics' ? { body: { lyrics: '[00:00.00]Alpha - Ann\n[00:05.00]纯音乐，请欣赏' } } : p === 'get' ? none : { body: [row('Bob', 'Alpha', 200)] }), { betterlyrics: true, lrclib: true });
+  const t = { song: 'Alpha', artist: 'Ann', duration: 200 };
+  assert.equal(await L.fetchBestLyrics(t), null);
+  assert.equal(L.isInstrumental(t), true);
+  assert.equal(calls.filter((c) => c === 'search').length, 1);
+});

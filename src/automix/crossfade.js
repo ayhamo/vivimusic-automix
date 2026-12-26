@@ -977,6 +977,18 @@
     else if (live?.mix && e.target.closest?.(PREV_BUTTONS)) skipDuringMix(e, 'prev');
   }, true);
 
+  // A key held down (idea from Prism): its first press ended the mix or asked for the skip, and the repeats would then
+  // reach YouTube Music as presses of their own (the player starts again, the next song is skipped too).
+  // (on window: YouTube Music takes Space on the document before a listener of ours there would get it)
+  let takenKey = null;   // the key whose press we took, until the next fresh press
+  window.addEventListener('keydown', (e) => {
+    if (!e.isTrusted) return;
+    if (!e.repeat) { takenKey = null; return; }
+    if (!takenKey || e.code !== takenKey) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }, true);
+
   document.addEventListener('keydown', (e) => {
     const k = e.key?.toLowerCase();
     if (!e.isTrusted || !e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || (k !== 'n' && k !== 'p')) return;
@@ -984,6 +996,7 @@
     if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable)) return;
     if (k === 'n') onManualSkipRequested(e);
     else if (live?.mix) skipDuringMix(e, 'prev');   // YouTube Music's Shift+P
+    if (e.defaultPrevented) takenKey = e.code;
   }, true);
 
   // While a mix runs, what is heard is ours (the copy, the decks), not the
@@ -1011,11 +1024,12 @@
     // .play-pause-button: the wide bar's #play-pause-button and the narrow layout's #play-pause-button-mweb
     if (e.isTrusted && e.target.closest?.(PLAY_PAUSE_BUTTONS)) onPlayPauseDuringHold(e);
   }, true);
-  document.addEventListener('keydown', (e) => {
+  window.addEventListener('keydown', (e) => {
     if (!e.isTrusted || e.ctrlKey || e.altKey || e.metaKey || (e.key !== ' ' && e.key !== 'k' && e.key !== 'K')) return;
     const active = e.composedPath?.()[0] || document.activeElement;
     if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable)) return;
     onPlayPauseDuringHold(e);
+    if (e.defaultPrevented) takenKey = e.code;
   }, true);
 
   // ───────── alignment: where in the decoded tail are we right now? ─────────

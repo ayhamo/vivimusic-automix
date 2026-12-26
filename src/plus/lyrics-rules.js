@@ -138,13 +138,22 @@
 
   /**
    * A line of notes or marks alone ("♪", no letter or digit in any script) is not sung (§11.9): left out, so
-   * the instrumental gap shows there. An answer { mode, lines } with no other line is no lyrics (null).
+   * the instrumental gap shows there. An answer { mode, lines } with no other line is no lyrics (null), and so
+   * is one that only says the song has no singing.
    */
   const isSung = (l) => /[\p{L}\p{N}]/u.test(String(l?.text ?? '') + (Array.isArray(l?.words) ? l.words.map((w) => w.text).join('') : ''));
+  // KuGou's and QQ Music's text for a song without singing: "Pure music, please enjoy" (idea from Prism)
+  const NO_SINGING = /^[(（[【]?(?:[此本该該]歌曲[为為])?(?:[没沒]有填[词詞]的)?(?:[纯純]音[乐樂])[\s,，、。.]*[请請][您你]?欣[赏賞][\s。.!！~～]*[)）\]】]?$/;
+  const lineText = (l) => String(l?.text || (Array.isArray(l?.words) ? l.words.map((w) => w.text).join('') : '')).trim();
+  // (alone, or after credits like "作曲：…" and at most two other lines: the title, the artist)
+  function saysNoSinging(result) {
+    const texts = (Array.isArray(result?.lines) ? result.lines : []).filter(isSung).map(lineText);
+    return NO_SINGING.test(texts.at(-1) ?? '') && texts.slice(0, -1).filter((t) => !/[:：]/.test(t)).length <= 2;
+  }
   function sungOnly(result) {
     if (!result || !Array.isArray(result.lines)) return result;
     const lines = result.lines.filter(isSung);
-    return !lines.length ? null : lines.length === result.lines.length ? result : { ...result, lines };
+    return !lines.length || saysNoSinging(result) ? null : lines.length === result.lines.length ? result : { ...result, lines };
   }
 
   // ── an LRCLIB search answers with anything alike: which row is the song (lyrics.md §11.10) ──
@@ -198,7 +207,7 @@
     return ms > 0 ? Math.min(ms, 3600e3) : 60e3;
   }
 
-  const api = { LEAD_MS, activeLines, offsetOf, sides, gaps, GAP_AHEAD_MS, lrcOffsetMs, withLrcOffset, sungOnly, pickLrclib, retryAfterMs };
+  const api = { LEAD_MS, activeLines, offsetOf, sides, gaps, GAP_AHEAD_MS, lrcOffsetMs, withLrcOffset, sungOnly, saysNoSinging, pickLrclib, retryAfterMs };
   globalThis.__viviLyricsRules = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
 })();

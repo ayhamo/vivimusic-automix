@@ -237,9 +237,14 @@
   // ── Per-track/per-provider offset "database" (chrome.storage.local) ──
   // Keyed by artist+song+provider so a re-fetch from a different, better-
   // timed provider doesn't inherit a correction that no longer applies.
+  // vivi+ (idea from Prism): a name with letters of another script keeps them. a-z alone made every such name of the
+  // same length one key. Latin names keep the key they have, so what is saved for them stays.
+  function songDbKey(raw) {
+    const latinOnly = !/(?![\p{Script=Latin}\p{Script=Common}])\p{L}/u.test(raw);
+    return raw.replace(latinOnly ? /[^a-z0-9]/gi : /[^\p{L}\p{M}\p{N}]/gu, '_').slice(0, 110);
+  }
   function offsetDbKey(track, provider) {
-    const raw = `${track.artist}—${track.song}—${provider || 'unknown'}`;
-    return OFFSET_DB_PFX + raw.replace(/[^a-z0-9]/gi, '_').slice(0, 110);
+    return OFFSET_DB_PFX + songDbKey(`${track.artist}—${track.song}—${provider || 'unknown'}`);
   }
 
   function loadOffset(track, provider) {
@@ -269,8 +274,7 @@
   // independent of whichever provider happens to be showing right now.
   // Grows as the user hits "refetch from other providers" repeatedly.
   function excludedDbKey(track) {
-    const raw = `${track.artist}—${track.song}`;
-    return EXCLUDED_DB_PFX + raw.replace(/[^a-z0-9]/gi, '_').slice(0, 110);
+    return EXCLUDED_DB_PFX + songDbKey(`${track.artist}—${track.song}`);
   }
 
   function loadExcludedProviders(track) {

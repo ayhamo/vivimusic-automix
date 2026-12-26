@@ -96,6 +96,11 @@
         a.finJamo = a.finJamo === 'ㄶ' ? 'ㄴ' : a.finJamo === 'ㅀ' ? 'ㄹ' : '';
         continue;
       }
+      // ㅎ before ㅅ isn't heard: 좋습니다 -> joseumnida (idea from Prism)
+      if (hCoda && bInit === 'ㅅ') {
+        a.finJamo = a.finJamo === 'ㄶ' ? 'ㄴ' : a.finJamo === 'ㅀ' ? 'ㄹ' : '';
+        continue;
+      }
       if (bInit === 'ㅎ') {
         const rep0 = K_REP[a.finJamo];
         if (rep0 === 'ㄱ' || rep0 === 'ㄷ' || rep0 === 'ㅂ' || a.finJamo === 'ㅈ' || a.finJamo === 'ㅊ') {

@@ -420,7 +420,7 @@
     if (m) {
       body = m[1].replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
     }
-    const norm = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9\u3040-\u9fff\uac00-\ud7af]/g, '');
+    const norm = (x) => String(x || '').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, ''); // vivi+: every script
     const nt = norm(meta?.title), na = norm(meta?.artist);
     const rows = [];
     for (const rawRow of body.split(/\r?\n/)) {
@@ -583,7 +583,9 @@
   // parallel); only if neither gives word-level sync, fall back to the
   // line-synced ones (Legato/Kugou + Legacy). The best level found wins.
   async function fromBetterLyrics(track) {
-    const safe = (fn) => fn(track).catch((e) => { log('betterlyrics sub-source failed', e && e.message); return null; });
+    // vivi+: "no singing" from KuGou or QQ Music is no answer here either, and the song isn't searched by its title alone
+    const sung = (r) => { if (globalThis.__viviLyricsRules?.saysNoSinging(r)) instrumentals.add(songKey(track)); return sungOnly(r); };
+    const safe = (fn) => fn(track).then(sung).catch((e) => { log('betterlyrics sub-source failed', e && e.message); return null; });
     let best = null;
     for (const r of await Promise.all([safe(fromBetterLyricsTTML), safe(fromBetterLyricsPortato)])) best = better(best, r);
     if (best && MODE_RANK[best.mode] >= MODE_RANK.word) return best;
@@ -635,7 +637,7 @@
       return null;
     }
   }
-  // vivi+: the songs LRCLIB marks instrumental, for the panel's "nothing to sing" (isInstrumental)
+  // vivi+: the songs LRCLIB, KuGou or QQ Music mark instrumental, for the panel's "nothing to sing" (isInstrumental)
   const instrumentals = new Set();
   const songKey = (track) => `${normKey(track.song)}|${normKey(track.artist)}`;
   const isInstrumental = (track) => instrumentals.has(songKey(window.__viviPlus?.lyrics?.cleanTrack(track) ?? track));
@@ -1158,7 +1160,7 @@
       }
     }
 
-    if (!best && instrumentals.has(songKey(track))) { log('instrumental, says LRCLIB: no further search'); return null; } // vivi+
+    if (!best && instrumentals.has(songKey(track))) { log('instrumental, says a source: no further search'); return null; } // vivi+
     if (!best) best = await window.__viviPlus?.lyrics?.fallback(rawTrack, track, excludeKeys, onUpdate); // vivi+ hook
     // Nothing from any other provider: Spotify on its own.
     if (!best && spotifyOn) {

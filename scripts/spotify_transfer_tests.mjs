@@ -416,6 +416,41 @@ test("Spotify's track: length, artists and explicit are read", () => {
   assert.equal(read(base).explicit, undefined);
 });
 
+// Spotify's lists, from a server that holds [rows]: a number is a song, null an episode or a local file
+async function listed(rows, { most = 100, liked = true, shape = true } = {}) {
+  const s = src('spotify.js'), asked = [];
+  const cut = s.slice(s.indexOf('function gqlTrackFromData('), s.indexOf('function collectGqlPlaylistWrappers('))
+    + s.slice(s.indexOf('function extractTrackItemsFromContent('), s.indexOf('// Pull an image URL out of'))
+    + s.slice(s.indexOf('function deepFindTotalCount('), s.indexOf('async function spotifyPlaylistTrackCount('));
+  const song = (n) => ({ _uri: `spotify:track:${n}`, data: { uri: `spotify:track:${n}`, name: `Song ${n}`, artists: { items: [{ profile: { name: 'A' } }] }, duration: { totalMilliseconds: 1000 }, trackDuration: { totalMilliseconds: 1000 } } });
+  const ctx = vm.createContext({ console: { info() {} }, SPOTIFY_LIKED_SONGS_ID: 'liked', spotifyGql: async (_q, { offset, limit }) => {
+    asked.push(offset);
+    assert.ok(asked.length < 60, 'endless');
+    const got = rows.slice(offset, offset + Math.min(limit, most));
+    if (liked) return { data: { me: { library: { tracks: { [shape ? 'items' : 'rows']: got.map((n) => ({ track: n === null ? { _uri: 'spotify:local:x', data: {} } : song(n) })), ...(shape ? { totalCount: rows.length } : {}) } } } } };
+    return { data: { playlistV2: { content: { totalCount: rows.length, items: got.map((n) => ({ itemV2: n === null ? { data: { __typename: 'Episode' } } : song(n) })) } } } };
+  } });
+  vm.runInContext(cut + `\nthis.r = spotifyListPlaylistTracks('${liked ? 'liked' : 'p'}');`, ctx);
+  return { ids: [...await ctx.r].map((t) => Number(t.spotifyId)), asked };
+}
+const count = (n, from = 0) => Array.from({ length: n }, (_, i) => from + i);
+
+test('Liked Songs and playlists: short pages, and pages without a new song, lose nothing', async () => {
+  for (const liked of [true, false]) {
+    const short = await listed(count(130), { most: 50, liked });
+    assert.deepEqual(short.ids, count(130));
+    assert.deepEqual(short.asked, [0, 50, 100]);
+    assert.deepEqual((await listed([...count(100), ...Array(100).fill(null), ...count(20, 100)], { liked })).ids, count(120), 'a page of episodes');
+    assert.deepEqual((await listed([...count(100), ...count(100), ...count(20, 100)], { liked })).ids, count(120), 'a page of doubles');
+    assert.deepEqual((await listed([], { liked })).asked, [0]);
+  }
+});
+
+test('Liked Songs in an unknown shape: read to the empty page, without a total', async () => {
+  const r = await listed(count(130), { most: 50, shape: false });
+  assert.deepEqual(r.ids, count(130));
+});
+
 test('the matcher is loaded before the page script, wherever it is injected', () => {
   const b = src('background.js');
   assert.equal(b.split("'src/ytm-page.js'").length, b.split("['src/plus/song-match.js', 'src/ytm-page.js']").length);

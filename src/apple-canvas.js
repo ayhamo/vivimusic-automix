@@ -122,12 +122,11 @@ async function ampGet(path, params) {
   }
 }
 
+// vivi+ (idea from Prism): the letters and digits of every script count; a-z alone left "" of 米津玄師, which matched
+// nobody. NFC puts back together what NFKD takes apart (が, 한). A name without any letter ("!!!") stands as written.
 function normalizeForComparison(s) {
-  return (s || '')
-    .toLowerCase()
-    .normalize('NFKD').replace(/[\u0300-\u036f]/g, '') // strip accents
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim();
+  const raw = (s || '').normalize('NFKD').toLowerCase().replace(/[\u0300-\u036f\u20e3\ufe0e\ufe0f]/g, '').normalize('NFC').trim(); // strip accents
+  return raw.replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim() || raw;
 }
 
 const ARTIST_DELIMITERS = /(?:\s*,\s*|\s*&\s*|\s+×\s+|\s+x\s+|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b|\bwith\b)/i;
@@ -136,7 +135,9 @@ function artistMatches(requested, returned) {
   const req = (requested || '').split(ARTIST_DELIMITERS).map(normalizeForComparison).filter(Boolean);
   const ret = (returned || '').split(ARTIST_DELIMITERS).map(normalizeForComparison).filter(Boolean);
   if (!req.length || !ret.length) return false;
-  return req.every((r) => ret.some((x) => x === r));
+  // vivi+: "Jay Chou 周杰倫" is still "Jay Chou": the Latin part of a name in two scripts is enough
+  const latin = (n) => n.replace(/[^a-z0-9]+/g, ' ').trim();
+  return req.every((r) => ret.some((x) => x === r || (!!latin(r) && latin(x) === latin(r))));
 }
 
 const BLACKLIST_WORDS = [

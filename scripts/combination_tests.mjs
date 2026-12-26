@@ -301,6 +301,31 @@ function lateSong(player, { state = () => ({}), live: { musicEnd = 0, ...over } 
   return [out.why, Math.round(out.t)];
 }
 const loads = (at, pos = (t) => t - at) => (t) => (t < at ? {} : { readyState: 4, paused: false, currentTime: pos(t) });
+test('A key held down in a mix or a skip: only its first press counts, and nothing else is swallowed', () => {
+  const on = [], doc = [], ctx = vm.createContext({ window: { addEventListener: (_t, f) => on.push(f) }, document: { addEventListener: (_t, f) => doc.push(f), activeElement: null }, live: { mix: {} } });
+  const took = (e) => { e.preventDefault(); e.stopImmediatePropagation(); };
+  Object.assign(ctx, { onPlayPauseDuringHold: (e) => { if (!ctx.live) return; took(e); ctx.live = null; }, onManualSkipRequested: (e) => { if (!ctx.live) return; took(e); ctx.live = null; }, skipDuringMix: () => { ctx.live = null; } });
+  const part = (from, to) => between(xf, from, to);
+  run(ctx, part('  let takenKey = null;', '\n  // While a mix runs, what is heard is ours') + "\n  window.addEventListener('keydown', (e) => {\n    if (!e.isTrusted || e.ctrlKey" + part('    if (!e.isTrusted || e.ctrlKey', '\n  // ───').slice('    if (!e.isTrusted || e.ctrlKey'.length));
+  // true: YouTube Music never sees the press
+  const press = (code, key, more = {}) => {
+    let stopped = false;
+    const e = { isTrusted: true, code, key, repeat: false, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopImmediatePropagation() { stopped = true; }, ...more };
+    for (const f of [...on, ...doc]) { f(e); if (stopped) break; }
+    return stopped;
+  };
+  const held = { repeat: true }, shift = { shiftKey: true };
+  for (const [code, key, m] of [['Space', ' ', {}], ['KeyK', 'k', {}], ['KeyN', 'N', shift]]) {
+    ctx.live = { mix: {} };
+    assert.deepEqual([press(code, key, m), press(code, key, { ...m, ...held }), press(code, key, { ...m, ...held })], [true, true, true], code);
+    assert.equal(press('ArrowRight', 'ArrowRight', held), false, 'another key held');
+    assert.equal(press(code, key, m), false, 'a new press is YouTube Music\'s again');
+    assert.equal(press(code, key, { ...m, ...held }), false, 'and its repeats');
+  }
+  ctx.live = { mix: {} };   // Previous on the old song runs as usual: held as well
+  assert.deepEqual([press('KeyP', 'P', shift), press('KeyP', 'P', { ...shift, ...held })], [false, false]);
+});
+
 test('A next song that loads slowly: our copy of it plays on until it is there, 20 s at most', () => {
   assert.deepEqual(lateSong(loads(2)), ['taken over', 2]);
   assert.deepEqual(lateSong(loads(12)), ['taken over', 12]);

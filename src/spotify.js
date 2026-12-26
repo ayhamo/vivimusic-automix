@@ -856,6 +856,14 @@ function deepFindTotalCount(node) {
   return null;
 }
 
+// vivi+: the page of a paged answer: the first object with both a total and its rows
+function findGqlPage(node) {
+  if (!node || typeof node !== 'object') return null;
+  if (Array.isArray(node.items) && Number.isFinite(node.totalCount)) return node;
+  for (const v of Object.values(node)) { const f = findGqlPage(v); if (f) return f; }
+  return null;
+}
+
 // Liked Songs is NOT a real playlist entity in Spotify's internal API, so
 // fetchPlaylist (which expects a spotify:playlist:… uri) always comes back
 // empty for it. It has its own paginated query instead.
@@ -877,13 +885,15 @@ async function spotifyListLikedTracks() {
     if (offset === 0 && !batch.length) {
       console.info('[Vivi Spotify] fetchLibraryTracks raw response (first 4000 chars):', JSON.stringify(root).slice(0, 4000));
     }
-    const before = out.length;
     for (const t of batch) { if (t?.spotifyId && !seen.has(t.spotifyId)) { seen.add(t.spotifyId); out.push(t); } }
-    const total = deepFindTotalCount(root);
-    offset += limit;
-    const madeProgress = out.length > before;
-    if (!batch.length || !madeProgress) break;
-    if (total != null && out.length >= total) break;
+    // vivi+ (idea from Prism): on by the rows that came, to the total or an empty page. A page may be short, or hold
+    // only episodes, local files or songs already seen, and more songs come after it.
+    const page = findGqlPage(root);
+    const total = page ? page.totalCount : deepFindTotalCount(root);
+    const rows = page ? page.items.length : new Set(batch.map((t) => t.spotifyId)).size;
+    offset += rows;
+    if (!rows) break;
+    if (total != null && offset >= total) break;
     if (offset >= hardCap) break;
   }
   return out;
@@ -916,13 +926,12 @@ async function spotifyListPlaylistTracks(playlistId) {
     // wrapper one level differently. Reuse the tolerant recursive extractor
     // when the primary parser sees the page but no tracks.
     if (!batch.length && playlist.content) batch = deepCollectTracks(playlist.content);
-    const before = out.length;
     const seen = new Set(out.map(t => t.spotifyId));
     for (const t of batch) { if (t?.spotifyId && !seen.has(t.spotifyId)) { seen.add(t.spotifyId); out.push(t); } }
     const itemCount = Number(playlist.content?.items?.length || batch.length || 0);
     const total = Number(playlist.content?.totalCount || out.length);
     offset += itemCount;
-    if (!itemCount || offset >= total || out.length === before) break;
+    if (!itemCount || offset >= total) break; // vivi+: a page without a new song isn't the end
   }
   return out;
 }
