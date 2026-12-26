@@ -3,8 +3,8 @@
  * The Spotify transfer: which YouTube Music search result is the wanted song, if any is. A playlist is
  * written to the user's account, so a song that only looks alike (a cover, a live take, another part) is
  * reported as not found instead. It takes the same artist, the same name, the same version and about
- * the same length; the album settles what those leave open. The word lists for the versions of a song
- * are adapted from Prism's (GPL-3.0).
+ * the same length; the album settles what those leave open. The word lists and title patterns for the
+ * versions of a song are adapted from Prism's (GPL-3.0).
  *
  * globalThis.__viviSongMatch = { rows, pick, queries, songTitle, plainText }
  */

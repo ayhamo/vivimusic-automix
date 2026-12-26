@@ -79,7 +79,7 @@ This builds `vivimusic-automix-firefox.zip` and `vivimusic-automix-edge-chrome.z
 
 Added in this fork (licence texts in [`NOTICES-PLUS.md`](../NOTICES-PLUS.md)):
 
-- [Prism](https://github.com/Yigder/Prism) (GPL-3.0): music video canvas, best part, canvas choices for one song, word lists for song versions
+- [Prism](https://github.com/Yigder/Prism) (GPL-3.0): music video canvas, best part, canvas choices for one song, word lists and title patterns for song versions
 - [Metrolist](https://github.com/MetrolistGroup/Metrolist) (GPL-3.0): Spotify canvas lookup, canvas sources on or off and quality, Apple artist pictures and videos, lyrics timing and duet sides
 - [YouLyPlus](https://github.com/ibratabian17/YouLyPlus) (MIT): the lyrics timing and duet sides Metrolist builds on
 - [Morphe patches](https://github.com/MorpheApp/morphe-patches) (GPL-3.0): how the audio is asked for, order of the Apple catalog searches
