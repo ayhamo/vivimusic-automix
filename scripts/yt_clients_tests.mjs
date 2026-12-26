@@ -13,7 +13,7 @@ const check = (name, ok, info = '') => {
 };
 
 // A fresh page with the module loaded; `answer(endpoint, body, headers)` plays YouTube.
-function page(answer, stored = {}, blocked = false) {
+function page(answer, stored = {}, blocked = false, full = false) {
   const store = new Map(Object.entries(stored));
   const calls = [];
   let now = 1_000_000;
@@ -22,11 +22,15 @@ function page(answer, stored = {}, blocked = false) {
     Date: { now: () => now },
     localStorage: blocked
       ? { getItem: () => { throw new Error('blocked'); }, setItem: () => { throw new Error('blocked'); } }
-      : { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) },
-    fetch: async (url, o) => {
+      : { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => { if (full) throw new Error('full'); store.set(k, String(v)); } },
+    fetch: (url, o) => net.now(url, o),
+  };
+  const net = {
+    now: async (url, o) => {
       const endpoint = url.replace('/youtubei/v1/', '').split('?')[0], body = JSON.parse(o.body);
       calls.push({ endpoint, body, headers: o.headers, credentials: o.credentials });
       const j = answer(endpoint, body, o.headers);
+      if (j instanceof Error) return { ok: true, status: 200, json: async () => { throw j; } };
       if (typeof j === 'number') return { ok: false, status: j, json: async () => ({}) };
       return { ok: true, status: 200, json: async () => { if (j === undefined) throw new SyntaxError('empty body'); return j; } };
     },
@@ -34,7 +38,7 @@ function page(answer, stored = {}, blocked = false) {
   ctx.window = ctx;
   vm.createContext(ctx);
   vm.runInContext(readFileSync(new URL('../src/yt-clients-page.js', import.meta.url), 'utf8'), ctx);
-  return { Y: ctx.__viviYtClients, calls, store, tick: (ms) => { now += ms; } };
+  return { Y: ctx.__viviYtClients, calls, fetch: net, store, tick: (ms) => { now += ms; } };
 }
 const ok = (url = 'https://rr1.googlevideo.com/videoplayback?itag=251') => ({
   playabilityStatus: { status: 'OK' },
@@ -61,6 +65,8 @@ const visitorAnswer = () => ({ responseContext: { visitorData: 'V' + ++seq } });
   const c = players[0].body.context.client;
   check('visionOS as the app sends it', c.osVersion === '26.6.1' && /^com\.google\.visionosyoutube\/1\.02 \(RealityDevice14,1;/.test(c.userAgent) && c.id === undefined, c);
   check('the clients in order: visionOS 1.02, visionOS 0.1, Android VR', p.Y.CLIENTS.map((x) => x.name).join() === 'visionOS 1.02,visionOS 0.1,Android VR', p.Y.CLIENTS.map((x) => x.name));
+  const w = p.Y.CLIENTS[1].client;
+  check('visionOS 0.1 as Metrolist sends it', w.osName === 'VISION_OS' && w.osVersion === '1.3' && w.platform === 'MOBILE' && w.deviceModel === 'RealityDevice14,1' && /Version\/17\.5 Safari/.test(w.userAgent), w);
   check('the canvas has two clients', p.Y.CLIENTS.filter((x) => x.client.clientName === 'VISIONOS').length === 2);
 }
 
@@ -105,9 +111,102 @@ const visitorAnswer = () => ({ responseContext: { visitorData: 'V' + ++seq } });
     await q.Y.player(q.Y.CLIENTS[1], 'aaa').catch((e) => { why = e.message; });
     check(what + ' twice: fails after 2 asks', why && q.calls.filter((x) => x.endpoint === 'player').length === 2, why);
   }
-  const s = page((e) => (e === 'visitor_id' ? visitorAnswer() : 503));
-  await s.Y.player(s.Y.CLIENTS[0], 'aaa').catch(() => {});
-  check('HTTP 503 is not the visitor id: no new one', s.calls.filter((x) => x.endpoint === 'player').length === 1);
+}
+
+// player answers in turn (the last one stays); why it failed, how often it asked, with which ids
+const KEY1 = 'VISIONOS 1.02', oldId = (id = 'OLD') => ({ 'vivi-client-visitors': JSON.stringify({ [KEY1]: { id, at: 1 } }) });
+async function turns(answers, { stored = {}, visitor = visitorAnswer, full = false } = {}) {
+  const left = [...answers];
+  const p = page((e) => (e === 'visitor_id' ? visitor() : left.length > 1 ? left.shift() : left[0]), stored, false, full);
+  const go = async (id = 'aaa', c = 0) => {
+    const from = p.calls.length;
+    let why = '', j = null;
+    try { j = await p.Y.player(p.Y.CLIENTS[c], id); } catch (e) { why = e.message; }
+    const asks = p.calls.slice(from).filter((x) => x.endpoint === 'player').map((x) => x.headers['X-Goog-Visitor-Id']);
+    return { ok: !!j, why, asks, n: asks.length };
+  };
+  return { ...(await go()), p, go, kept: () => JSON.parse(p.store.get('vivi-client-visitors') || '{}')[KEY1]?.id };
+}
+const attest = ok('https://rr1.googlevideo.com/videoplayback?pcm2=yes');
+const abort = Object.assign(new Error('aborted'), { name: 'AbortError' }), dropped = new TypeError('network error');
+{
+  for (const code of [403, 429, 500, 503]) {
+    const r = await turns([code]);
+    check('HTTP ' + code + ' is not the visitor id: one ask, the id kept', r.n === 1 && r.kept() === r.asks[0] && r.why === 'player HTTP ' + code, r.why);
+  }
+  let r = await turns([abort]);
+  check('timed out while reading the answer: one ask, the id kept', r.n === 1 && r.why === 'player timed out' && r.kept() === r.asks[0], r.why);
+  r = await turns([dropped]);
+  check('the connection dropped while reading: one ask, the id kept, its own words', r.n === 1 && r.why === 'network error' && r.kept() === r.asks[0], r.why);
+  for (const status of ['UNPLAYABLE', 'ERROR', 'LOGIN_REQUIRED']) {
+    r = await turns([{ playabilityStatus: { status, reason: 'why' } }]);
+    check(status + ': one ask, the id kept', r.n === 1 && r.kept() === r.asks[0] && r.why === 'player ' + status + ' (why)', r.why);
+  }
+  r = await turns([400], { visitor: () => ({}) });
+  check('no visitor id to be had and HTTP 400: one ask', r.n === 1 && r.why === 'player HTTP 400', r.why);
+  r = await turns([attest, attest, 400]);
+  check('attestation twice, then HTTP 400: that is what it says', r.n === 3 && r.why === 'player HTTP 400', r.why);
+}
+// live and SABR-only songs have no links by nature: no new visitor id for them
+{
+  const noUrl = [{ mimeType: 'audio/webm', contentLength: '100' }];
+  let r = await turns([{ playabilityStatus: { status: 'OK' }, streamingData: { adaptiveFormats: noUrl, serverAbrStreamingUrl: 'https://x' } }]);
+  check('SABR only: one ask, the id kept', r.n === 1 && r.kept() === r.asks[0] && r.why === 'player OK but no streams', r.why);
+  r = await turns([{ playabilityStatus: { status: 'OK' }, streamingData: { adaptiveFormats: noUrl }, videoDetails: { isLive: true } }]);
+  check('live: one ask, the id kept', r.n === 1 && r.kept() === r.asks[0], r.why);
+  r = await turns([{ playabilityStatus: { status: 'OK' }, streamingData: { adaptiveFormats: noUrl } }]);
+  check('formats without a link count as no streams', r.n === 2, r.n);
+}
+// a new visitor id answered the same: the client gets no other one for 10 minutes; the other clients do
+{
+  const r = await turns([400]);
+  const again = await r.go('bbb'), other = await r.go('bbb', 1);
+  r.p.tick(10 * 60e3 + 1);
+  const later = await r.go('ccc');
+  check('two bad ids in a row: no more new ones for 10 minutes', r.n === 2 && again.n === 1 && later.n === 2, [r.n, again.n, later.n]);
+  check('the other clients keep their own turn', other.n === 2, other.n);
+}
+// a bot check on the way stays in the text, so crossfade.js waits 10 minutes before the next try
+{
+  for (const [what, next] of [['HTTP 400', 400], ['no streams', { playabilityStatus: { status: 'OK' } }], ['a time-out', abort]]) {
+    const r = await turns([bot, next], { stored: oldId() });
+    check('a bot check, then ' + what + ': still says "not a bot"', r.n === 2 && /^player .*not a bot/.test(r.why), r.why);
+  }
+  let r = await turns([bot], { stored: oldId() });
+  check('a bot check on the new id too: 2 asks', r.n === 2 && /^player LOGIN_REQUIRED \(Sign in/.test(r.why) && !/after:/.test(r.why), r.why);
+  r = await turns([attest, attest, bot], { visitor: () => ({}), stored: oldId() });
+  check('a bot check on the third ask keeps its words', r.n === 3 && /not a bot/.test(r.why), r.why);
+}
+{
+  let n = 0;
+  const p = page((e) => { if (e === 'visitor_id') return visitorAnswer(); p.tick(61e3); n++; return bot; }, oldId());   // slow answers: the new id is over a minute old too
+  await p.Y.player(p.Y.CLIENTS[0], 'aaa').catch(() => {});
+  check('bot checks answered slowly: still only one new id', n === 2, n);
+  const r = await turns([{ playabilityStatus: { status: 'LOGIN_REQUIRED', reason: 'Please sign in', errorScreen: { t: 'you are not a bot' } } }]);
+  check('a bot check only on the error screen is named in the text', r.n === 1 && /not a bot/.test(r.why), r.why);
+}
+// two songs at once on the same bad id: one new id, which the slower one leaves alone
+{
+  const p = page((e, b, h) => (e === 'visitor_id' ? visitorAnswer() : h['X-Goog-Visitor-Id'] === 'OLD' ? 400 : ok()), oldId());
+  const got = await Promise.all(['aaa', 'bbb'].map((id) => p.Y.player(p.Y.CLIENTS[0], id).then(() => true, () => false)));
+  check('two songs on one bad id: both play, one new id asked', got.every(Boolean) && p.calls.filter((x) => x.endpoint === 'visitor_id').length === 1, got);
+  // the slower one, answered after the new id is in place
+  let release, slow = true;
+  const gate = new Promise((res) => { release = res; });
+  const q = page((e, b, h) => (e === 'visitor_id' ? visitorAnswer() : h['X-Goog-Visitor-Id'] !== 'OLD' ? ok() : 400), oldId());
+  const ctxFetch = q.fetch.now;
+  q.fetch.now = async (u, o) => { const r = await ctxFetch(u, o); if (slow && JSON.parse(o.body).videoId === 'slow') { slow = false; await gate; } return r; };
+  const s = q.Y.player(q.Y.CLIENTS[0], 'slow');
+  await q.Y.player(q.Y.CLIENTS[0], 'quick');
+  release(); await s;
+  check('a late bad answer does not drop the new id', q.calls.filter((x) => x.endpoint === 'visitor_id').length === 1);
+}
+// storage that can be read but not written (full): a dropped id doesn't come back from it
+{
+  const r = await turns([400, ok()], { stored: oldId(), full: true });
+  await r.go('bbb', 1);
+  const next = await r.go('ccc');
+  check('full storage: a dropped visitor id stays dropped', r.ok && r.asks[0] === 'OLD' && next.asks[0] === r.asks[1], next.asks);
 }
 
 // visionOS streams in the attestation test (pcm2=yes): another visitor id, at most 3 asks

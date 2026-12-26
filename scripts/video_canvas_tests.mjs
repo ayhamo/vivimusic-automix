@@ -259,5 +259,27 @@ const flat = (v) => new Array(W * H).fill(v);
   ctx.P.renderUpdate({ ok: true, updateAvailable: true, latestVersion: '2.0', releaseUrl: 'https://addons.mozilla.org/firefox/addon/x/' }, el);
   check('Firefox, an AMO listing: the store words', /updates this extension automatically/.test(el.innerHTML) && /Check in Add-on Store/.test(el.innerHTML));
 }
+// ── the player answer the canvas gets when both visionOS clients fail: YouTube's own status, never "OK" ──
+{
+  const { readFileSync } = await import('node:fs');
+  const vm = await import('node:vm');
+  const s = readFileSync(new URL('../src/plus/video-canvas-page.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const at = s.indexOf('  async function visionPlayer('), code = s.slice(at, s.indexOf('\n  }\n', at) + 4);
+  const run = async (...texts) => {
+    const asked = [];
+    const clients = [...texts.map((t, i) => ({ name: 'v' + i, t, client: { clientName: 'VISIONOS' } })), { name: 'vr', client: { clientName: 'ANDROID_VR' } }];
+    const ctx = vm.createContext({ window: { __viviYtClients: { CLIENTS: clients, player: async (c) => { asked.push(c.name); if (c.t === 'fine') return { playabilityStatus: { status: 'OK' }, fine: true }; throw new Error(c.t); } } } });
+    vm.runInContext(code + '\nvar visionPlayerOut = visionPlayer;', ctx);
+    const j = await ctx.visionPlayerOut('x');
+    return { status: j.playabilityStatus.status, reason: j.playabilityStatus.reason, fine: j.fine, asked: asked.join() };
+  };
+  const st = async (...t) => (await run(...t)).status;
+  check('no streams on both clients is an error, not OK', await st('player OK but no streams', 'player OK but no streams') === 'ERROR');
+  check('the attestation test on both is an error, not OK', await st('player OK but every visitor id was in the attestation test', 'player HTTP 400') === 'ERROR');
+  check('HTTP, empty and network failures are errors', await st('player HTTP 400', 'player answered nothing') === 'ERROR' && await st('player timed out', 'Failed to fetch') === 'ERROR');
+  check("YouTube's own status wins over a later failure", await st('player UNPLAYABLE (not in your country)', 'player HTTP 400') === 'UNPLAYABLE' && await st('player HTTP 400', 'player LOGIN_REQUIRED (age)') === 'LOGIN_REQUIRED');
+  const two = await run('player HTTP 400', 'fine');
+  check('the second visionOS client is asked when the first fails, Android VR never', two.fine && two.asked === 'v0,v1' && (await run('a', 'b')).asked === 'v0,v1', two);
+}
 console.log(`\n${n - failed}/${n} passed`);
 process.exit(failed ? 1 : 0);

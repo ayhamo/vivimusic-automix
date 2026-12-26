@@ -17,8 +17,9 @@
  *    (Morphe used it before 1.02), so the music-video canvas, visionOS only, has a second one. Then
  *    Android VR as Morphe's "Android VR Downgraded" (Pico 4, 1.64.34: plain stream URLs, no SABR), last,
  *    since signed out it may not play everything.
- *  - some visitor ids only ever get HTTP 400 or an answer without streams (Metrolist: 2 of 48): the id is
- *    dropped and the song asked once more with a new one, then the next client's turn comes.
+ *  - some visitor ids only ever get HTTP 400 or an empty answer (Metrolist: 2 of 48): the id is dropped and
+ *    the song asked once more with a new one, then the next client's turn comes. A new id answered the same
+ *    says it isn't the id: that client gets no other one for 10 minutes. Nor does a live or SABR-only song.
  * Morphe's first client for YouTube Music, TV signed in, needs a JavaScript challenge solver and SABR,
  * which this extension does not have.
  */
@@ -27,7 +28,7 @@
   const CLIENTS = [
     // (visionOS URLs serve the whole file in one range: measured 2026-12-11 on 13 songs of 3.3-6.9 MB,
     // every one whole; where the page's fetch fails CORS after a redirect, the extension's relay gets it.
-    // One request per song instead of one per 2 MB)
+    // One request per song instead of one per 2 MB. 0.1 too: 9 songs of 2.5-4.1 MB, 2026-12-26)
     {
       name: 'visionOS 1.02',
       id: 101,
@@ -64,10 +65,11 @@
   // ── a visitor id per client (Morphe's VisitorIdRequester) ──
   const KEY = 'vivi-client-visitors', DAY = 864e5, KEEP_MS = 30 * DAY, MIN_AGE_TO_REPLACE_MS = 60e3;
   // (null when storage can't be read: the ids in memory then stand, so one client's id doesn't wipe the others')
+  let memOnly = false;   // a save failed: what storage still holds is old, a dropped id among it
   const load = () => { try { return JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch { return null; } };
-  const save = (all) => { try { localStorage.setItem(KEY, JSON.stringify(all)); } catch { /* storage full or blocked: ids live for the page */ } };
+  const save = (all) => { try { localStorage.setItem(KEY, JSON.stringify(all)); } catch { memOnly = true; /* storage full or blocked: ids live for the page */ } };
   let ids = load() || {};
-  const fresh = () => load() || ids;   // the stored ids, else those of this page
+  const fresh = () => (memOnly ? ids : load() || ids);   // the stored ids, else those of this page
   const keyOf = (c) => c.client.clientName + ' ' + c.client.clientVersion;
   const pending = new Map();
   // a visitor id in one spelling: YouTube sends its base64 padding percent-encoded ("%3D%3D") and the
@@ -93,7 +95,7 @@
       });
       if (!res.ok) throw Object.assign(new Error(endpoint.split('?')[0] + ' HTTP ' + res.status), { badId: res.status === 400 });
       try { return await res.json(); } catch (e) {
-        if (e?.name === 'AbortError') throw e;
+        if (e?.name !== 'SyntaxError') throw e;   // (timed out, or the connection dropped: not the visitor id)
         throw Object.assign(new Error(endpoint.split('?')[0] + ' answered nothing'), { badId: true });
       }
     } catch (e) {
@@ -138,23 +140,31 @@
   }
 
   const botChecked = (ps) => ps?.status !== 'OK' && /not a bot/i.test(String(ps?.reason || '') + JSON.stringify(ps?.errorScreen || ''));
+  const HOLD_MS = 10 * 60e3, hold = new Map();   // client -> until when a bad answer gets it no new visitor id
   const hasStreams = (j) => (j?.streamingData?.adaptiveFormats || []).some((f) => f.url);
   const pcm2 = (j) => (j?.streamingData?.adaptiveFormats || []).some((f) => { try { return new URL(f.url).searchParams.get('pcm2') === 'yes'; } catch { return false; } });
 
   // The player answer for `videoId` as client `c`: { j } with status OK, or throws with the reason.
   async function player(c, videoId) {
     const ask = (v) => post('player?prettyPrint=false', c, { context: context(c, v), videoId, contentCheckOk: true, racyCheckOk: true }, v);
-    let renewed = false;
+    const k = keyOf(c);
+    let renewed = false, bot = '';
+    // (a bot check on the way stays in the text: crossfade.js waits longer after one)
+    const fail = (why) => new Error(why + (bot && !/not a bot/i.test(why) ? ' (after: ' + bot + ')' : ''));
     for (let attempt = 1; attempt <= 3; attempt++) {
       const v = await visitorFor(c);
       let j;
       try {
         j = await ask(v);
         if (!j?.playabilityStatus?.status) throw Object.assign(new Error('player answered nothing'), { badId: true });
-        if (j.playabilityStatus.status === 'OK' && !hasStreams(j)) throw Object.assign(new Error('player OK but no streams'), { badId: true });
+        if (j.playabilityStatus.status === 'OK' && !hasStreams(j)) {
+          const byNature = !!(j.streamingData?.serverAbrStreamingUrl || j.videoDetails?.isLive);
+          throw Object.assign(new Error('player OK but no streams'), { badId: !byNature });
+        }
       } catch (e) {
-        if (e.badId && v && !renewed && attempt < 3) { discard(c, v); renewed = true; continue; }
-        throw e;
+        if (e.badId && v && !renewed && attempt < 3 && !(hold.get(k) > Date.now())) { discard(c, v); renewed = true; continue; }
+        if (e.badId && renewed) hold.set(k, Date.now() + HOLD_MS);
+        throw fail(e.message);
       }
       adopt(c, j, v);
       const ps = j.playabilityStatus;
@@ -163,12 +173,15 @@
           // its streams need the app's attestation answer: another visitor id
           discard(c, v);
           if (attempt < 3) continue;
-          throw new Error('player OK but every visitor id was in the attestation test');
+          throw fail('player OK but every visitor id was in the attestation test');
         }
         return j;
       }
-      if (botChecked(ps) && !renewed && discard(c, v, MIN_AGE_TO_REPLACE_MS)) { renewed = true; continue; }
-      throw new Error('player ' + ps.status + (ps.reason ? ' (' + ps.reason + ')' : ''));
+      if (botChecked(ps)) {
+        bot = /not a bot/i.test(ps.reason || '') ? ps.reason : "Sign in to confirm you're not a bot";   // (or only on its error screen)
+        if (!renewed && attempt < 3 && discard(c, v, MIN_AGE_TO_REPLACE_MS)) { renewed = true; continue; }
+      }
+      throw fail('player ' + ps.status + (ps.reason ? ' (' + ps.reason + ')' : ''));
     }
     throw new Error('player: no answer');
   }

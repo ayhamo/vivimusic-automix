@@ -1150,12 +1150,19 @@
    */
   async function visionPlayer(videoId) {
     const YTC = window.__viviYtClients;
-    let why = '';
+    let status = '';
+    const why = [];
     for (const c of YTC.CLIENTS.filter((x) => x.client.clientName === 'VISIONOS')) {
-      try { return await YTC.player(c, videoId); } catch (e) { why = String((e && e.message) || e); }
+      try { return await YTC.player(c, videoId); } catch (e) {
+        const text = String((e && e.message) || e);
+        why.push(c.name + ': ' + text);
+        // YouTube's own word on the video; an "OK" that failed or an HTTP error says nothing about it, and
+        // must not be saved as "no music video"
+        const m = /^player (?!OK\b|HTTP\b)([A-Z_]+)\b/.exec(text);
+        if (m && !status) status = m[1];
+      }
     }
-    const m = /^player (\S+)/.exec(why);
-    return { playabilityStatus: { status: m ? m[1] : 'ERROR', reason: why } };
+    return { playabilityStatus: { status: status || 'ERROR', reason: why.join('; ') } };
   }
 
 
@@ -1389,7 +1396,7 @@
     if (!own && titleSays(song.title, title)) { log(id, `'${title}'`, 'says it is not the music video itself'); return { why: 'TITLE', text: 'its title says it is not the video', none: true }; }
     const status = (player && player.playabilityStatus && player.playabilityStatus.status) || '';
     if (status !== 'OK') {
-      log(id, 'not playable (' + status + ')');
+      log(id, 'not playable (' + status + ')', player.playabilityStatus.reason || '');
       return { why: 'RESTRICTED', text: 'video not playable (' + status + ')', none: false };
     }
     const sd = player.streamingData;
