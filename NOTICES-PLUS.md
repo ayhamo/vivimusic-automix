@@ -22,7 +22,7 @@ were added in this fork and keep their own licences.
 |---|---|---|---|
 | AutoMix, © 2026 David Finnegan (heydavidf) | the base of Automix: `src/automix/*`, `worker-src/*` (ported and changed) | AGPL-3.0 | https://github.com/heydavidf/automix |
 | Prism | the music video canvas: choosing the video, its best part and its loop (`src/plus/video-canvas-page.js`), the Best part button (`src/plus/best-part.js`), the canvas choices for one song (`src/plus/canvas-menu.js`, `src/plus/canvas-settings.js`); the word lists for song versions (`src/plus/song-match.js`); where a song's outro starts, and the echo out's steps and values (`src/automix/automix.js`) | GPL-3.0 | https://github.com/Yigder/Prism |
-| Metrolist | Spotify canvas lookup (`src/plus/bg-canvas.js`), canvas source order and quality choice (`src/plus/canvas-settings.js`), Apple artist picture and video (`src/plus/bg-plus.js`), which lyric lines are active, duet sides, gaps and LRC offset (`src/plus/lyrics-rules.js`) | GPL-3.0 | https://github.com/MetrolistGroup/Metrolist |
+| Metrolist | Spotify token and canvas lookup (`src/plus/bg-canvas.js`), canvas source order and quality choice (`src/plus/canvas-settings.js`), Apple artist picture and video (`src/plus/bg-plus.js`), which lyric lines are active, duet sides, gaps and LRC offset (`src/plus/lyrics-rules.js`) | GPL-3.0 | https://github.com/MetrolistGroup/Metrolist |
 | Morphe patches | how the audio is asked for (visitor ids, what a request holds): `src/yt-clients-page.js`; the order of the Apple catalog searches: `src/plus/bg-plus.js` | GPL-3.0 | https://github.com/MorpheApp/morphe-patches |
 | Mornye | lyrics drawn slightly ahead of the audio: `src/plus/lyrics-ui-plus.js` | LGPL-3.0 | https://github.com/mornyeapp/Mornye |
 
