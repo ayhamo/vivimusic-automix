@@ -3,7 +3,7 @@
   const pending = new Map();
   let seq = 0;
   window.addEventListener('message', ev => {
-    if (ev.source !== window || ev.data?.source !== 'VIVI_YTM_TRANSFER_PAGE') return;
+    if (ev.source !== window || ev.data?.source !== 'VIVI_YTM_TRANSFER_PAGE_2') return;
     const item = pending.get(ev.data.id);
     if (!item) return;
     pending.delete(ev.data.id);
@@ -13,8 +13,8 @@
     return new Promise((resolve, reject) => {
       const id = `vivi-ytm-${Date.now()}-${++seq}`;
       pending.set(id, {resolve, reject});
-      window.postMessage({source:'VIVI_YTM_TRANSFER_CONTENT',id,op,payload},'*');
-      setTimeout(() => { if(pending.delete(id)) reject(new Error('YouTube Music bridge timed out. Reload music.youtube.com and retry.')); }, 30000);
+      window.postMessage({source:'VIVI_YTM_TRANSFER_CONTENT_2',id,op,payload},'*');
+      setTimeout(() => { if(pending.delete(id)) reject(new Error('YouTube Music bridge timed out. Reload music.youtube.com and retry.')); }, op === 'SEARCH' ? 90000 : 30000);   // vivi+ hook: a song can take three searches
     });
   }
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {

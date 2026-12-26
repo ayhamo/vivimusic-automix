@@ -618,7 +618,7 @@ function gqlTrackFromData(data, uriOverride = null) {
     .map(x => x?.profile?.name || x?.name || '').filter(Boolean) : [];
   const album = data.albumOfTrack || data.album || {};
   const durationMs = Number(
-    data.duration?.totalMilliseconds || data.durationMs || data.duration_ms ||
+    data.trackDuration?.totalMilliseconds || data.duration?.totalMilliseconds || data.durationMs || data.duration_ms ||
     (Number(data.duration || 0) * 1000) || 0
   );
   if (!spotifyId && !data.name) return null;
@@ -626,6 +626,8 @@ function gqlTrackFromData(data, uriOverride = null) {
     spotifyId,
     song: data.name || '',
     artist: artists.join(', '),
+    artists, // vivi+ hook: for plus/song-match.js, with explicit
+    explicit: data.contentRating?.label ? data.contentRating.label === 'EXPLICIT' : undefined,
     album: album.name || '',
     durationMs: Number.isFinite(durationMs) ? durationMs : 0,
     isrc: data.externalIds?.isrc || data.external_ids?.isrc || null

@@ -567,12 +567,12 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             setTimeout(() => { chrome.tabs.onUpdated.removeListener(listener); resolve(); }, 15000);
           });
         }
-        await chrome.scripting.executeScript({ target: { tabId: tab.id }, world: 'MAIN', files: ['src/ytm-page.js'] });
+        await chrome.scripting.executeScript({ target: { tabId: tab.id }, world: 'MAIN', files: ['src/plus/song-match.js', 'src/ytm-page.js'] });
         try {
           return await chrome.tabs.sendMessage(tab.id, msg.payload);
         } catch (e) {
           await new Promise(r => setTimeout(r, 800));
-          await chrome.scripting.executeScript({ target: { tabId: tab.id }, world: 'MAIN', files: ['src/ytm-page.js'] });
+          await chrome.scripting.executeScript({ target: { tabId: tab.id }, world: 'MAIN', files: ['src/plus/song-match.js', 'src/ytm-page.js'] });
           return await chrome.tabs.sendMessage(tab.id, msg.payload);
         }
       }).then(sendResponse).catch(e => sendResponse({ ok: false, error: e?.message || String(e) }));

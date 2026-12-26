@@ -1,7 +1,9 @@
 (() => {
   'use strict';
-  if (window.__VIVI_YTM_TRANSFER_BRIDGE__) return;
-  window.__VIVI_YTM_TRANSFER_BRIDGE__ = true;
+  // vivi+ hook: the 2 is this script's version, here and in the messages (ytm-transfer.js too): a tab that was open
+  // during an update still runs the old script, which must not answer. Raise it when this file changes.
+  if (window.__VIVI_YTM_TRANSFER_BRIDGE_2__) return;
+  window.__VIVI_YTM_TRANSFER_BRIDGE_2__ = true;
 
   function cfg(key, fallback = null) {
     try { return window.ytcfg?.get?.(key) ?? fallback; } catch { return fallback; }
@@ -35,62 +37,62 @@
     const ts = Math.floor(Date.now()/1000);
     return `SAPISIDHASH ${ts}_${await sha1(`${ts} ${sapisid} ${location.origin}`)}`;
   }
-  async function ytmFetch(endpoint, body, attempt = 0) {
+  async function ytmFetch(endpoint, body, attempt = 0, signedOut = false) {
     const key = cfg('INNERTUBE_API_KEY');
     if (!key) throw new Error('YouTube Music is still loading. Reload the YouTube Music tab and retry.');
     const headers = {'Content-Type':'application/json','Accept':'application/json'};
-    const auth = await authHeader();
+    const auth = signedOut ? null : await authHeader();
     if (auth) headers.Authorization = auth;
     // Same identity headers the YouTube Music web client sends, so requests
     // go to the account currently active in the tab (not just Google account #0).
-    const authUser = cfg('SESSION_INDEX'); if (authUser !== null && authUser !== undefined && authUser !== '') headers['X-Goog-AuthUser'] = String(authUser);
-    const pageId = cfg('DELEGATED_SESSION_ID'); if (pageId) headers['X-Goog-PageId'] = String(pageId);
+    const authUser = signedOut ? null : cfg('SESSION_INDEX'); if (authUser !== null && authUser !== undefined && authUser !== '') headers['X-Goog-AuthUser'] = String(authUser);
+    const pageId = signedOut ? null : cfg('DELEGATED_SESSION_ID'); if (pageId) headers['X-Goog-PageId'] = String(pageId);
     headers['X-Origin'] = location.origin;
-    const r = await fetch(`${location.origin}/youtubei/v1/${endpoint}?key=${encodeURIComponent(key)}`, {method:'POST',credentials:'include',headers,body:JSON.stringify(body),cache:'no-store'});
-    // One retry only on a transient failure (429/5xx) — enough to ride out a
+    const r = await fetch(`${location.origin}/youtubei/v1/${endpoint}?key=${encodeURIComponent(key)}`, {method:'POST',credentials:signedOut?'omit':'include',headers,body:JSON.stringify(body),cache:'no-store'});
+    // One retry only on a transient failure (5xx) — enough to ride out a
     // brief hiccup without meaningfully slowing down the normal case, where
     // this branch never triggers at all.
-    if ((r.status === 429 || r.status >= 500) && attempt < 1) {
+    if (r.status >= 500 && attempt < 1) {
       await new Promise(res => setTimeout(res, 500));
-      return ytmFetch(endpoint, body, attempt + 1);
+      return ytmFetch(endpoint, body, attempt + 1, signedOut);
     }
+    // vivi+ hook: too many requests. Half a second doesn't help there: transfer.js pauses, as long as it takes.
+    if (r.status === 429) throw Object.assign(new Error('YouTube Music is limiting requests (429)'), { limited: true });
+    if (signedOut && r.status === 403) throw Object.assign(new Error('YouTube Music refuses signed-out searches for now (403)'), { blocked: true });
     const text = await r.text();
     if (!r.ok) throw new Error(`YouTube Music request failed (${r.status}): ${text.slice(0,220)}`);
     return text ? JSON.parse(text) : {};
   }
-  function runText(r) { return r?.text?.runs?.map(x=>x?.text||'').join('') || r?.text?.simpleText || ''; }
-  function candidateText(r) {
-    return (r?.flexColumns||[]).flatMap(c => c?.musicResponsiveListItemFlexColumnRenderer?.text?.runs || []).map(runText).filter(Boolean).join(' ');
-  }
-  function searchItems(data) {
-    const root = data?.contents?.tabbedSearchResultsRenderer?.tabs?.[0]?.tabRenderer?.content || data?.contents?.twoColumnSearchResultsRenderer?.primaryContents;
-    const out=[];
-    const walk=n=>{
-      if (!n || typeof n!=='object') return;
-      if (Array.isArray(n)) return n.forEach(walk);
-      const r=n.musicResponsiveListItemRenderer;
-      if (r) {
-        const videoId=r?.playNavigationEndpoint?.watchEndpoint?.videoId || r?.navigationEndpoint?.watchEndpoint?.videoId || r?.overlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer?.playNavigationEndpoint?.watchEndpoint?.videoId || r?.playlistItemData?.videoId;
-        if(videoId) out.push({videoId,title:candidateText(r)});
-      }
-      Object.values(n).forEach(walk);
-    };
-    walk(root?.sectionListRenderer?.contents || root);
-    return out;
-  }
-  const clean=s=>String(s||'').toLowerCase().replace(/[\u2018\u2019]/g,"'").replace(/\([^)]*\)|\[[^\]]*\]/g,' ').replace(/[^\p{L}\p{N}]+/gu,' ').replace(/\s+/g,' ').trim(); 
-  function score(c,t){
-    const title=clean(t.song),artist=clean(t.artist),hay=clean(c.title); let s=0;
-    if(title && hay.includes(title)) s+=80;
-    for(const x of title.split(' ')) if(x && hay.includes(x)) s+=2;
-    if(artist && hay.includes(artist)) s+=50;
-    for(const x of artist.split(' ')) if(x && hay.includes(x)) s+=1;
-    return s;
-  }
+  // vivi+ hook: plus/song-match.js decides which result is the song, or that none is. The search is signed
+  // out: signed in, it can leave out the best hit (seen on one account: most well-known originals missing).
+  const ONLY_SONGS='EgWKAQIIAWoKEAkQBRAKEAMQBA==',ONLY_VIDEOS='EgWKAQIQAWoKEAkQChAFEAMQBA==';
+  // After many searches Google can refuse signed-out ones for a while (a "Sorry" page, 403): then signed in, where
+  // a song that isn't in the results may only have been left out, so it counts as not searched.
+  let blockedUntil=0;
   async function searchTrack(t){
-    const data=await ytmFetch('search',{context:context(),query:`${t.artist} ${t.song}`.trim()});
-    const c=searchItems(data); if(!c.length)return null; c.sort((a,b)=>score(b,t)-score(a,t));
-    return {...c[0],score:score(c[0],t)};
+    const M=globalThis.__viviSongMatch,ctx=context(); delete ctx.user;
+    let signedIn=false;
+    const qs=M.queries(t);
+    const search=async(query,params)=>{
+      let d=null;
+      if(Date.now()>=blockedUntil){
+        try{d=await ytmFetch('search',{context:ctx,query,params},0,true)}catch(e){if(!e.blocked)throw e;blockedUntil=Date.now()+600000}
+      }
+      if(!d){signedIn=true;d=await ytmFetch('search',{context:context(),query,params})}
+      if(!d?.contents)throw new Error('YouTube Music sent no search results.');   // not the same as nothing found
+      return M.rows(d);
+    };
+    const songs=[];
+    for(const q of qs){
+      const found=await search(q,ONLY_SONGS),hit=M.pick(t,found);
+      if(hit)return hit;
+      songs.push(found);
+    }
+    // every search has the same song first: it may be it under a name in another script
+    if(songs[0].length&&songs.every(f=>f[0]?.videoId===songs[0][0].videoId)){const hit=M.pick(t,songs[0],true);if(hit)return hit}
+    const video=M.pick(t,await search(qs[0],ONLY_VIDEOS));
+    if(!video&&signedIn)throw new Error('YouTube Music refuses signed-out searches for now.');
+    return video;
   }
   async function createPlaylist(title,description=''){
     const d=await ytmFetch('playlist/create',{context:context(),title,description,privacyStatus:'PRIVATE'});
@@ -107,7 +109,8 @@
     for(let i=0;i<videoIds.length;i+=CHUNK){
       const chunk=videoIds.slice(i,i+CHUNK).filter(Boolean);
       if(!chunk.length)continue;
-      const d=await ytmFetch('browse/edit_playlist',{context:context(),playlistId,actions:chunk.map(id=>({action:'ACTION_ADD_VIDEO',addedVideoId:id}))});
+      // vivi+ hook: no check for doubles, or a playlist with a song twice has the whole request refused
+      const d=await ytmFetch('browse/edit_playlist',{context:context(),playlistId,actions:chunk.map(id=>({action:'ACTION_ADD_VIDEO',addedVideoId:id,dedupeOption:'DEDUPE_OPTION_SKIP'}))});
       // Only count a chunk as added when YouTube Music explicitly confirms
       // success. A missing/ambiguous response is treated as 0 added, not as
       // a guessed success — better to under-report than to lie about it.
@@ -136,7 +139,7 @@
         const th = h.accountPhoto?.thumbnails || [];
         out.photo = th.length ? th[th.length - 1].url || '' : '';
       }
-    } catch {}
+    } catch (e) { if (e?.limited) throw e; }   // vivi+ hook: limited is not another account
     const sync = String(cfg('DATASYNC_ID') || cfg('DELEGATED_SESSION_ID') || '');
     out.key = [sync, out.email, out.handle, out.name, cfg('SESSION_INDEX') ?? ''].join('|');
     return out;
@@ -148,16 +151,16 @@
     return {ok:true,title:document.title||'YouTube Music',account:await accountInfo()};
   }
   window.addEventListener('message', async ev=>{
-    if(ev.source!==window || ev.data?.source!=='VIVI_YTM_TRANSFER_CONTENT') return;
+    if(ev.source!==window || ev.data?.source!=='VIVI_YTM_TRANSFER_CONTENT_2') return;
     const {id,op,payload}=ev.data;
-    const reply={source:'VIVI_YTM_TRANSFER_PAGE',id};
+    const reply={source:'VIVI_YTM_TRANSFER_PAGE_2',id};
     try {
       if(op==='READY') reply.result=await ready();
       else if(op==='SEARCH') reply.result={ok:true,result:await searchTrack(payload.track)};
       else if(op==='CREATE') reply.result={ok:true,playlistId:await createPlaylist(payload.title,payload.description||'')};
       else if(op==='ADD') reply.result={ok:true,added:await addVideos(payload.playlistId,payload.videoIds||[])};
       else throw new Error('Unknown YouTube Music transfer operation.');
-    } catch(e) { reply.result={ok:false,error:e?.message||String(e)}; }
+    } catch(e) { reply.result={ok:false,error:e?.message||String(e),limited:!!e?.limited}; }
     window.postMessage(reply,'*');
   });
 })();
