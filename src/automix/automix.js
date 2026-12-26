@@ -2160,7 +2160,6 @@
   // downbeat (its first 10 s; else from its start), at its own speed, under 8 beats of echo.
   // The repeated beat may not be sung; at most 12 s of music earlier than the anchor (`reach`:
   // 24 s as the last try before a hand-over, V2_LAST_REACH_SEC).
-  // The echo's steps and values adapted from Prism's MixMoves (GPL-3.0); where it goes is ours.
   const ECHO_BEATS = 8, ECHO_FEEDBACK = 0.53, ECHO_CUT_SEC = 0.01, ECHO_FIRST_BEAT_MAX_SEC = 10;
   function echoOut(cur, next, g, toGrid, lo, reason, reach = MAX_DISCARD_SEC) {
     const beats = pinnedBars ? pinnedBars * 4 : ECHO_BEATS;   // a length picked: the echo runs it
