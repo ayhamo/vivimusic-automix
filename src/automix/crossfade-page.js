@@ -263,12 +263,14 @@
     return p;
   }
 
-  // One client: Opus then AAC. A refused URL gets one fresh one for the same file.
+  // One client: Opus then AAC. A refused URL gets a fresh one for the same file, with a new visitor id:
+  // three ids in all, as about one new id in four is refused too (measured by Prism).
   async function tryClient(id, c, wanted) {
-    const formats = await resolveFormats(id, c);
+    let formats = await resolveFormats(id, c), ids = 1;
     let lastErr = null;
-    for (let f of formats) {
-      for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < formats.length; i++) {
+      for (;;) {
+        const f = formats[i];
         try {
           const file = await download(f, wanted);
           if (!file) return null;
@@ -277,14 +279,15 @@
           lastErr = e;
           if (!wanted()) return null;
           if (e.slow) throw e;
-          if (!e.refused || pass === 1) break;
+          if (!e.refused || ids === 3) break;
           // (the phone, 2026-12-11: YouTube can serve a visitor id only a file's first 1 MB and refuse the
           // rest, with no pcm2 on its links; a new visitor id gets the whole file: so it is dropped first)
           YTC.forget?.(c);
-          log('download refused (' + e.message + '): a new visitor id for ' + c.name + ', once more');
-          const again = (await resolveFormats(id, c)).find((x) => x.itag === f.itag);
-          if (!again || again.size !== f.size) break;
-          f = again;
+          log('download refused (' + e.message + '): a new visitor id for ' + c.name + ', try ' + ++ids + ' of 3');
+          // (the other format's link too: the old one is still the refused id's)
+          const now = await resolveFormats(id, c), again = (x) => now.find((n) => n.itag === x.itag && n.size === x.size);
+          formats = formats.map((x) => again(x) || x);
+          if (!again(f)) break;
         }
       }
     }

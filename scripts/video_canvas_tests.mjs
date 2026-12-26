@@ -296,7 +296,9 @@ const flat = (v) => new Array(W * H).fill(v);
     return [got, asked, forgot.join()].join('|');
   };
   check('a refused clip is asked once more with a new visitor id', await run('HTTP 403 for bytes 1-2', { toString: () => 'clip' }) === 'clip|2|v0');
-  check('refused again: given up', await run('HTTP 403 for bytes 1-2', 'HTTP 403 for bytes 3-4') === 'HTTP 403 for bytes 3-4|2|v0');
+  check('refused again: a third visitor id', await run('HTTP 403 for bytes 1-2', 'HTTP 403 for bytes 3-4', { toString: () => 'clip' }) === 'clip|3|v0,v0');
+  check('three visitor ids refused: given up', await run('HTTP 403 for bytes 1-2', 'HTTP 403 for bytes 3-4', 'HTTP 403 for bytes 5-6') === 'HTTP 403 for bytes 5-6|3|v0,v0');
+  check('another failure on the second: not asked again', await run('HTTP 403 for bytes 1-2', 'network') === 'network|2|v0');
   check('another failure is not asked again', await run('network') === 'network|1|' && await run('answer too big') === 'answer too big|1|');
 }
 console.log(`\n${n - failed}/${n} passed`);

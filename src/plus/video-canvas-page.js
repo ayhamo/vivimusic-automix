@@ -1506,14 +1506,16 @@
     return { bytes: out.bytes, meta };
   }
 
-  // YouTube serves some visitor ids only a file's first 1 MB: once more with a new one, as the songs' download does
+  // YouTube serves some visitor ids only a file's first 1 MB: again with a new one, as the songs' download does.
+  // Three ids in all: about one new id in four is refused too (measured by Prism)
   async function clipOrAgain(song) {
-    answered = null;
-    try { return await clip(song); } catch (e) {
-      if (!e.refused || !/^HTTP 403/.test(e.message) || !answered) throw e;
-      log('refused (' + e.message + '): a new visitor id for ' + answered.name + ', once more');
-      window.__viviYtClients.forget(answered);
-      return clip(song);
+    for (let ids = 1; ; ids++) {
+      answered = null;
+      try { return await clip(song); } catch (e) {
+        if (ids === 3 || !e.refused || !/^HTTP 403/.test(e.message) || !answered) throw e;
+        log('refused (' + e.message + '): a new visitor id for ' + answered.name + ', try ' + (ids + 1) + ' of 3');
+        window.__viviYtClients.forget(answered);
+      }
     }
   }
 

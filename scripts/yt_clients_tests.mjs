@@ -308,7 +308,13 @@ const abort = Object.assign(new Error('aborted'), { name: 'AbortError' }), dropp
   r = await song(answer, (n) => (n === 1 ? { bytes: 40 } : {}));
   check('cut short: a new visitor id, once more', r.said.state === 'ready' && r.said.client === 'one' && r.forgot.join() === 'one' && r.asked.length === 2, r);
   r = await song(answer, (n, url) => (/one/.test(url) ? { status: 403 } : {}));
-  check('refused twice: the second client', r.said.state === 'ready' && r.said.client === 'two' && r.asked.length === 3, r);
+  check('three visitor ids refused: the second client', r.said.state === 'ready' && r.said.client === 'two' && r.asked.length === 4 && r.forgot.join() === 'one,one', r);
+  r = await song(answer, (n) => (n < 3 ? { status: 403 } : {}));
+  check('two visitor ids refused: the third gets the song', r.said.state === 'ready' && r.said.client === 'one' && r.asked.length === 3 && r.forgot.join() === 'one,one', r);
+  let v = 0;   // two formats, their links marked with the visitor id they were given to
+  const both = async (name) => { v++; return { streamingData: { adaptiveFormats: [[251, 'audio/webm'], [140, 'audio/mp4']].map(([itag, mimeType]) => ({ itag, url: `https://x.googlevideo.com/${name}?v=${v}&i=${itag}`, mimeType, contentLength: String(SIZE), bitrate: 1 })) } }; };
+  r = await song(both, (n, url) => (/i=251/.test(url) ? { status: 403 } : {}));
+  check('three ids for both formats together, and AAC asked with the last one\'s link', r.said.state === 'ready' && r.asked.map((u) => u.match(/v=(\d)&i=(\d+)/).slice(1).join(':')).join() === '1:251,2:251,3:251,3:140' && r.forgot.length === 2, r);
   r = await song(answer, (n) => (n === 1 ? { status: 410 } : {}));
   check('410 is a refusal too, not asked again as it is', r.said.state === 'ready' && r.forgot.join() === 'one', r);
   r = await song(answer, (n) => (n < 3 ? 'network' : {}));
