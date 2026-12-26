@@ -3,7 +3,7 @@
 // seek bar, and "Your best part", the listener's own per song (storage.local viviBestPartMine).
 // The part itself comes from the page (src/plus/video-canvas-page.js op 'bestpart': the most replayed
 // stretch, else the chorus of the lyrics, snapped to a lyric line); seeking goes through seek-page.js.
-// When the button shows (`shows`) and the texts are adapted from Prism (GPL-3.0).
+// When the button shows (`shows`), the texts and the "Your best part" editor are adapted from Prism (GPL-3.0).
 'use strict';
 
 (() => {
