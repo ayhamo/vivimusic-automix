@@ -1,10 +1,8 @@
-## Changed
-
-- **Spotify transfer:** only the right song is added. If YouTube Music doesn't have it, the list shows it as not found, and you no longer get a different song in its place.
-- **Limits during a transfer:** when YouTube asks for a break, the transfer waits longer and then goes on. Songs it could not search for are listed as "not searched", separate from the ones not found.
-
-## Fixed
-
-- **Stop button:** it now also works while songs are being added to the playlist.
-- **Automix:** songs load more reliably for the mixes.
-- **Video canvas:** when YouTube refuses a video, the extension asks for it again.
+- **Fixed:** the Spotify transfer could stop early in Liked Songs or a playlist and leave out the songs after that point.
+- **Fixed:** songs with titles in Japanese, Chinese, Korean, Arabic and other non-Latin letters could show the lyrics of a different song.
+- **Fixed:** a lyrics timing correction saved for one song with a non-Latin title could also change another song. Corrections saved earlier for such songs need to be set once more.
+- **Fixed:** some songs without singing showed the Chinese text for "Pure music, please enjoy" as their lyrics. They now count as instrumental.
+- **Fixed:** animated covers could be missing for artists whose names are in non-Latin letters.
+- **Fixed:** Korean lyrics in Latin letters spelled some words wrong. For example, 좋습니다 is now "joseumnida".
+- **Fixed:** holding down Space, K or Shift+N during a mix could start the music again or skip one song too many.
+- **Fixed:** Automix and the video canvas gave up too early when YouTube refused a song or a video. They now keep trying longer.
