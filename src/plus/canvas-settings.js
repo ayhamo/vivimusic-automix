@@ -10,8 +10,8 @@
  *                          within the cap (ties: higher bandwidth), else the fewest pixels
  *   capOf(quality)         '360' | '720' | '1080' | 'original' -> 360 | 720 | 1080 | null
  *
- * Adapted: parseOrder, parseEnabled, storeEnabled and pickVariant from Metrolist (GPL-3.0), songMenu
- * and pickPart from Prism (GPL-3.0).
+ * Adapted: parseEnabled, storeEnabled and pickVariant from Metrolist (GPL-3.0), songMenu and pickPart
+ * from Prism (GPL-3.0).
  *
  * Storage keys (chrome.storage.local) with their defaults: KEYS.
  * globalThis.__viviCanvasSettings

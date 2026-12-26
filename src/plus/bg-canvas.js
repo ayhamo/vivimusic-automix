@@ -3,8 +3,7 @@
 // Spotify's search (pathfinder searchTopResultsList), the match rules, and the canvas from
 // Spotify's own pathfinder `canvas` query (the public mirror now answers 402).
 // Only https scdn.co media is taken.
-// Adapted from Metrolist (GPL-3.0): the search, the match rules and the canvas query from its DirectCanvasProvider,
-// the tokens from its Totp.kt and Auth.kt.
+// The search, the match rules and the canvas query are adapted from Metrolist's DirectCanvasProvider (GPL-3.0).
 //
 // Loaded after spotify.js and background.js. It wraps upstream's spotifyCanvasForTrack (a global
 // function, called by background.js for VIVI_SPOTIFY_CANVAS), so upstream's file is unchanged:

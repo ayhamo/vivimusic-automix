@@ -1,6 +1,7 @@
 // Vivimusic Web+: the lyrics rules (spec/lyrics/lyrics.md) as pure functions, for the lyrics panel
 // (src/plus/lyrics-ui-plus.js) and scripts/lyrics_cases_tests.mjs. Times in ms.
-// activeLines, sides, gaps and the reading of an LRC file's offset are adapted from Metrolist (GPL-3.0).
+// activeLines, sides, gaps and the reading of an LRC file's offset are adapted from Metrolist (GPL-3.0);
+// the first three go back to YouLyPlus (MIT).
 'use strict';
 
 (() => {
