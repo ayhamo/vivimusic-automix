@@ -27,7 +27,8 @@ function page(answer, stored = {}, blocked = false) {
       const endpoint = url.replace('/youtubei/v1/', '').split('?')[0], body = JSON.parse(o.body);
       calls.push({ endpoint, body, headers: o.headers, credentials: o.credentials });
       const j = answer(endpoint, body, o.headers);
-      return { ok: true, status: 200, json: async () => j };
+      if (typeof j === 'number') return { ok: false, status: j, json: async () => ({}) };
+      return { ok: true, status: 200, json: async () => { if (j === undefined) throw new SyntaxError('empty body'); return j; } };
     },
   };
   ctx.window = ctx;
@@ -46,7 +47,7 @@ const visitorAnswer = () => ({ responseContext: { visitorData: 'V' + ++seq } });
 // a visitor id per client, kept, sent in the header and the body; no cookies
 {
   const p = page((e) => (e === 'visitor_id' ? visitorAnswer() : ok()));
-  const [vision, androidVr] = p.Y.CLIENTS;
+  const vision = p.Y.CLIENTS[0], androidVr = p.Y.CLIENTS.at(-1);
   await p.Y.player(vision, 'aaa');
   await p.Y.player(androidVr, 'aaa');
   await p.Y.player(vision, 'bbb');
@@ -59,7 +60,8 @@ const visitorAnswer = () => ({ responseContext: { visitorData: 'V' + ++seq } });
   check('the client name and version headers are sent', players[0].headers['X-YouTube-Client-Name'] === '101' && players[0].headers['X-YouTube-Client-Version'] === '1.02', players[0].headers);
   const c = players[0].body.context.client;
   check('visionOS as the app sends it', c.osVersion === '26.6.1' && /^com\.google\.visionosyoutube\/1\.02 \(RealityDevice14,1;/.test(c.userAgent) && c.id === undefined, c);
-  check('the clients in order: visionOS 1.02, then Android VR', p.Y.CLIENTS.map((x) => x.name).join() === 'visionOS 1.02,Android VR', p.Y.CLIENTS.map((x) => x.name));
+  check('the clients in order: visionOS 1.02, visionOS 0.1, Android VR', p.Y.CLIENTS.map((x) => x.name).join() === 'visionOS 1.02,visionOS 0.1,Android VR', p.Y.CLIENTS.map((x) => x.name));
+  check('the canvas has two clients', p.Y.CLIENTS.filter((x) => x.client.clientName === 'VISIONOS').length === 2);
 }
 
 // a bot check on a visitor id over a minute old: a new one, asked once more
@@ -86,6 +88,26 @@ const visitorAnswer = () => ({ responseContext: { visitorData: 'V' + ++seq } });
   await p.Y.player(p.Y.CLIENTS[0], 'aaa').catch((e) => { why = e.message; });
   const asks = p.calls.filter((x) => x.endpoint === 'player').length;
   check('a bot check on a fresh visitor id fails at once', asks === 1 && /not a bot/.test(why) && p.Y.isBotCheck(why), { asks, why });
+}
+
+// a visitor id that only gets HTTP 400 or an empty answer: dropped, asked once more with a new one; when
+// that fails too it throws after 2 asks, so the caller goes on with the next client
+{
+  const noStreams = { playabilityStatus: { status: 'OK' }, streamingData: { adaptiveFormats: [] } };
+  for (const [what, bad] of [['HTTP 400', 400], ['an empty body', undefined], ['no status', {}], ['no streams', noStreams]]) {
+    let first = true;
+    const p = page((e) => { if (e === 'visitor_id') return visitorAnswer(); if (first) { first = false; return bad; } return ok(); });
+    const j = await p.Y.player(p.Y.CLIENTS[1], 'aaa').catch((e) => e);
+    const ids = p.calls.filter((x) => x.endpoint === 'player').map((x) => x.headers['X-Goog-Visitor-Id']);
+    check(what + ': asked once more with a new visitor id', j?.playabilityStatus?.status === 'OK' && ids.length === 2 && ids[0] !== ids[1], ids);
+    const q = page((e) => (e === 'visitor_id' ? visitorAnswer() : bad));
+    let why = '';
+    await q.Y.player(q.Y.CLIENTS[1], 'aaa').catch((e) => { why = e.message; });
+    check(what + ' twice: fails after 2 asks', why && q.calls.filter((x) => x.endpoint === 'player').length === 2, why);
+  }
+  const s = page((e) => (e === 'visitor_id' ? visitorAnswer() : 503));
+  await s.Y.player(s.Y.CLIENTS[0], 'aaa').catch(() => {});
+  check('HTTP 503 is not the visitor id: no new one', s.calls.filter((x) => x.endpoint === 'player').length === 1);
 }
 
 // visionOS streams in the attestation test (pcm2=yes): another visitor id, at most 3 asks

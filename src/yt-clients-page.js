@@ -13,8 +13,12 @@
  *  - visionOS answers with streams marked pcm2=yes (an attestation test the real app answers on the
  *    device) stop after about a minute: another visitor id, at most 3 in all.
  *  - visionOS 1.02 as the app sends it (visionOS 26.6.1, the visionosyoutube user agent); Morphe dropped
- *    1.03 as no longer reliable (653aa6af3). Then Android VR as Morphe's "Android VR Downgraded" (Pico 4,
- *    1.64.34: plain stream URLs, no SABR), last, since signed out it may not play everything.
+ *    1.03 as no longer reliable (653aa6af3). Then visionOS 0.1 with the values Metrolist 14.2.1 sends
+ *    (Morphe used it before 1.02), so the music-video canvas, visionOS only, has a second one. Then
+ *    Android VR as Morphe's "Android VR Downgraded" (Pico 4, 1.64.34: plain stream URLs, no SABR), last,
+ *    since signed out it may not play everything.
+ *  - some visitor ids only ever get HTTP 400 or an answer without streams (Metrolist: 2 of 48): the id is
+ *    dropped and the song asked once more with a new one, then the next client's turn comes.
  * Morphe's first client for YouTube Music, TV signed in, needs a JavaScript challenge solver and SABR,
  * which this extension does not have.
  */
@@ -32,6 +36,16 @@
         clientName: 'VISIONOS', clientVersion: '1.02', deviceMake: 'Apple', deviceModel: 'RealityDevice14,1',
         osName: 'visionOS', osVersion: '26.6.1',
         userAgent: 'com.google.visionosyoutube/1.02 (RealityDevice14,1; U; CPU visionOS 26_6_1 like Mac OS X; en_US) gzip',
+      },
+    },
+    {
+      name: 'visionOS 0.1',
+      id: 101,
+      range: Infinity,
+      client: {
+        clientName: 'VISIONOS', clientVersion: '0.1', deviceMake: 'Apple', deviceModel: 'RealityDevice14,1',
+        osName: 'VISION_OS', osVersion: '1.3', platform: 'MOBILE',
+        userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15',
       },
     },
     {
@@ -77,8 +91,11 @@
         },
         body: JSON.stringify(body),
       });
-      if (!res.ok) throw new Error(endpoint.split('?')[0] + ' HTTP ' + res.status);
-      return await res.json();
+      if (!res.ok) throw Object.assign(new Error(endpoint.split('?')[0] + ' HTTP ' + res.status), { badId: res.status === 400 });
+      try { return await res.json(); } catch (e) {
+        if (e?.name === 'AbortError') throw e;
+        throw Object.assign(new Error(endpoint.split('?')[0] + ' answered nothing'), { badId: true });
+      }
     } catch (e) {
       throw e?.name === 'AbortError' ? new Error(endpoint.split('?')[0] + ' timed out') : e;
     } finally { clearTimeout(timer); }
@@ -121,6 +138,7 @@
   }
 
   const botChecked = (ps) => ps?.status !== 'OK' && /not a bot/i.test(String(ps?.reason || '') + JSON.stringify(ps?.errorScreen || ''));
+  const hasStreams = (j) => (j?.streamingData?.adaptiveFormats || []).some((f) => f.url);
   const pcm2 = (j) => (j?.streamingData?.adaptiveFormats || []).some((f) => { try { return new URL(f.url).searchParams.get('pcm2') === 'yes'; } catch { return false; } });
 
   // The player answer for `videoId` as client `c`: { j } with status OK, or throws with the reason.
@@ -129,9 +147,17 @@
     let renewed = false;
     for (let attempt = 1; attempt <= 3; attempt++) {
       const v = await visitorFor(c);
-      const j = await ask(v);
+      let j;
+      try {
+        j = await ask(v);
+        if (!j?.playabilityStatus?.status) throw Object.assign(new Error('player answered nothing'), { badId: true });
+        if (j.playabilityStatus.status === 'OK' && !hasStreams(j)) throw Object.assign(new Error('player OK but no streams'), { badId: true });
+      } catch (e) {
+        if (e.badId && v && !renewed && attempt < 3) { discard(c, v); renewed = true; continue; }
+        throw e;
+      }
       adopt(c, j, v);
-      const ps = j.playabilityStatus || {};
+      const ps = j.playabilityStatus;
       if (ps.status === 'OK') {
         if (c.client.clientName === 'VISIONOS' && pcm2(j)) {
           // its streams need the app's attestation answer: another visitor id
