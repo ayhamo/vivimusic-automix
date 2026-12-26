@@ -1,9 +1,10 @@
-## New
+## Changed
 
-- **Instrumental songs:** the lyrics panel now says "Instrumental" when LRCLIB marks a song as having no singing and no other source has lyrics for it.
-- **Last.fm likes:** Last.fm currently refuses likes from this app. You now see a message about it once per browser start, and a note in the settings. Last.fm still accepts the songs you play.
+- **Spotify transfer:** only the right song is added. If YouTube Music doesn't have it, the list shows it as not found, and you no longer get a different song in its place.
+- **Limits during a transfer:** when YouTube asks for a break, the transfer waits longer and then goes on. Songs it could not search for are listed as "not searched", separate from the ones not found.
 
 ## Fixed
 
-- **Wrong lyrics:** when LRCLIB has no exact match, the search result must now have the same title, artist and about the same length. If nothing fits, you see no lyrics instead of another song's.
-- **LRCLIB limits:** when LRCLIB says it gets too many requests, the extension waits before asking again. The other lyrics sources keep working meanwhile.
+- **Stop button:** it now also works while songs are being added to the playlist.
+- **Automix:** songs load more reliably for the mixes.
+- **Video canvas:** when YouTube refuses a video, the extension asks for it again.
