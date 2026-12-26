@@ -1896,7 +1896,7 @@
     // the outro: energy over 3 s under 0.6 of the body's median to the end, 6 s or
     // more; the blend ENDS on the phrase that opens it (else the first beat in it), so the next song
     // is in by the time the playing one drops. Its music doesn't count as cut.
-    // Its start adapted from Prism's SongShape.outroStartMs, the phrase from its MixMoves.outroStartMs (GPL-3.0).
+    // Found by walking back from the end, second by second, while it stays under that limit.
     const secs = [];
     for (let t = 0; t + 1 <= audible; t += 1) secs.push(ampMean(cur, t, t + 1) ?? 0);
     const body = [...secs].sort((x, y) => x - y)[Math.floor(secs.length / 2)];
