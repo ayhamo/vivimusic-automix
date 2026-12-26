@@ -275,7 +275,7 @@
       songs.set(d.id, { ...f, state: d.state, why: d.why || '', client: d.client || '', at: performance.now() });
       if (analyseWhenIn.delete(d.id) && d.state === 'ready') window.__viviAutomix?.request(d.id, true);
     } else if (d.type === 'range') {
-      // a song file the page may not fetch itself (CORS after redirects): fetched
+      // a song file, which the page may not always fetch itself (CORS after redirects): fetched
       // here, where fetch goes through the background worker (net.js). Only YouTube's media servers.
       let host = '';
       try { host = new URL(d.url).hostname; } catch { /* bad URL */ }
@@ -284,7 +284,7 @@
       try { https = new URL(d.url).protocol === 'https:'; } catch { /* bad URL */ }
       if (!https || !host.endsWith('.googlevideo.com')) { reply({ ok: false, why: 'host not allowed' }); return; }
       // (the page's own wait is a little longer: a whole song on a slow connection takes a while)
-      fetch(d.url, { credentials: 'omit', signal: AbortSignal.timeout(d.whole ? 110000 : 28000) })
+      fetch(d.url, { credentials: 'omit', signal: AbortSignal.timeout(110000) })
         .then(async (r) => { const bytes = await r.arrayBuffer(); reply({ ok: true, status: r.status, bytes }, [bytes]); })
         .catch((e) => reply({ ok: false, why: String(e?.message || e) }));
     } else if (d.type === 'vivi-dev-test') {

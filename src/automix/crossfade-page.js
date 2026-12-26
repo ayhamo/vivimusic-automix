@@ -158,15 +158,12 @@
   // which we download in full right after the song starts.
   // Same-origin call from the page: an extension Origin gets a 403 here.
   //
-  // Measured 6 Nov 2026: VISIONOS URLs serve the whole file, any range.
-  // ANDROID_VR URLs serve ranges of at most 512 KB and refuse every byte
-  // past the first ~1 MB; it stays last in case that cap is lifted. IOS and
+  // Measured 6 Nov 2026: VISIONOS URLs serve the whole file, any range. IOS and
   // ANDROID only answer with SABR now, the music/creator apps want a login.
   //
   // Fallbacks, in order: each client in turn; for each, the Opus file then
-  // the AAC one; every URL is downloaded from its last piece on (where a capped
-  // URL refuses), so a dead client costs one request; a URL refused
-  // mid-download is resolved once more; network errors are retried with a
+  // the AAC one, whole in one request; a URL refused or cut short
+  // is resolved once more; network errors are retried with a
   // backoff; the file must decode before it counts. crossfade.js asks once
   // more later in the song if all of that failed, and the web player's own
   // buffer stays the last resort when automix asks for the outro.
@@ -213,80 +210,44 @@
     return picks.map((f) => ({ url: f.url, size: Number(f.contentLength), initEnd: Number(f.initRange?.end) || 0, itag: f.itag, musicVideo }));
   }
 
-  // Some files are served after two redirects between Google's servers: the
-  // browser then sends Origin "null" and the last server's reply fails the
-  // CORS check ("Failed to fetch", every time, for that song). The
-  // extension's background worker is not bound by CORS, so crossfade.js
-  // fetches those bytes through it (measured 10 Nov 2026: 2 MB in ~0.4 s).
-  const viaExtension = new Set();   // URLs the page itself can't fetch
+  // The file is fetched by the extension's background worker (through crossfade.js), not by the page: some
+  // files come after two redirects between Google's servers, the browser then sends Origin "null" and the last
+  // server's reply fails the CORS check (1 song in 4, measured 2026-12-11).
   const relayWait = new Map();      // rid -> { resolve, reject, timer }
   let relaySeq = 0;
-  function relayRange(url, whole = false) {
+  function relay(url) {
     return new Promise((resolve, reject) => {
       const rid = ++relaySeq;
-      const timer = setTimeout(() => { relayWait.delete(rid); reject(new Error('extension fetch timed out')); }, whole ? 115000 : 30000);
+      const timer = setTimeout(() => { relayWait.delete(rid); reject(new Error('extension fetch timed out')); }, 115000);
       relayWait.set(rid, { resolve, reject, timer });
-      say({ type: 'range', rid, url, whole });
+      say({ type: 'range', rid, url });
     });
   }
-  // A whole file in one range always goes through the extension: a page fetch blocked by CORS
-  // (1 song in 4, measured 2026-12-11) is a request spent for nothing before the relay gets it.
-  async function getRange(url, a, b, whole = false) {
-    const ranged = url + '&range=' + a + '-' + b;
-    if (whole || viaExtension.has(url)) return relayRange(ranged, whole);
-    try {
-      return await fetch(ranged, { credentials: 'omit', signal: AbortSignal.timeout(30000) });
-    } catch (e) {
-      if (!(e instanceof TypeError)) throw e;
-      if (viaExtension.size > 20) viaExtension.clear();
-      viaExtension.add(url);
-      log('the page may not fetch this file (CORS); fetching it through the extension');
-      return relayRange(ranged);
-    }
-  }
 
-  // Bytes a..b of `url`; null when the song changed meanwhile. A refusal
+  // The whole file `f`; null when the song changed meanwhile. A refusal
   // (403/404/410) throws at once with .refused; anything else is retried.
-  async function fetchRange(url, a, b, wanted, whole = false) {
+  async function download(f, wanted) {
     let last = '';
     for (let attempt = 0; attempt < 3; attempt++) {
       if (attempt) await sleep(600 * 2 ** attempt);
       if (!wanted()) return null;
       try {
-        const res = await getRange(url, a, b, whole);
+        const res = await relay(f.url + '&range=0-' + (f.size - 1));
         if (!wanted()) return null;
-        if (res.status === 403 || res.status === 404 || res.status === 410) throw refused('HTTP ' + res.status + ' at ' + Math.round(a / 1024) + ' KB');
+        if (res.status === 403 || res.status === 404 || res.status === 410) throw refused('HTTP ' + res.status);
         if (!res.ok) { last = 'HTTP ' + res.status; continue; }
         const u = new Uint8Array(await res.arrayBuffer());
-        if (u.byteLength === b - a + 1) return u;
-        // (a whole file cut short: the visitor id's cap, refused as such, not retried as it is)
-        if (whole) throw refused('cut short at ' + Math.round(u.byteLength / 1024) + ' KB of ' + Math.round((b - a + 1) / 1024));
-        last = 'short read at ' + Math.round(a / 1024) + ' KB';
+        if (u.byteLength === f.size) return u;
+        // (cut short: the visitor id's cap, refused as such, not retried as it is)
+        throw refused('cut short at ' + Math.round(u.byteLength / 1024) + ' KB of ' + Math.round(f.size / 1024));
       } catch (e) {
         if (e.refused) throw e;
         last = String(e?.message || e);
-        // (a whole song that didn't make it in 110 s won't the next time either: not asked for again and again)
-        if (whole && /time[d-]? ?out|abort/i.test(last)) throw Object.assign(new Error('too slow: ' + last), { slow: true });
+        // (a song that didn't make it in 110 s won't the next time either: not asked for again and again)
+        if (/time[d-]? ?out|abort/i.test(last)) throw Object.assign(new Error('too slow: ' + last), { slow: true });
       }
     }
     throw new Error(last || 'network error');
-  }
-
-  // The last piece first: a URL cut off partway (googlevideo stops unattested streams early) is
-  // refused there before the rest is fetched, which a separate probe of the end used to check at the
-  // cost of one more request per song.
-  async function download(f, step, wanted) {
-    const file = new Uint8Array(f.size);
-    const starts = [];
-    for (let at = 0; at < f.size; at += step) starts.push(at);
-    starts.unshift(starts.pop());
-    for (const at of starts) {
-      const end = Math.min(f.size, at + step) - 1;
-      const r = await fetchRange(f.url, at, end, wanted, at === 0 && end === f.size - 1);
-      if (!r) return null;
-      file.set(r, at);
-    }
-    return file;
   }
 
   // Index the file and make sure its outro actually decodes here.
@@ -302,16 +263,14 @@
     return p;
   }
 
-  // One client: Opus then AAC. Each URL is downloaded from its last piece on;
-  // one whose last piece came and is refused later was likely stood down
-  // mid-download, so it gets one fresh URL for the same file.
+  // One client: Opus then AAC. A refused URL gets one fresh one for the same file.
   async function tryClient(id, c, wanted) {
     const formats = await resolveFormats(id, c);
     let lastErr = null;
     for (let f of formats) {
       for (let pass = 0; pass < 2; pass++) {
         try {
-          const file = await download(f, c.range, wanted);
+          const file = await download(f, wanted);
           if (!file) return null;
           return { ...(await prepareFile(file, f.initEnd)), itag: f.itag, size: f.size, musicVideo: f.musicVideo };
         } catch (e) {
@@ -800,7 +759,7 @@
     } else if (d.type === 'play') {
       try { moviePlayer()?.playVideo?.(); } catch { /* ignore */ }
     } else if (d.type === 'range') {
-      // bytes crossfade.js fetched through the extension (see relayRange)
+      // bytes crossfade.js fetched through the extension (see relay)
       const w = relayWait.get(d.rid);
       if (!w) return;
       relayWait.delete(d.rid);

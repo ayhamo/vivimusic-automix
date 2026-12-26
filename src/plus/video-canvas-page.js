@@ -1148,12 +1148,13 @@
    * the clients, their visitor ids and the bot check as src/yt-clients-page.js (Morphe's way). When no client
    * plays it: an answer with only the status, for the log.
    */
+  let answered = null;   // the client that answered last
   async function visionPlayer(videoId) {
     const YTC = window.__viviYtClients;
     let status = '';
     const why = [];
-    for (const c of YTC.CLIENTS.filter((x) => x.client.clientName === 'VISIONOS')) {
-      try { return await YTC.player(c, videoId); } catch (e) {
+    for (const c of YTC.CLIENTS) {
+      try { const j = await YTC.player(c, videoId); answered = c; return j; } catch (e) {
         const text = String((e && e.message) || e);
         why.push(c.name + ': ' + text);
         // YouTube's own word on the video; an "OK" that failed or an HTTP error says nothing about it, and
@@ -1505,6 +1506,17 @@
     return { bytes: out.bytes, meta };
   }
 
+  // YouTube serves some visitor ids only a file's first 1 MB: once more with a new one, as the songs' download does
+  async function clipOrAgain(song) {
+    answered = null;
+    try { return await clip(song); } catch (e) {
+      if (!e.refused || !/^HTTP 403/.test(e.message) || !answered) throw e;
+      log('refused (' + e.message + '): a new visitor id for ' + answered.name + ', once more');
+      window.__viviYtClients.forget(answered);
+      return clip(song);
+    }
+  }
+
   // ═════════════════════════════ the page: cache ═════════════════════════════
   // Phone: CanvasCache "mv:<song>" (a clip at any age, a miss for 24 h, errors not saved),
   // clip files mv_<song>.mp4 kept under 80 MB, least recently shown first out.
@@ -1653,7 +1665,7 @@
     while (queue.length) {
       const job = queue.shift();
       try {
-        const got = await clip(job.song);
+        const got = await clipOrAgain(job.song);
         if (got.meta || (got.none && !(job.song.choice && job.song.choice.only))) await save(job.song.ck, got);
         job.resolve(got);
       } catch (e) {

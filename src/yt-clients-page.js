@@ -14,9 +14,8 @@
  *    device) stop after about a minute: another visitor id, at most 3 in all.
  *  - visionOS 1.02 as the app sends it (visionOS 26.6.1, the visionosyoutube user agent); Morphe dropped
  *    1.03 as no longer reliable (653aa6af3). Then visionOS 0.1 with the values Metrolist 14.2.1 sends
- *    (Morphe used it before 1.02), so the music-video canvas, visionOS only, has a second one. Then
- *    Android VR as Morphe's "Android VR Downgraded" (Pico 4, 1.64.34: plain stream URLs, no SABR), last,
- *    since signed out it may not play everything.
+ *    (Morphe used it before 1.02), so the songs and the music-video canvas have a second one. Morphe's Android
+ *    VR isn't asked: every visitor id gets only a file's first 1 MB there (0 of 24 whole, 2026-12-26).
  *  - some visitor ids only ever get HTTP 400 or an empty answer (Metrolist: 2 of 48): the id is dropped and
  *    the song asked once more with a new one, then the next client's turn comes. A new id answered the same
  *    says it isn't the id: that client gets no other one for 10 minutes. Nor does a live or SABR-only song.
@@ -27,12 +26,11 @@
   if (window.__viviYtClients) return;
   const CLIENTS = [
     // (visionOS URLs serve the whole file in one range: measured 2026-12-11 on 13 songs of 3.3-6.9 MB,
-    // every one whole; where the page's fetch fails CORS after a redirect, the extension's relay gets it.
+    // every one whole; crossfade-page.js has the extension fetch it.
     // One request per song instead of one per 2 MB. 0.1 too: 9 songs of 2.5-4.1 MB, 2026-12-26)
     {
       name: 'visionOS 1.02',
       id: 101,
-      range: Infinity,
       client: {
         clientName: 'VISIONOS', clientVersion: '1.02', deviceMake: 'Apple', deviceModel: 'RealityDevice14,1',
         osName: 'visionOS', osVersion: '26.6.1',
@@ -42,22 +40,10 @@
     {
       name: 'visionOS 0.1',
       id: 101,
-      range: Infinity,
       client: {
         clientName: 'VISIONOS', clientVersion: '0.1', deviceMake: 'Apple', deviceModel: 'RealityDevice14,1',
         osName: 'VISION_OS', osVersion: '1.3', platform: 'MOBILE',
         userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15',
-      },
-    },
-    {
-      name: 'Android VR',
-      id: 28,
-      // (its URLs serve ranges of at most 512 KB: measured 6 Nov 2026 on 1.65.10)
-      range: 512 * 1024,
-      client: {
-        clientName: 'ANDROID_VR', clientVersion: '1.64.34', deviceMake: 'Pico', deviceModel: 'A8110',
-        osName: 'Android', osVersion: '10', androidSdkVersion: 29,
-        userAgent: 'com.google.android.apps.youtube.vr.pico/1.64.34 (Linux; U; Android 10; eureka-user Build/5.13.7) gzip',
       },
     },
   ];
@@ -169,7 +155,7 @@
       adopt(c, j, v);
       const ps = j.playabilityStatus;
       if (ps.status === 'OK') {
-        if (c.client.clientName === 'VISIONOS' && pcm2(j)) {
+        if (pcm2(j)) {
           // its streams need the app's attestation answer: another visitor id
           discard(c, v);
           if (attempt < 3) continue;

@@ -51,9 +51,9 @@ const visitorAnswer = () => ({ responseContext: { visitorData: 'V' + ++seq } });
 // a visitor id per client, kept, sent in the header and the body; no cookies
 {
   const p = page((e) => (e === 'visitor_id' ? visitorAnswer() : ok()));
-  const vision = p.Y.CLIENTS[0], androidVr = p.Y.CLIENTS.at(-1);
+  const vision = p.Y.CLIENTS[0], second = p.Y.CLIENTS[1];
   await p.Y.player(vision, 'aaa');
-  await p.Y.player(androidVr, 'aaa');
+  await p.Y.player(second, 'aaa');
   await p.Y.player(vision, 'bbb');
   const players = p.calls.filter((c) => c.endpoint === 'player');
   const ids = players.map((c) => c.headers['X-Goog-Visitor-Id']);
@@ -64,10 +64,9 @@ const visitorAnswer = () => ({ responseContext: { visitorData: 'V' + ++seq } });
   check('the client name and version headers are sent', players[0].headers['X-YouTube-Client-Name'] === '101' && players[0].headers['X-YouTube-Client-Version'] === '1.02', players[0].headers);
   const c = players[0].body.context.client;
   check('visionOS as the app sends it', c.osVersion === '26.6.1' && /^com\.google\.visionosyoutube\/1\.02 \(RealityDevice14,1;/.test(c.userAgent) && c.id === undefined, c);
-  check('the clients in order: visionOS 1.02, visionOS 0.1, Android VR', p.Y.CLIENTS.map((x) => x.name).join() === 'visionOS 1.02,visionOS 0.1,Android VR', p.Y.CLIENTS.map((x) => x.name));
+  check('the clients in order: visionOS 1.02, visionOS 0.1', p.Y.CLIENTS.map((x) => x.name).join() === 'visionOS 1.02,visionOS 0.1', p.Y.CLIENTS.map((x) => x.name));
   const w = p.Y.CLIENTS[1].client;
   check('visionOS 0.1 as Metrolist sends it', w.osName === 'VISION_OS' && w.osVersion === '1.3' && w.platform === 'MOBILE' && w.deviceModel === 'RealityDevice14,1' && /Version\/17\.5 Safari/.test(w.userAgent), w);
-  check('the canvas has two clients', p.Y.CLIENTS.filter((x) => x.client.clientName === 'VISIONOS').length === 2);
 }
 
 // a bot check on a visitor id over a minute old: a new one, asked once more
@@ -277,6 +276,47 @@ const abort = Object.assign(new Error('aborted'), { name: 'AbortError' }), dropp
   const [a, b] = p.Y.CLIENTS;
   await p.Y.player(a, 'aaa'); await p.Y.player(b, 'aaa'); await p.Y.player(a, 'bbb'); await p.Y.player(b, 'bbb');
   check('blocked storage: each client keeps its visitor id for the page', p.calls.filter((x) => x.endpoint === 'visitor_id').length === 2);
+}
+
+// ── the whole-song download (crossfade-page.js) over these clients ──
+{
+  const text = readFileSync(new URL('../src/automix/crossfade-page.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const code = text.slice(text.indexOf('  const files = new Map();'), text.indexOf('  // Index the file and make sure')) + text.slice(text.indexOf('  // One client: Opus then AAC.'), text.indexOf('  // EBML variable-length'));
+  const SIZE = 100;
+  // relay(n, url): { status, bytes } or a string (why the extension's fetch failed), for the n-th request
+  const song = async (player, relay, format = {}) => {
+    const said = [], asked = [], forgot = [];
+    const ctx = vm.createContext({
+      console, URL, Response, performance, setTimeout: (f, ms) => (ms > 60000 ? 0 : setTimeout(f, 0)), clearTimeout() {}, log() {}, moviePlayer: () => null,
+      CLIENTS: [{ name: 'one' }, { name: 'two' }], prepareFile: async (file) => ({ file, segs: [1] }),
+      YTC: { player: (c) => player(c.name), forget: (c) => forgot.push(c.name) },
+      say: (m) => {
+        if (m.type !== 'range') { said.push(m); return; }
+        asked.push(m.url);
+        const a = relay(asked.length, m.url), w = ctx.waiting().get(m.rid);
+        if (typeof a === 'string') w.reject(new Error(a)); else w.resolve(new Response(new Uint8Array(a.bytes ?? SIZE), { status: a.status ?? 200 }));
+      },
+    });
+    vm.runInContext(code + '\nvar waiting = () => relayWait, start = prefetchSong, fileNow = (id) => files.get(id);', ctx);
+    // (relay() registers its wait before it asks, so the answer finds it)
+    ctx.start('aaa'); await ctx.fileNow('aaa').done;
+    return { said: said.at(-1), asked, forgot };
+  };
+  const answer = async (name) => ({ streamingData: { adaptiveFormats: [{ itag: 251, url: 'https://x.googlevideo.com/' + name + '?a=1', mimeType: 'audio/webm', contentLength: String(SIZE), bitrate: 1 }] } });
+  let r = await song(answer, () => ({}));
+  check('a song comes whole, in one request', r.said.state === 'ready' && r.said.client === 'one' && r.asked.join() === 'https://x.googlevideo.com/one?a=1&range=0-99', r);
+  r = await song(answer, (n) => (n === 1 ? { bytes: 40 } : {}));
+  check('cut short: a new visitor id, once more', r.said.state === 'ready' && r.said.client === 'one' && r.forgot.join() === 'one' && r.asked.length === 2, r);
+  r = await song(answer, (n, url) => (/one/.test(url) ? { status: 403 } : {}));
+  check('refused twice: the second client', r.said.state === 'ready' && r.said.client === 'two' && r.asked.length === 3, r);
+  r = await song(answer, (n) => (n === 1 ? { status: 410 } : {}));
+  check('410 is a refusal too, not asked again as it is', r.said.state === 'ready' && r.forgot.join() === 'one', r);
+  r = await song(answer, (n) => (n < 3 ? 'network' : {}));
+  check('a network error is asked again', r.said.state === 'ready' && r.asked.length === 3 && !r.forgot.length, r);
+  r = await song(answer, () => 'The operation timed out.');
+  check('too slow: not asked again, not of the second client either', r.said.state === 'failed' && r.asked.length === 1 && /too slow/.test(r.said.why), r);
+  r = await song(async (name) => { throw new Error('player HTTP 400 ' + name); }, () => ({}));
+  check('both clients fail: said once as failed, with both reasons', r.said.state === 'failed' && r.said.why === 'one: player HTTP 400 one; two: player HTTP 400 two' && !r.asked.length, r);
 }
 
 console.log(`${n - failed} of ${n} passed`);

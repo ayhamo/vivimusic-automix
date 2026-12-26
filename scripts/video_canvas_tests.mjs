@@ -267,7 +267,7 @@ const flat = (v) => new Array(W * H).fill(v);
   const at = s.indexOf('  async function visionPlayer('), code = s.slice(at, s.indexOf('\n  }\n', at) + 4);
   const run = async (...texts) => {
     const asked = [];
-    const clients = [...texts.map((t, i) => ({ name: 'v' + i, t, client: { clientName: 'VISIONOS' } })), { name: 'vr', client: { clientName: 'ANDROID_VR' } }];
+    const clients = texts.map((t, i) => ({ name: 'v' + i, t }));
     const ctx = vm.createContext({ window: { __viviYtClients: { CLIENTS: clients, player: async (c) => { asked.push(c.name); if (c.t === 'fine') return { playabilityStatus: { status: 'OK' }, fine: true }; throw new Error(c.t); } } } });
     vm.runInContext(code + '\nvar visionPlayerOut = visionPlayer;', ctx);
     const j = await ctx.visionPlayerOut('x');
@@ -279,7 +279,25 @@ const flat = (v) => new Array(W * H).fill(v);
   check('HTTP, empty and network failures are errors', await st('player HTTP 400', 'player answered nothing') === 'ERROR' && await st('player timed out', 'Failed to fetch') === 'ERROR');
   check("YouTube's own status wins over a later failure", await st('player UNPLAYABLE (not in your country)', 'player HTTP 400') === 'UNPLAYABLE' && await st('player HTTP 400', 'player LOGIN_REQUIRED (age)') === 'LOGIN_REQUIRED');
   const two = await run('player HTTP 400', 'fine');
-  check('the second visionOS client is asked when the first fails, Android VR never', two.fine && two.asked === 'v0,v1' && (await run('a', 'b')).asked === 'v0,v1', two);
+  check('the second visionOS client is asked when the first fails', two.fine && two.asked === 'v0,v1' && (await run('a', 'b')).asked === 'v0,v1', two);
+}
+// ── a clip YouTube refuses partway: once more with a new visitor id ──
+{
+  const { readFileSync } = await import('node:fs');
+  const vm = await import('node:vm');
+  const s = readFileSync(new URL('../src/plus/video-canvas-page.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const at = s.indexOf('  async function clipOrAgain('), code = s.slice(at, s.indexOf('\n  }\n', at) + 4);
+  const run = async (...answers) => {
+    const forgot = []; let asked = 0;
+    const ctx = vm.createContext({ log() {}, window: { __viviYtClients: { forget: (c) => forgot.push(c.name) } },
+      clip: async () => { ctx.answered = { name: 'v0' }; const a = answers[asked++]; if (typeof a === 'string') throw Object.assign(new Error(a), { refused: a !== 'network' }); return a; } });
+    vm.runInContext('var answered = null;\n' + code + '\nvar go = clipOrAgain;', ctx);
+    const got = await ctx.go({}).catch((e) => e.message);
+    return [got, asked, forgot.join()].join('|');
+  };
+  check('a refused clip is asked once more with a new visitor id', await run('HTTP 403 for bytes 1-2', { toString: () => 'clip' }) === 'clip|2|v0');
+  check('refused again: given up', await run('HTTP 403 for bytes 1-2', 'HTTP 403 for bytes 3-4') === 'HTTP 403 for bytes 3-4|2|v0');
+  check('another failure is not asked again', await run('network') === 'network|1|' && await run('answer too big') === 'answer too big|1|');
 }
 console.log(`\n${n - failed}/${n} passed`);
 process.exit(failed ? 1 : 0);
