@@ -1,8 +1,6 @@
-- **Fixed:** the Spotify transfer could stop early in Liked Songs or a playlist and leave out the songs after that point.
-- **Fixed:** songs with titles in Japanese, Chinese, Korean, Arabic and other non-Latin letters could show the lyrics of a different song.
-- **Fixed:** a lyrics timing correction saved for one song with a non-Latin title could also change another song. Corrections saved earlier for such songs need to be set once more.
-- **Fixed:** some songs without singing showed the Chinese text for "Pure music, please enjoy" as their lyrics. They now count as instrumental.
-- **Fixed:** animated covers could be missing for artists whose names are in non-Latin letters.
-- **Fixed:** Korean lyrics in Latin letters spelled some words wrong. For example, 좋습니다 is now "joseumnida".
-- **Fixed:** holding down Space, K or Shift+N during a mix could start the music again or skip one song too many.
-- **Fixed:** Automix and the video canvas gave up too early when YouTube refused a song or a video. They now keep trying longer.
+- **New:** Automix can split a song into voice, drums and music, so a mix can play only the singing over the next song's beat. Turn on "Split voice and music" in the Automix settings. It is off by default, downloads a 126 MB model once, and needs a graphics card with about 2 GB of free memory. The songs are split on your device.
+- **New:** a custom mix can add its own drum sounds, and change the next song's speed partway through.
+- **Changed:** custom mixes made with parts of a song have to be imported again after this update. Without the new setting they play whole songs.
+- **Fixed:** a short crackle in Firefox about ten seconds after a song started, while Automix loaded the next song.
+- **Fixed:** a click at the start of a mix when the playing song was very loud.
+- **Fixed:** a click at the end of a custom mix when an effect on the new song was still on.
