@@ -22,6 +22,7 @@ class ViviLimiter extends AudioWorkletProcessor {
     this.L = Math.max(1, Math.round(0.005 * sampleRate));
     this.rel = 1 - Math.exp(-1 / (0.1 * sampleRate));
     this.engaged = false;
+    this.join = 0;                                 // frames left of the way from `a` to `g` after a mix engages it
     this.delay = [new Float32Array(this.L + 1), new Float32Array(this.L + 1)];
     this.at = 0;                                   // write index of the delay lines
     // sliding minimum of the needed gain over the last L+1 frames (a monotonic queue)
@@ -35,7 +36,7 @@ class ViviLimiter extends AudioWorkletProcessor {
     this.port.onmessage = (e) => {
       if (typeof e.data?.engaged === 'boolean') {
         if (!e.data.engaged && this.engaged) this.port.postMessage({ minGainDb: 20 * Math.log10(Math.max(1e-6, this.most)) });
-        if (e.data.engaged && !this.engaged) this.most = 1;
+        if (e.data.engaged && !this.engaged) { this.most = 1; this.join = this.L; }
         this.engaged = e.data.engaged;
       }
     };
@@ -72,11 +73,14 @@ class ViviLimiter extends AudioWorkletProcessor {
       if (this.g > 0.99999 && s >= 1) this.g = 1;
       // (only what this mix's audio asks for counts: a dip still releasing from before it doesn't)
       if (this.engaged && down && s < this.most) this.most = s;
-      if (this.engaged) this.a = this.g;
+      // (engaged on a song already over the ceiling: the gain gets there over 5 ms, not in one step, which clicks;
+      // until then only the samples over the ceiling are held to it)
+      const held = this.engaged && this.join > 1 ? this.ceil : Infinity;
+      if (this.engaged) { this.a = this.join > 1 ? this.a + (this.g - this.a) / this.join : this.g; if (this.join) this.join--; }
       else if (this.a < 1) { this.a += (1 - this.a) * this.rel; if (this.a > 0.99999) this.a = 1; }
       // the frame L behind leaves the delay line
       const from = (this.at + 1) % size;
-      for (let c = 0; c < out.length; c++) out[c][i] = this.delay[c < 2 ? c : 1][from] * this.a;
+      for (let c = 0; c < out.length; c++) out[c][i] = Math.max(-held, Math.min(held, this.delay[c < 2 ? c : 1][from] * this.a));
       this.at = from;
       // (the running sum is summed afresh now and then, so rounding never builds up)
       if (++this.n % 65536 === 0) this.sum = this.hold.reduce((a, b) => a + b, 0);

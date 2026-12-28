@@ -146,6 +146,7 @@
         "src/equalizer.js",
         "src/automix/automix.js",
         "src/automix/best-mix.js",
+        "src/automix/split.js",
         "src/vendor/signalsmith-stretch.js",
         "src/plus/stream-deck.js",
         "src/addons/buffer-deck.js",

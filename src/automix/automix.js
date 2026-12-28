@@ -33,9 +33,11 @@
 
   let enabled = true;
   let barsSetting = 'auto';
+  let planRev = 0;        // counts what a plan is made from besides its arguments: a setting, an analysis, a song's lyrics
   let useApple = true;    // apple-analysis.md rule 1: Apple Music's analysis in place of the models
   try {
     chrome.storage.local.get({ automixEnabled: true, automixBars: 'auto', automixAppleAnalysis: true }, (s) => {
+      planRev++;
       useApple = s.automixAppleAnalysis !== false;
       enabled = s.automixEnabled !== false;
       barsSetting = s.automixBars === 'auto' ? 'auto' : (Number(s.automixBars) || 8);
@@ -43,6 +45,7 @@
     chrome.storage.onChanged.addListener((ch, area) => {
       if (area !== 'local') return;
       if ('automixEnabled' in ch) enabled = ch.automixEnabled.newValue !== false;
+      planRev++;
       if ('automixBars' in ch) barsSetting = ch.automixBars.newValue === 'auto' ? 'auto' : (Number(ch.automixBars.newValue) || 8);
       if ('automixAppleAnalysis' in ch) useApple = ch.automixAppleAnalysis.newValue !== false;
     });
@@ -186,6 +189,7 @@
   let held = new Set();
   function hold(ids) { if (ids.some((x) => x && !held.has(x))) held = new Set(ids.filter(Boolean)); }
   function keep(id, a) {
+    planRev++;
     results.set(id, withBarPhase(a));
     while (results.size > KEEP_RESULTS) {
       const old = [...results.keys()].find((k) => k !== id && !held.has(k));
@@ -548,8 +552,12 @@
   // (style 'blend', 'filter' or 'crossfade'; either may be null: Auto).
   // (an editor override, editor.md §9, or a pick from before the editor: migratePick)
   // speed: { out, in }, each song's speed in its playlist (spotify-mixes.md rule 10), or null (x1)
-  function plan({ fromId, toId, from, to, durationSec, pos, earliest, pick = null, fadeSec = null, speed = null }) {
+  function plan({ fromId, toId, from, to, durationSec, pos, earliest, pick = null, fadeSec = null, speed = null, split = false }) {
     let ov = migratePick(pick);
+    // drawn with parts of a song (normalizeSplit): its own drawing while the splitter can be used, else the whole songs'
+    if (ov?.split) ov = { ...ov, split: normalizeSplit(ov.split) };
+    const layers = split && ov?.split && ov.preset !== 'loop' ? ov.split : null;
+    if (ov?.split) ov = withSplit(ov, !!layers);
     const notes = [];
     // a preset no longer offered plays as Automatic, and says so (editor.md §6)
     if (ov?.preset && ov.preset !== 'auto' && !PRESET_NAMES.includes(ov.preset)) {
@@ -614,7 +622,9 @@
         else {
           const inMix = cues.filter((q) => q[0] < p.durationSec - 0.05 && q[0] > (p.inDelaySec || 0));
           if (inMix.length < cues.length) lateNotes.push(`${cues.length - inMix.length} of B's cue jumps lie outside the mix (${p.durationSec.toFixed(1)} s): left out`);
-          if (inMix.length) p.cuesIn = inMix.map((q, i) => (i === inMix.length - 1 ? q.slice(0, 2) : q));
+          // (a cue's speed holds until the next one with its own: written out, so each cue says its speed)
+          let sp = 0;
+          if (inMix.length) p.cuesIn = inMix.map((q, i) => { sp = q[3] || sp; const c = sp ? [q[0], q[1], q[2] || 0, sp] : q; return i === inMix.length - 1 ? noLoop(c) : c; });
         }
       }
       // A's cue jumps: a plain blend or crossfade plays them on the stretch deck, within the mix
@@ -626,6 +636,20 @@
           if (inMix.length < cuesOut.length) lateNotes.push(`${cuesOut.length - inMix.length} of A's cue jumps lie outside the mix (${p.durationSec.toFixed(1)} s): left out`);
           if (inMix.length) p.cuesOut = inMix;
           if (isRoll(p.cuesOut)) p.trim = rollTrim(p.trim);
+        }
+      }
+      // parts of the songs (normalizeSplit): a plain blend or crossfade plays them on its stretch decks
+      if (layers) {
+        if (p.fallback || p.handoff || p.bridge || p.shape || p.glide || !['blend', 'crossfade'].includes(p.style)) lateNotes.push("the songs' parts aren't played in this kind of mix: whole songs play");
+        else {
+          // (B is back on the whole song before the player takes over at the mix's end)
+          const end = { out: p.durationSec + 0.1, in: p.durationSec - 0.5 }, first = { out: 0, in: p.inDelaySec || 0 }, s = {};
+          for (const k of ['out', 'in']) {
+            const l = (layers[k] || []).filter((x) => x.at >= first[k] && x.at < end[k] - 0.05).map((x) => (x.to <= end[k] ? x : { ...x, to: end[k], ...(x.end == null ? {} : { end: x.gain + ((x.end - x.gain) * (end[k] - x.at)) / (x.to - x.at) }) }));
+            if (l.length < (layers[k]?.length || 0)) lateNotes.push(`${layers[k].length - l.length} of ${k === 'out' ? 'A' : 'B'}'s parts lie outside the mix (${p.durationSec.toFixed(1)} s): left out`);
+            if (l.length) s[k] = l.map((x) => ({ ...x, to: Math.round(x.to * 1e3) / 1e3 }));
+          }
+          if (s.out || s.in) { p.split = s; p.fromId = fromId; }
         }
       }
       p.curves = blendCurves(p);
@@ -660,7 +684,7 @@
       // Auto's tools (versions.md "Auto's tools" rule 1): Automix v2's own plain blend, nothing of the editor
       // picked but a length
       const own = !!(from && to) && !forcedBy(ov) && !ov?.family && !ov?.lanes && !(ov?.preset && ov.preset !== 'auto')
-        && !(ov?.beatMatch && ov.beatMatch !== 'auto') && !ov?.cues && !(late > 0);
+        && !(ov?.beatMatch && ov.beatMatch !== 'auto') && !ov?.cues && !p.split && !(late > 0);
       if (own && p.v2 && p.style === 'blend' && !p.shape && !p.fallback && !p.handoff && !p.bridge && !p.unanalysed && !p.preset && !p.cuesIn && !p.inDelaySec) {
         const t = autoTools(p, asOutgoing({ ...from, durationSec }), to);
         if (t) applyTools(p, t);
@@ -678,22 +702,97 @@
   // next cue). mixSec on the mix's clock (played seconds from its start), songSec in B's own seconds.
   // Up to 16, in time order, 50 ms apart at least; the last one doesn't loop (B plays on from it).
   // `out`: the same for A (2026-12-22): its last one may loop, to the mix's end, and it may sit at 0 (the mix-out).
+  // In `in`, [mixSec, songSec, loopSec or 0, speed] also sets B's speed from there on (0.5-2, key kept), until a
+  // later cue with its own; a cue without one keeps the speed B has by then.
+  const noLoop = (q) => (q[3] ? [q[0], q[1], 0, q[3]] : q.slice(0, 2));
   function normalizeCues(c) {
-    const side = (list, first, lastLoops) => {
+    const side = (list, first, lastLoops, speeds) => {
       const r = [];
       for (const x of Array.isArray(list) ? list : []) {
         if (!Array.isArray(x) || !Number.isFinite(x[0]) || !Number.isFinite(x[1]) || x[0] < first || x[0] > 120 || x[1] < 0 || x[1] > 3600) continue;
         const q = [Math.round(x[0] * 1e3) / 1e3, Math.round(x[1] * 1e3) / 1e3];
         if (Number.isFinite(x[2]) && x[2] >= 0.05 && x[2] <= 16) q.push(Math.round(x[2] * 1e3) / 1e3);
+        if (speeds && Number.isFinite(x[3]) && x[3] >= 0.5 && x[3] <= 2) q[3] = Math.round(x[3] * 1e4) / 1e4, q[2] ??= 0;
         r.push(q);
       }
       r.sort((a, b) => a[0] - b[0]);
       const out = r.filter((q, i) => i === 0 || q[0] - r[i - 1][0] >= 0.05).slice(0, 16);
-      if (out.length && !lastLoops && out[out.length - 1].length > 2) out[out.length - 1] = out[out.length - 1].slice(0, 2);
+      if (out.length && !lastLoops) out[out.length - 1] = noLoop(out[out.length - 1]);
       return out;
     };
-    const out = side(c?.out, 0, true), inn = side(c?.in, 0.05, false);
+    const out = side(c?.out, 0, true), inn = side(c?.in, 0.05, false, true);
     return out.length || inn.length ? { ...(out.length ? { out } : {}), ...(inn.length ? { in: inn } : {}) } : null;
+  }
+  // Parts of the songs (split.js): { out, in, lanes, bars, window, cues }. Each side a list of layers
+  // { part, at, to, sec, loop, gain }: from `at` to `to` in the mix's seconds, that part of the song from its
+  // second `sec`, the first `loop` seconds of it again and again. Layers sound together. From a side's first
+  // layer on, only its layers are heard; after the last one B is back where it would have been, A is silent.
+  // lanes, bars, window and cues, when there are lanes, are the drawing the mix has with them, in place of the
+  // override's own, which is for whole songs and plays wherever songs can't be split.
+  // (a loop is kept to 0.01 ms: half a millisecond is 12 ms off the beat after 24 repeats)
+  // A layer may also have: end, its gain at its end (straight from gain to it); hp and lp, a high- and a
+  // low-pass in Hz; low and high, dB added below about 200 Hz and above about 1.2 kHz.
+  // Part 'hits' is a drum drawn, not taken from a song: at each time of `hits` (seconds into the layer, and
+  // into each `loop` of the mix's seconds when it has one) its tones [Hz, Hz it falls or rises to, seconds that
+  // takes, seconds to fade to a third, level] and its noises [from Hz, to Hz, seconds to fade to a third, level].
+  const SPLIT_PARTS = ['vocals', 'drums', 'bass', 'other', 'music', 'all', 'hits'];   // music: all but the voice
+  const SPLIT_LAYERS = 32;
+  // The drawn drums of one side, in seconds of sound to work out and to add up: a file that asks for more
+  // (it would hold up the analysis frame) loses the layers past it
+  const HIT_MAKE = 400, HIT_ADD = 2000;
+  function normalizeSplit(s) {
+    if (!s || typeof s !== 'object') return null;
+    const r3 = (v) => Math.round(v * 1e3) / 1e3, inside = (v, a, b) => Number.isFinite(v) && v >= a && v <= b;
+    const rows = (list, max, ranges) => (Array.isArray(list) ? list : []).filter((x) => Array.isArray(x) && ranges.every(([a, b], i) => inside(x[i], a, b))).slice(0, max).map((x) => ranges.map((_, i) => r3(x[i])));
+    const drum = (l) => {
+      const times = (Array.isArray(l.hits) ? l.hits : []).filter((t) => inside(t, 0, l.loop > 0 ? l.loop : 180)).map((t) => Math.min(r3(t), l.loop > 0 ? l.loop : 180)).sort((a, b) => a - b).slice(0, 64);
+      const tones = rows(l.tones, 12, [[20, 16000], [20, 16000], [0, 2], [0.002, 1], [0, 4]]), noises = rows(l.noises, 8, [[20, 16000], [20, 20000], [0.002, 1], [0, 12]]).filter((x) => x[1] > x[0]);
+      return times.length && (tones.length || noises.length) ? { hits: times, ...(tones.length ? { tones } : {}), ...(noises.length ? { noises } : {}) } : null;
+    };
+    const opt = (l, k, a, b) => (inside(l[k], a, b) ? { [k]: r3(l[k]) } : {});
+    const affordable = () => {
+      let make = 0, add = 0;
+      return (l) => {
+        if (l.part !== 'hits') return true;
+        const len = l.to - l.at, one = Math.min(len, 7 * Math.max(...(l.tones || []).map((t) => t[3]), ...(l.noises || []).map((t) => t[2])));
+        const m = one * ((l.tones?.length || 0) + 2 * (l.noises?.length || 0)), a = one * l.hits.length * (l.loop > 0 ? Math.ceil(len / l.loop) : 1);
+        if (make + m > HIT_MAKE || add + a > HIT_ADD) return false;
+        make += m; add += a;
+        return true;
+      };
+    };
+    const side = (list) => (Array.isArray(list) ? list : [])
+      .filter((l) => l && SPLIT_PARTS.includes(l.part) && inside(l.at, 0, 120) && inside(l.to, 0, 180) && r3(l.to) - r3(l.at) >= 0.05 - 1e-6 && (l.part === 'hits' ? drum(l) : inside(l.sec, 0, 3600)))
+      .map((l) => ({
+        part: l.part, at: r3(l.at), to: r3(l.to), sec: l.part === 'hits' ? 0 : r3(l.sec), ...(inside(l.loop, 0.05, 16) ? { loop: Math.round(l.loop * 1e5) / 1e5 } : {}), gain: inside(l.gain, 0, 4) ? r3(l.gain) : 1,
+        ...opt(l, 'end', 0, 4), ...opt(l, 'hp', 20, 16000), ...opt(l, 'lp', 40, 20000), ...opt(l, 'low', -40, 12), ...opt(l, 'high', -40, 12), ...(l.part === 'hits' ? drum(l) : {}),
+      }))
+      .sort((a, b) => a.at - b.at).slice(0, SPLIT_LAYERS).filter(affordable());
+    const out = side(s.out), inn = side(s.in);
+    if (!out.length && !inn.length) return null;
+    const own = s.lanes ? normalizeOverride({ preset: 'custom', lanes: s.lanes, bars: s.bars, window: s.window, cues: s.cues }) : null;
+    return { ...(out.length ? { out } : {}), ...(inn.length ? { in: inn } : {}), ...(own?.lanes ? { lanes: own.lanes, ...(own.bars ? { bars: own.bars } : {}), ...(own.window ? { window: own.window } : {}), ...(own.cues ? { cues: own.cues } : {}) } : {}) };
+  }
+  // The override as it is played or edited: with its parts, their drawing in place of the whole songs' (the
+  // layers stay on it); without, the whole songs' alone
+  function withSplit(ov, parts) {
+    if (!ov?.split) return ov;
+    const { split: { out, in: inn, ...own }, ...rest } = ov;
+    if (!parts) return rest;
+    if (own.lanes) { delete rest.bars; delete rest.window; delete rest.cues; rest.preset = 'custom'; Object.assign(rest, own); }
+    return { ...rest, split: { ...(out ? { out } : {}), ...(inn ? { in: inn } : {}) } };
+  }
+  // An edit of one of the two drawings such a mix has (with its parts, for whole songs): the other stays as it was.
+  // next, the edited one, as withSplit gave it; other, the one not shown. A preset picked takes both away.
+  function keepOther(next, other, change) {
+    if (!next || !other || !next.split === !other.split) return next;
+    if ('preset' in change && change.preset !== 'custom') { const { split, ...one } = next; return one; }
+    const own = (o) => Object.fromEntries(['lanes', 'bars', 'window', 'cues'].filter((k) => o[k]).map((k) => [k, o[k]]));
+    const parts = next.split ? next : other, whole = next.split ? other : next;
+    if (!parts.lanes) return { ...next, split: parts.split };   // (layers alone, over the mix's one drawing)
+    const { lanes, bars, window, cues, preset, split, ...rest } = next;
+    if (other.gridBpm && countsBeats(other)) rest.gridBpm = other.gridBpm;   // (foldOverride leaves the tempo of one that counts no beats)
+    return { ...rest, ...(whole.preset ? { preset: whole.preset } : {}), ...own(whole), split: { ...parts.split, ...(parts.lanes ? own(parts) : {}) } };
   }
   // The build-up's roll (versions.md "Auto's tools" rule 10), among A's cue jumps: one spot of the song again and
   // again, each loop half the one before
@@ -708,11 +807,13 @@
     if (Number.isFinite(sec) && Math.abs(p.mixOutTrackTime - sec) > 0.05) return false;
     return Math.abs(c[n - 1][0] + (c[n - 1][0] - c[n - 2][0]) - p.durationSec) < 0.1;
   }
-  // Where a song with cue jumps [t in the mix, song s, loop s?] is t seconds into the mix, at rate r from `start`
+  // B's speed t seconds into the mix: the last jump's own (normalizeCues), else the mix's
+  const inSpeedAt = (m, t) => (m.cuesIn || []).filter((q) => q[0] <= t + 1e-9).pop()?.[3] || m.rate || 1;
+  // Where a song with cue jumps [t in the mix, song s, loop s?, speed?] is t seconds into the mix, at rate r from `start`
   function cuedAt(jumps, start, r, t) {
     let c = [0, start];
     for (const q of jumps) if (q[0] <= t + 1e-9) c = q;
-    const run = (t - c[0]) * r;
+    const run = (t - c[0]) * (c[3] || r);
     return c[1] + (c[2] > 0 ? run % c[2] : run);
   }
   // An edit of a mix with that roll, in the editor (editor.md §7): was, the pick before; next, with `change` on it;
@@ -790,6 +891,8 @@
       else if (o.beatMatch === 'auto' && Number.isFinite(o.gridBpm) && o.gridBpm >= 20 && o.gridBpm <= 400) n.beatMatch = 'auto';
       const cues = normalizeCues(o.cues);
       if (cues) n.cues = cues;
+      const parts = normalizeSplit(o.split);
+      if (parts) n.split = parts;
     }
     // each song's speed in the playlist it came from (editor.md §1, spotify-mixes.md rule 10)
     const sp = normalizeSpeed(o.speed);
@@ -1132,7 +1235,7 @@
     }
     return { format: MIX_FORMAT, version: MIX_VERSION, mixes };
   }
-  const cueText = (list, name) => (list?.length ? list.map((q) => `${q[0]} s: ${name} ${q[1]} s${q[2] ? ` looping ${q[2]} s` : ''}`).join(', ') : 'none');
+  const cueText = (list, name) => (list?.length ? list.map((q) => `${q[0]} s: ${name} ${q[1]} s${q[2] ? ` looping ${q[2]} s` : ''}${q[3] ? ` at x${q[3]}` : ''}`).join(', ') : 'none');
   const speedText = (sp) => (sp ? `A x${sp.out ?? 1} B x${sp.in ?? 1}` : 'x1');
   // What replacing a saved override with another changes, one line per field
   function mixChanges(was, now) {
@@ -1154,6 +1257,7 @@
       ['lock', a.lock ? 'on' : 'off', b.lock ? 'on' : 'off'],
       ['A cues', cueText(a.cues?.out, 'A'), cueText(b.cues?.out, 'A')],
       ['B cues', cueText(a.cues?.in, 'B'), cueText(b.cues?.in, 'B')],
+      ...(stable(a.split) === stable(b.split) ? [] : [['split parts', a.split ? 'drawn' : 'none', b.split ? (a.split ? 'another drawing' : 'drawn') : 'none']]),
     ];
     const out = [];
     for (const [k, x, y] of rows) {
@@ -1733,6 +1837,31 @@
     for (let i = 0; i < data.length; i++) data[i] = low[i * step];
     return { data, rate: rate / step, origin: origin + a / rate };
   }
+  // The same from a decoded song's opening, `to` seconds of it, in slices with a pause after each: whole, it held the
+  // page for a quarter of a second. (Copied into an array of our own first: see crossfade.js ownChannel.)
+  const KICK_SLICE_SEC = 4;
+  async function kickSourceOf(buf, to, pause = () => new Promise((r) => setTimeout(r, 0))) {
+    const rate = buf.sampleRate, n = Math.min(buf.length, Math.ceil(to * rate)), chs = Math.min(2, buf.numberOfChannels);
+    const step = Math.max(1, Math.floor(rate / 3000)), data = new Float32Array(Math.floor(n / step));
+    const w = 2 * Math.PI * 400 / rate, cw = Math.cos(w), al = Math.sin(w) / (2 * Math.SQRT1_2), a0 = 1 + al;
+    const B0 = (1 - cw) / 2 / a0, B1 = (1 - cw) / a0, A1 = -2 * cw / a0, A2 = (1 - al) / a0;
+    let x1 = 0, x2 = 0, y1 = 0, y2 = 0, z1 = 0, z2 = 0;
+    const size = Math.round(KICK_SLICE_SEC * rate), x = new Float32Array(size), tmp = new Float32Array(size);
+    for (let at = 0; at < n; at += size) {
+      const len = Math.min(size, n - at), xs = x.subarray(0, len), ts = tmp.subarray(0, len);
+      xs.fill(0);
+      for (let c = 0; c < chs; c++) { buf.copyFromChannel(ts, c, at); for (let i = 0; i < len; i++) xs[i] += ts[i] / chs; }
+      for (let i = 0; i < len; i++) {
+        const v = xs[i], y = B0 * v + B1 * x1 + B0 * x2 - A1 * y1 - A2 * y2;
+        const z = B0 * y + B1 * y1 + B0 * y2 - A1 * z1 - A2 * z2;
+        x2 = x1; x1 = v; y2 = y1; y1 = y; z2 = z1; z1 = z;
+        const k = at + i;
+        if (k % step === 0 && k / step < data.length) data[k / step] = z;
+      }
+      await pause();
+    }
+    return { data, rate: rate / step, origin: 0 };
+  }
   // The two songs' second at output second t of a blend plan (before it: its first speed; after: its last).
   function blendClocks(m) {
     if (m.glide) {
@@ -2053,7 +2182,8 @@
     if (!known || (known.spans === null && known.tries < 2 && Date.now() - known.at > SUNG_RETRY_MS)) {
       const me = { spans: 'pending', at: Date.now(), tries: (known?.tries ?? 0) + 1 };
       sungCache.set(id, me);
-      sharedSungSpans(id).then((s) => { me.spans = s ?? null; me.at = Date.now(); }, () => { me.spans = null; me.at = Date.now(); });
+      const got = (s) => { me.spans = s ?? null; me.at = Date.now(); planRev++; };
+      sharedSungSpans(id).then(got, () => got(null));
       while (sungCache.size > 24) sungCache.delete(sungCache.keys().next().value);
     }
     const s = sungCache.get(id).spans;
@@ -2216,6 +2346,7 @@
   // (each heard mix's tools too, versions.md "Auto's tools" rule 8: [] for a mix with none)
   const recentTools = [];
   function heard(p) {
+    planRev++;
     const m = moveOf(p);
     if (!m) return;
     recentMoves.push(m);
@@ -3122,6 +3253,22 @@
   const HANDOVER_SEC = 0.025;                     // identical audio crossed this quickly is heard as one
   const BASS_CUT_DB = -18;
 
+  // Why a pair can have no loop mix whatever its bars sound like, or '' (asked before either song is decoded).
+  // The tempo: planLoopMix measures it on the loops found, up to a quarter beat off over one bar (LOOP_LENGTHS), so
+  // only a gap past that on both songs is refused here.
+  const LOOP_TEMPO_SLACK = (1 + 1 / 16) / (1 - 1 / 16);
+  function loopVeto(out, inn) {
+    const contrast = subBassContrast(out, inn);
+    if (contrast >= V2_SUB_BASS_VETO) return `different sub-bass styles (${contrast.toFixed(2)} apart)`;
+    const harmonic = harmonicEvidence(out, inn);
+    if (harmonic.severeClash) return `the keys clash (${out.keyName} → ${inn.keyName}, ${harmonic.score})`;
+    const bpms = (a, side) => [a.beatIntervalSec > 0 ? 60 / a.beatIntervalSec : 0, side?.bpm].filter((x) => x > 0);
+    let least = Infinity;
+    for (const o of bpms(out, out.tailBeats)) for (const i of bpms(inn, inn.headBeats)) for (const f of [1, 2, 0.5]) least = Math.min(least, stretchOf(i / f / o));
+    if (Number.isFinite(least) && least > (1 + V2_LOOP_MAX_STRETCH) * LOOP_TEMPO_SLACK - 1) return `tempos ${Math.round(least * 100)}% apart (a v2 loop mix stretches at most ${Math.round(V2_LOOP_MAX_STRETCH * 100)}%)`;
+    return '';
+  }
+
   /**
    * The bars to loop on each side; null when there is no usable grid, and
    * { none: why } when a side has no instrumental bars (a
@@ -3486,7 +3633,7 @@
     asOutgoing,
     gridOk: (a) => !!gridOf(a) && a.gridConfidence >= MIN_GRID_CONFIDENCE,
     audioBytes,
-    planLoopMix,
+    planLoopMix, loopVeto,
     sungSpans: sharedSungSpans,
     lyricLines,
     sungSpansFromLines,
@@ -3495,7 +3642,8 @@
     lineShapes,
     loopSungSpans,
     // fixtures and tests: a song's sung spans as if its lyrics had come in (null: none)
-    primeSung: (id, spans) => sungCache.set(id, { spans: Array.isArray(spans) ? spans : null, at: Date.now(), tries: 2 }),
+    primeSung: (id, spans) => { planRev++; sungCache.set(id, { spans: Array.isArray(spans) ? spans : null, at: Date.now(), tries: 2 }); },
+    planRev: () => planRev,
     meta: songMeta,
     loopSchedule,
     djShape,
@@ -3504,9 +3652,9 @@
     dropInTrim,
     DROP_IN_OUT_DB,
     kickLock,
-    kickSource,
-    presetCurves, migratePick, normalizeOverride, readMixFile, writeMixFile, exportOverride, mixChanges, importPlan, mixQueue, foldOverride, foldNote, editorGrid, windowLimits, nudgeWindow, beatMatchOf,
-    isRoll, rollEdit, cuedAt, hold,
+    kickSource, kickSourceOf,
+    presetCurves, migratePick, normalizeOverride, withSplit, keepOther, readMixFile, writeMixFile, exportOverride, mixChanges, importPlan, mixQueue, foldOverride, foldNote, editorGrid, windowLimits, nudgeWindow, beatMatchOf,
+    isRoll, rollEdit, cuedAt, inSpeedAt, hold,
     pointCurves, drawSec, drawX, shapeDrawing, normalizeDrawing, songSpeed,
     BASS_KILL_DB, BASS_BOOST_DB, BASS_PEAK, BASS_DIP, bassDbOfY, yOfBassDb, bassStages, BASS_STAGE_DB: BASS_STAGES.map((r) => r[0]),
     resolveWindow,
@@ -3516,6 +3664,8 @@
     LOOP: { OUT_REGION_SEC, IN_REGION_SEC, LOOP_SETUP_SEC },
     setStatus,
     getLiveState: () => ({ ...live }),
+    // a message to the analysis frame (split.js)
+    askFrame: async (msg, transfer = [], timeoutMs) => { await ensureFrame(); return askHost(msg, transfer, timeoutMs); },
     // the addon copy's fit and level in the analysis frame's worker (addons/fit.worker.js);
     // `transfer`: the job's arrays, handed over (gone here afterwards)
     addonWork: async (job, transfer = []) => { await ensureFrame(); return askHost({ id: 'addon', type: 'addonWork', job, transfer }, transfer, 60000); },

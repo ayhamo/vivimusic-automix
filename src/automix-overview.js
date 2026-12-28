@@ -136,7 +136,7 @@
     return { b0: b[0] / a0, b1: b[1] / a0, b2: b[2] / a0, a1: (-2 * c) / a0, a2: (1 - al) / a0 };
   }
   // Any decoded song (this file's mono 22 kHz one, or the deck's stereo one at the player's rate: primeWave),
-  // its channels averaged. Each 8 s slice is copied into an array of our own first: in Firefox a content
+  // its channels averaged. Each 2 s slice is copied into an array of our own first: in Firefox a content
   // script reads the page's AudioBuffer arrays through a wrapper, about 10x slower (crossfade.js ownChannel).
   async function bandsOf(buf) {
     const sr = buf.sampleRate, hop = Math.round(sr / FR), chs = buf.numberOfChannels;
@@ -144,7 +144,7 @@
     const low = new Float32Array(n), mid = new Float32Array(n), high = new Float32Array(n);
     const L = biquad('lp', 200, sr), H = biquad('hp', 2500, sr);
     let l1 = 0, l2 = 0, ly1 = 0, ly2 = 0, h1 = 0, h2 = 0, hy1 = 0, hy2 = 0;
-    const slice = sr * 8, x = new Float32Array(slice), tmp = chs > 1 ? new Float32Array(slice) : null;
+    const slice = sr * 2, x = new Float32Array(slice), tmp = chs > 1 ? new Float32Array(slice) : null;
     for (let start = 0; start < n * hop; start += slice) {
       const end = Math.min(n * hop, start + slice), len = end - start;
       const xs = len === slice ? x : x.subarray(0, len);
@@ -560,7 +560,8 @@
     const s = xf()?.overview?.();
     if (!s?.pairKey || !s.toId) return;
     nudged = '';
-    const was = A().migratePick(s.pick) || {};
+    // (the drawing shown is the one edited; a mix with split parts has another one too, kept by Lock alone)
+    const was = A().migratePick(Object.keys(change).join() === 'lock' && s.saved ? s.saved : s.pick) || {};
     let next = { ...was, ...change };
     if ('preset' in change) delete next.family;
     const kept = next;
@@ -582,6 +583,7 @@
     if (next.preset === 'loop') { delete next.bars; delete next.window; delete next.beatMatch; }
     if (!next.bars) delete next.bars;
     if (!next.window) delete next.window;
+    if (Object.keys(change).join() !== 'lock') next = A().keepOther(next, s.other, change);
     savePick(s.pairKey, next);
     sig = '';
   }
@@ -908,13 +910,13 @@
     const drawn = Object.keys(ov.lanes).filter((k) => typeof ov.lanes[k] === 'object' && (lane == null || k === lane) && !autoSeeded(s, k, ov.lanes[k]));
     if (!drawn.length) return true;
     if (!window.confirm(drawn.length > 1 ? 'Replace the drawings?' : 'Replace the drawing?')) return false;
-    undo.push({ pair: s.pairKey, whole: JSON.parse(JSON.stringify(ov)) });
+    undo.push({ pair: s.pairKey, whole: JSON.parse(JSON.stringify(A().migratePick(s.saved || s.pick))) });
     if (undo.length > UNDO_MAX) undo.shift();
     return true;
   }
   // the whole edit of this pair on the undo list, before Reset or an import takes it away
   function undoWhole(s) {
-    const ov = A().migratePick(s?.pick);
+    const ov = A().migratePick(s?.saved || s?.pick);
     if (!s?.pairKey || !ov) return;
     undo.push({ pair: s.pairKey, whole: JSON.parse(JSON.stringify(ov)) });
     if (undo.length > UNDO_MAX) undo.shift();

@@ -86,7 +86,7 @@ test('Best Mix: when YouTube Music gives no songs the queue is left as it was', 
 });
 test('Analysing other songs never throws out the playing song\'s analysis or the next one\'s', () => {
   const am = src('automix/automix.js');
-  const ctx = vm.createContext({ results: new Map(), status: new Map(), peeked: new Set(), KEEP_RESULTS: 3, withBarPhase: (a) => a });
+  const ctx = vm.createContext({ results: new Map(), status: new Map(), peeked: new Set(), KEEP_RESULTS: 3, planRev: 0, withBarPhase: (a) => a });
   run(ctx, between(am, '  let held = new Set();', '\n  // A saved analysis is read') + ';this.keep = keep; this.hold = hold');
   ctx.hold(['now', 'next']);
   for (const id of ['now', 'next', 'q1', 'q2', 'q3', 'q4']) ctx.keep(id, {});
@@ -387,4 +387,170 @@ test('A next song that loads slowly: paused, skipped or moved by the listener me
   assert.deepEqual(lateSong((t) => (t < 3 ? {} : t < 5 ? { paused: true } : loads(5)(t)), { state: (t) => (t > 3.4 && t < 5 ? { ad: true } : {}) }), ['taken over', 5], 'nor one that an ad slot runs through');
   assert.deepEqual(lateSong(loads(99), { state: (t) => (t > 7 ? { id: 'c' } : {}) }), ['skipped again', 7]);
   assert.deepEqual(lateSong((t) => ({ currentTime: t > 6 ? 90 : 0 })), ['seeked', 7], 'moved while it loads: it stays where they put it');
+});
+
+// ── a song's start: the work around it, and what a mix leaves behind ──
+const am = src('automix/automix.js');
+const tone = (sec, rate, f) => Float32Array.from({ length: Math.round(sec * rate) }, (_, i) => 0.5 * Math.sin(2 * Math.PI * f * i / rate) + 0.2 * Math.sin(i * i / 9e5));
+const audio = (chans, sampleRate) => ({ sampleRate, length: chans[0].length, numberOfChannels: chans.length, copyFromChannel: (x, c, at = 0) => x.set(chans[c].subarray(at, at + x.length)), copyToChannel: (x, c) => { chans[c] = x; }, chans });
+test('The kick lock\'s side of the next song, made in slices, is the one made whole', async () => {
+  const ctx = vm.createContext({ setTimeout });
+  run(ctx, between(am, '  function lowBiquad(', '  function kickOnsets(') + between(am, '  function kickSource(', "  // The two songs' second at output second t") + ';this.whole = kickSource; this.sliced = kickSourceOf');
+  for (const rate of [44100, 48000]) for (const chans of [[tone(10.3, rate, 60), tone(10.3, rate, 210)], [tone(3, rate, 90)]]) {
+    let pauses = 0;
+    const a = ctx.whole(chans, rate, 0, 0, 9.7), b = await ctx.sliced(audio(chans, rate), 9.7, async () => { pauses++; });
+    assert.equal(b.data.length, a.data.length); assert.equal(b.rate, a.rate); assert.equal(b.origin, a.origin);
+    assert.ok(a.data.every((v, i) => Math.abs(v - b.data[i]) < 1e-5));
+    assert.equal(pauses, Math.ceil(Math.min(9.7, chans[0].length / rate) / 4));
+  }
+});
+test('A plan is made once while nothing it is made from changes, and each tick again near its mix', () => {
+  let made = 0, rev = 0, now = 0;
+  const A = { planRev: () => rev, plan: (a) => ({ n: ++made, mixOutTrackTime: 180, rampSongSec: 5, split: a.split }) };
+  const ctx = vm.createContext({ Date: { now: () => now } });
+  run(ctx, between(xf, '  const PLAN_KEEP_MS', '  function planNow(') + ';this.planOf = planOf');
+  const from = {}, base = { fromId: 'a', toId: 'b', from, to: {}, durationSec: 200, pos: 10, earliest: 15, pick: null, fadeSec: 6, speed: { out: 1, in: 1 }, split: false };
+  const n = (over = {}) => ctx.planOf(A, { ...base, ...over }).n;
+  assert.equal(n(), 1); assert.equal(n({ pos: 12, earliest: 17 }), 1);
+  ctx.planOf(A, base).mixInTrackTime = 5;
+  assert.equal(ctx.planOf(A, base).mixInTrackTime, undefined, 'what the mix changes on it is not kept');
+  assert.equal(n({ pick: { preset: 'fade' } }), 2, 'edited'); assert.equal(n(), 3, 'and back');
+  assert.equal(n({ to: {} }), 4, 'the next song analysed'); assert.equal(n(), 5);
+  rev++; assert.equal(n(), 6, 'lyrics, a setting, a mix heard');
+  assert.equal(n({ split: true }), 7); assert.equal(n(), 6, 'with and without split parts are kept side by side');
+  assert.equal(n({ pos: 5, earliest: 10 }), 8, 'sought back');
+  now = 10001; assert.equal(n(), 9, 'and every 10 s in any case');
+  assert.equal(n({ pos: 160, earliest: 165 }), 10); assert.equal(n({ pos: 160, earliest: 165 }), 11, 'near the mix');
+});
+test('The next song is decoded once for the loop mix and the incoming deck, one song at a time', async () => {
+  let decodes = 0, busy = 0, most = 0; const timers = [];
+  const ctx = vm.createContext({ setTimeout: (f) => timers.push(f), clearTimeout: (n) => { if (n) timers[n - 1] = null; },
+    window: { __viviAutomix: { audioBytes: async (id) => { if (id === 'gone') throw new Error('song not downloaded'); return id; } } },
+    decodeAside: async (g, id) => { decodes++; most = Math.max(most, ++busy); await new Promise((r) => setImmediate(r)); busy--; return { id }; } });
+  run(ctx, between(xf, '  const DECODED_KEEP_MS', '\n  // The loop decks, made once') + ';this.go = decodedSong');
+  const g = { ctx: { sampleRate: 48000 } };
+  const [a, b, b2] = await Promise.all([ctx.go(g, 'a'), ctx.go(g, 'b'), ctx.go(g, 'b')]);
+  assert.equal(b, b2); assert.equal(a.id, 'a'); assert.equal(decodes, 2); assert.equal(most, 1);
+  await ctx.go(g, 'b'); assert.equal(decodes, 2);
+  timers.forEach((f) => f?.()); await ctx.go(g, 'b'); assert.equal(decodes, 3, 'let go of after a while');
+  let late; ctx.window.__viviAutomix.audioBytes = ((was) => (id) => (id === 'slow' ? new Promise((r) => { late = r; }) : was(id)))(ctx.window.__viviAutomix.audioBytes);
+  const slow = ctx.go(g, 'slow'); assert.equal((await ctx.go(g, 'd')).id, 'd', 'a slow download holds up no other song'); late('slow'); assert.equal((await slow).id, 'slow');
+  await assert.rejects(ctx.go(g, 'gone')); await assert.rejects(ctx.go(g, 'gone'), 'a failed one is asked for again');
+  assert.equal((await ctx.go(g, 'c')).id, 'c', 'and holds up no other');
+});
+test('A mix that ends, or is called off, leaves no jump in the sound as the next song starts', () => {
+  const now = 50, sec = 0.03;
+  // (chrome: its cancelAndHoldAtTime, which adds nothing at t on a value holding still)
+  const param = (value, chrome) => ({ value, log: [], ...(chrome ? { cancelAndHoldAtTime() {} } : {}), cancelScheduledValues() {}, setValueAtTime(v, t) { this.log.push(['set', v, t]); }, linearRampToValueAtTime(v, t) { this.log.push(['ramp', v, t]); } });
+  const go = (rampGate, chrome) => {
+    const g = { ctx: { currentTime: now, sampleRate: 48000 }, gate: { gain: param(0, chrome) }, bassFilter: { gain: param(-18, chrome) }, highpass: { frequency: param(400, chrome) }, lowpass: { frequency: param(900, chrome) } };
+    const L = { vol: { gain: param(0.4, chrome) }, src: { stop(t) { this.at = t; } }, sends: null };
+    const ctx = vm.createContext({ fxBuses: new Map(), blendDeck: null, sdeck: null, setTimeout() {}, dropCopy() {} });
+    run(ctx, between(xf, '  const hold = (param, t)', '  // A fade along `shape`') + between(xf, '  function resetPlayerFilters(', "  // The loop mix's decks fall silent") + ';this.cleanup = cleanup');
+    ctx.cleanup(L, g, rampGate);
+    return { g, L };
+  };
+  for (const [rampGate, chrome] of [[false, false], [true, false], [false, true], [true, true]]) {
+    const { g, L } = go(rampGate, chrome);
+    for (const [p, was, end] of [[g.gate.gain, 0, 1], [L.vol.gain, 0.4, 0], [g.bassFilter.gain, -18, 0], [g.highpass.frequency, 400, 0], [g.lowpass.frequency, 900, 24000]]) {
+      assert.equal(p.log[0][1], was, 'from where it is');
+      assert.ok(p.log.at(-1)[0] === 'ramp' && p.log.at(-1)[1] === end && p.log.at(-1)[2] >= now + sec);
+    }
+    assert.ok(L.src.at > L.vol.gain.log.at(-1)[2], 'the copy stops once it is silent');
+  }
+});
+test('The mix\'s ceiling comes in over 5 ms on a song already above it, and holds it after that', () => {
+  let P; run({ registerProcessor: (n, c) => { P = c; }, sampleRate: 48000, AudioWorkletProcessor: class { constructor() { this.port = { postMessage() {} }; } } }, src('automix/limiter-worklet.js'));
+  const lim = new P(), out = [];
+  for (let q = 0; q < 200; q++) {
+    if (q === 100) lim.port.onmessage({ data: { engaged: true } });
+    const x = Float32Array.from({ length: 128 }, (_, i) => 1.3 * Math.sin(2 * Math.PI * 120 * (q * 128 + i) / 48000)), o = [new Float32Array(128), new Float32Array(128)];
+    lim.process([[x, x]], [o]); out.push(...o[0]);
+  }
+  const step = (a, b) => { let m = 0; for (let i = a + 1; i < b; i++) m = Math.max(m, Math.abs(out[i] - out[i - 1])); return m; };
+  assert.ok(step(12700, 13200) < step(5000, 12000) * 1.15, 'no step where it comes in');
+  assert.ok(Math.max(...out.slice(100 * 128).map(Math.abs)) <= 10 ** (-1 / 20) + 1e-6);
+});
+test('The Looping lane on the copy itself: going back to the loop\'s start is no step', () => {
+  const rate = 48000, x = tone(3, rate, 97), buf = audio([x.slice()], rate);
+  const ctx = vm.createContext({ AudioBuffer: class { constructor(o) { Object.assign(this, audio(Array.from({ length: o.numberOfChannels }, () => new Float32Array(o.length)), o.sampleRate)); } } });
+  run(ctx, between(xf, '  const LOOP_JOIN_SEC', '  // Flat / open again') + ';this.join = joinedLoop');
+  const out = ctx.join(buf, 1, 0.503).chans[0], a = rate, b = Math.round(1.503 * rate);
+  assert.ok(buf.chans[0].every((v, i) => v === x[i]), 'the copy stays as it is');
+  assert.ok(Math.abs(out[b - 1] - x[a - 1]) < 1e-6, 'the loop ends on what comes before its start');
+  assert.ok(x.subarray(0, b - 240).every((v, i) => v === out[i]));
+  assert.equal(ctx.join(buf, 2.9, 0.5), buf, 'a loop past the copy is left alone');
+});
+test('A drawn lane that ends away from rest goes back over 60 ms after the window, not in one step', () => {
+  const param = () => ({ log: [], setValueAtTime(v, t) { this.log.push([v, +t.toFixed(3)]); }, linearRampToValueAtTime(v, t) { this.log.push([v, +t.toFixed(3), 'ramp']); } });
+  const g = { ctx: { sampleRate: 48000, currentTime: 0 }, bassFilter: { gain: param() }, bassPeak: { gain: param() }, bassDip: { gain: param() }, midFilter: { gain: param() }, lowpass: { frequency: param() } };
+  const ctx = vm.createContext({ g, live: {}, window: { __viviAutomix: { bassStages: (v) => [v, v / 2, 0] } }, curvesSec() {}, bassEvents: (e) => e, playEvents() {}, curveEvents: (pts) => pts, fxBus() {} });
+  run(ctx, between(xf, '  function presetShape(', '    // the noise (§12 rule 3)') + '}\npresetShape(g, { curves: { in: { bassDb: [[0, 0], [1, -18]], midDb: [[0, -6], [1, 0]], lowpassHz: [[0, 20000], [1, 900]] }, out: {} } }, 10, 5, 9);');
+  const at = 15.002, back = 15.062;
+  assert.deepEqual(g.bassFilter.gain.log, [[-18, at], [0, back, 'ramp']]);
+  assert.deepEqual(g.bassPeak.gain.log, [[-9, at], [0, back, 'ramp']]);
+  assert.deepEqual(g.bassDip.gain.log, [[0, at]], 'at rest already: nothing to do');
+  assert.deepEqual(g.midFilter.gain.log, [[0, at]]);
+  assert.deepEqual(g.lowpass.frequency.log, [[900, at], [24000, back, 'ramp']]);
+});
+test('A deck hands its last song back in pieces before the next one is loaded (whole, it cost the playing song 15-30 ms)', async () => {
+  // the shipped worklet's own dropBuffers and addBuffers
+  const lib = src('vendor/signalsmith-stretch.js'), rate = 100;
+  for (const pieces of [[], [400, 400, 400, 130], [400, 90, 100, 400, 60]]) {
+    const drops = [];
+    const w = vm.createContext({ sampleRate: rate });
+    run(w, 'this.w = new (class { constructor() { this.audioBuffers = []; this.audioBuffersStart = this.audioBuffersEnd = 0; this.m = {' + between(lib, '\t\t\t\tdropBuffers: toSeconds => {', '\n\t\t\t};') + '}; } })();');
+    for (const n of pieces) w.w.m.addBuffers([new Float32Array(n), new Float32Array(n)]);
+    const ctx = vm.createContext({ LOAD_PIECE_SEC: 4, LOAD_PIECE_GAP_MS: 40, setTimeout: (f) => f() });
+    run(ctx, 'this.empty = (class {' + between(xf, '    async empty() {', '    async loadNow(') + '}).prototype.empty;');
+    await ctx.empty.call({ stretch: { dropBuffers: async (to) => { const r = w.w.m.dropBuffers(to); drops.push(r.transfer.length); return r.value; } } });
+    assert.ok(drops.every((n) => n <= 6), 'never much at once: ' + drops);
+    assert.equal(drops.reduce((a, b) => a + b, 0), pieces.length * 2);
+    assert.equal(w.w.audioBuffers.length, 0); assert.equal(w.w.audioBuffersStart, 0); assert.equal(w.w.audioBuffersEnd, 0);
+  }
+});
+test('The outgoing deck lets go of its song after a mix, not after one called off; a load that follows waits for it', async () => {
+  for (const [rampGate, cleared] of [[false, 1], [true, 0]]) {
+    let n = 0; const later = [], param = { value: 0, cancelScheduledValues() {}, setValueAtTime() {}, linearRampToValueAtTime() {} };
+    const ctx = vm.createContext({ fxBuses: new Map(), sdeck: null, live: null, blendBus: { disconnect() {} }, setTimeout: (f) => later.push(f), dropCopy() {}, blendDeck: { gain: { gain: param }, stop() {}, clear: () => n++ } });
+    run(ctx, between(xf, '  const hold = (param, t)', '  // A fade along `shape`') + between(xf, '  function resetPlayerFilters(', "  // The loop mix's decks fall silent") + ';this.cleanup = cleanup');
+    ctx.cleanup({ deckRamp: true, vol: { gain: param }, src: { stop() {} } }, { ctx: { currentTime: 1, sampleRate: 48000 }, gate: { gain: param } }, rampGate);
+    later.forEach((f) => f()); assert.equal(n, cleared);
+  }
+  const order = [], ctx = vm.createContext({ log() {} });
+  run(ctx, 'this.D = class {' + between(xf, '    load(key, buffer, startSec, endSec) {', '    async loadNow(').replace(/async empty\(\) \{[\s\S]*$/, '') + '}');
+  const d = Object.assign(new ctx.D(), { loadedKey: 'a', empty: async () => { await new Promise((r) => setImmediate(r)); order.push('empty'); }, loadNow: async () => { order.push('load'); } });
+  d.clear(); assert.equal(d.loadedKey, ''); await d.load('b');
+  assert.deepEqual(order, ['empty', 'load']);
+  order.length = 0; d.loadNow = async (key) => { order.push('load'); d.loadedKey = key; };
+  const loading = d.load('c'); d.clear(); await loading; await d.loading;
+  assert.deepEqual([order, d.loadedKey], [['load'], 'c'], 'a song already being loaded stays');
+});
+test('Two changes of a deck close together are both heard: the later one leaves the earlier in place', () => {
+  const lib = src('vendor/signalsmith-stretch.js');
+  const w = vm.createContext({ currentTime: 0 });
+  run(w, 'this.w = new (class { constructor() { this.timeMap = [{ active: false, input: 0, output: 0, rate: 1 }]; this.port = { postMessage() {} }; this.m = {' + between(lib, '\t\t\t\tschedule: (objIn, adjustPrevious) => {', '\n\t\t\t\tdropBuffers: toSeconds => {') + '}; } })();');
+  const { m } = w.w, map = () => w.w.timeMap.map((x) => [x.output, x.input, x.active]);
+  m.schedule({ output: 1, input: 10, rate: 1, active: true });
+  m.schedule({ output: 1.05, input: 20, rate: 1, active: true });
+  assert.deepEqual(JSON.parse(JSON.stringify(map().slice(-2))), [[1, 10, true], [1.05, 20, true]]);
+  m.schedule({ output: 1.02, input: 30, rate: 1, active: true });   // one put before another takes its place, as before
+  assert.deepEqual(JSON.parse(JSON.stringify(map().slice(-2))), [[1, 10, true], [1.02, 30, true]]);
+  w.currentTime = 0.5;
+  m.schedule({ active: false });   // a stop drops everything ahead
+  assert.ok(map().every((x) => x[0] <= 0.5) && map().at(-1)[2] === false);
+});
+test("Drawn drums are handed over at once with their time, come in partway when late, end with their part, and never play twice", () => {
+  const log = [], ctx = vm.createContext({ AudioBufferSourceNode: class { constructor(c, o) { this.o = o; } connect() {} disconnect() {} start(...a) { log.push(['start', ...a.map((x) => Math.round(x * 1000) / 1000)]); } stop() { log.push(['stop']); } } });
+  run(ctx, 'this.D = class {' + between(xf, '    schedule(changes) {', '    // Stops now, forgets everything queued') + '}; const POST_AHEAD_SEC = 0.25, DISPATCH_MS = 20, setInterval = () => 1, clearInterval = () => {};');
+  const d = Object.assign(new ctx.D(), { ctx: { currentTime: 1 }, low: {}, pending: [], timer: null, regionStart: 0, stretch: { schedule() {} } }), c = (o) => ({ output: 10, sec: 4, drums: { duration: 6 }, ...o });
+  d.schedule([c(), { output: 12, input: 3, rate: 1, active: true }]);   // 9 s ahead
+  assert.equal(d.pending.length, 1);
+  d.ctx.currentTime = 10.4;
+  d.schedule([c()]);
+  d.ctx.currentTime = 14.5;
+  d.schedule([c()]);   // over already
+  assert.deepEqual(log, [['start', 10, 0, 4], ['stop'], ['start', 10.5, 0.5, 3.5]]);
+  // a mix called off while its drums still wait: the deck's stop takes them back
+  assert.match(between(xf, '    // Stops now, forgets everything queued', '\n    }'), /this\.drums\?\.stop\(\)/);
 });

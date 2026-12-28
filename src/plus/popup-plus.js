@@ -137,6 +137,14 @@
         </label>
       </div>
       <p class="theme-sub" style="margin-top:2px;">Off by default. After a blend, the new song keeps playing from the copy Automix already downloaded, in step with YouTube's player (which plays on, muted), so there is no switch back to the player right after the mix. Play, pause, seek and skip work as usual. If the copy ever falls out of step, YouTube's own sound comes back at the same spot.</p>
+      <div class="row" style="margin-top:6px;">
+        <span class="row-label">Split voice and music <span class="kw-val" id="automixSplitState" style="margin-left:4px;"></span></span>
+        <label class="switch">
+          <input type="checkbox" id="automixSplitToggle"/>
+          <span class="slider"></span>
+        </label>
+      </div>
+      <p class="theme-sub" style="margin-top:2px;">Off by default. A mix drawn with parts of a song can play only its voice, its drums or its music. The songs are split on your device, which needs a graphics card with about 2 GB of free memory. Turning this on downloads the model once (126 MB) while YouTube Music is open; turning it off deletes it. Without it, these mixes play whole songs.</p>
       <div class="kawarp-slider-row" id="automixBarsRow" style="margin-top:4px;">
         <div class="kw-label-row"><span>Blend length</span><span class="kw-val" id="automixBarsVal">Auto</span></div>
         <select id="automixBarsSelect" style="width:100%;background:rgba(255,255,255,0.06);color:var(--text-1);border:1px solid rgba(255,255,255,0.12);border-radius:8px;padding:5px 8px;font-size:12.5px;margin-top:4px;">
@@ -531,6 +539,18 @@
   });
   automixStreamDeckToggle?.addEventListener('change', () => {
     chrome.storage.local.set({ automixStreamDeck: automixStreamDeckToggle.checked });
+  });
+
+  const automixSplitToggle = document.getElementById('automixSplitToggle');
+  const showSplit = () => chrome.storage.local.get({ automixSplit: false, automixSplitState: null }, (r) => {
+    const el = document.getElementById('automixSplitState'), s = r.automixSplitState;
+    if (automixSplitToggle) automixSplitToggle.checked = r.automixSplit === true;
+    if (el) el.textContent = !r.automixSplit ? '' : s?.state === 'ready' ? 'ready' : s?.state === 'nogpu' ? 'no suitable graphics card' : s?.state === 'failed' ? `${s.why}: turn it off and on to try again` : s?.state === 'loading' ? `${Math.round((100 * s.got) / s.total)}%` : 'waiting for YouTube Music';
+  });
+  showSplit();
+  chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && (ch.automixSplit || ch.automixSplitState)) showSplit(); });
+  automixSplitToggle?.addEventListener('change', () => {
+    chrome.storage.local.set({ automixSplit: automixSplitToggle.checked });
   });
 
   const automixAppleToggle = document.getElementById('automixAppleToggle');

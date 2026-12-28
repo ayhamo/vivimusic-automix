@@ -87,7 +87,10 @@ function registerWorkletProcessor(Module, audioNodeKey) {
 					let outputTime = ('outputTime' in objIn) ? objIn.outputTime : currentTime;
 
 					let latestSegment = this.timeMap[this.timeMap.length - 1];
-					while (this.timeMap.length && this.timeMap[this.timeMap.length - 1].output >= outputTime) {
+					// Vivimusic: only what comes at or after the new change goes; upstream dropped every change still ahead,
+					// so of two close together the first was never heard
+					let from = Math.max(outputTime, objIn.output ?? outputTime);
+					while (this.timeMap.length && this.timeMap[this.timeMap.length - 1].output >= from) {
 						latestSegment = this.timeMap.pop();
 					}
 

@@ -24,6 +24,7 @@
   };
 
   const b64ToBytes = (b64) => {
+    if (Uint8Array.fromBase64) return Uint8Array.fromBase64(b64); // vivi+: a whole song at once held the page for up to 80 ms
     const bin = atob(b64);
     const out = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);

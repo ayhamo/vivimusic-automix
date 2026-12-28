@@ -16,6 +16,7 @@ log=$(mktemp); worker=
 trap 'if [ -n "$worker" ]; then kill $worker 2> /dev/null || true; fi; rm -f "$log"' EXIT
 
 step "Features together";                 node --test scripts/combination_tests.mjs
+step "Mixes with split parts";              node --test scripts/split_parts_tests.mjs
 step "YouTube app clients";               node --test scripts/yt_clients_tests.mjs
 step "Addon offset fit and level";        node scripts/addon_offset_fixtures.mjs
 step "Addon client, store and page"
