@@ -5,4 +5,5 @@
 - **Changed:** Automix lets both songs play at full level for a few more key pairs that fit, such as C minor into A-flat major.
 - **Changed:** when lyrics come from Genius, about 30 KB goes to the tab instead of the whole page of 500 KB or more.
 - **Fixed:** a custom mix could move to a later place in the song when Automix misread the playing song just before it began.
+- **Fixed:** moving a short change between two songs in the Automix overview no longer turns it into a long fade.
 - **Fixed:** the sound could jump by a fraction of a second at the end of a mix on songs with long bass notes.
