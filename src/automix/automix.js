@@ -1304,7 +1304,8 @@
     const inSpan = blend ? outSpan * (m.glide?.q ? 1 / m.glide.q : (m.rate || 1) / (m.outRate || 1)) : outSpan;
     const dur = from?.durationSec || 0;
     const lo = Math.max(0, earliest || 0) + (blend ? m.rampSongSec || 0 : 0);
-    const hi = dur - 0.3 - lastBar(outSpan, blend ? 4 * m.beatSec : m?.barSec);
+    // (a hand-over ends inside the song, up to its last 0.1 s: overlap())
+    const hi = m?.handoff ? dur - 0.1 - outSpan : dur - 0.3 - lastBar(outSpan, blend ? 4 * m.beatSec : m?.barSec);
     const cue = m?.cuesIn?.[0]?.[0] > 0 ? m.cuesIn[0][0] * (m.rate || 1) : Infinity;
     return { out: [lo, Math.max(lo, hi)], in: [0, Math.max(0, (to?.durationSec || 0) - 0.3 - Math.min(inSpan, cue))] };
   }
@@ -1350,8 +1351,9 @@
     const outW = resolveWindow(ov?.window?.out, null), inW = resolveWindow(ov?.window?.in, null);
     const bars = ov?.bars || PRESET_BARS[ov?.preset] || null;
     // Auto's hand-over (or change as radio does it), only moved: still that one, with its length and faders, not
-    // a plain fade of the fade setting's length (editor.md §6)
-    const own = auto && !bars && (outW || inW) && (ov.preset || 'auto') === 'auto' && (ov.beatMatch || 'auto') === 'auto' ? auto() : null;
+    // a plain fade of the fade setting's length (editor.md §6). Cue jumps and a late start keep the fade: a
+    // hand-over can't play them
+    const own = auto && !bars && (outW || inW) && !ov.cues?.in?.length && !ov.cues?.out?.length && !(ov.window?.in?.delaySec > 0) && (ov.preset || 'auto') === 'auto' && (ov.beatMatch || 'auto') === 'auto' ? auto() : null;
     if (own?.handoff) {
       const last = Math.max(earliest, cur.durationSec - 0.1 - own.durationSec), played = outW && outW.sec < earliest - 0.01;
       if (played) warnings?.push(playedNote(outW.sec));

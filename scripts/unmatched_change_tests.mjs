@@ -66,6 +66,12 @@ test('moved by hand, it is still the same short change, where it was put', () =>
   const moved = plan(cur, next, { window: { out: { bar: 0, sec: at }, in: { bar: 0, sec: own.mixInTrackTime } } });
   assert.equal(moved.segue, true);
   assert.ok(Math.abs(moved.mixOutTrackTime - at) < 1e-6 && moved.durationSec === own.durationSec, `${moved.mixOutTrackTime}, ${moved.durationSec} s`);
+  // the overview lets it go as far as the planner does
+  const [, hi] = A.windowLimits(moved, cur, next, 25);
+  assert.ok(Math.abs(plan(cur, next, { window: { out: { bar: 0, sec: 1e3 } } }).mixOutTrackTime - hi) < 1e-6, `${hi}`);
+  // a late start or cue jumps with it: the fade that plays them
+  assert.ok(!plan(cur, next, { window: { out: { bar: 0, sec: 180 }, in: { bar: 0, sec: 5, delaySec: 1 } } }).handoff);
+  assert.ok(!plan(cur, next, { window: { out: { bar: 0, sec: 180 } }, cues: { in: [[2, 30]] } }).handoff);
   // a length picked with it is another mix: that length
   const long = plan(cur, next, { bars: 4, window: { out: { bar: 0, sec: 180 } } });
   assert.ok(!long.segue && long.durationSec > 3, `${long.durationSec} s`);
