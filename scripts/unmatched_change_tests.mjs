@@ -22,7 +22,7 @@ function song(bpm, durationSec, { level = () => -10, sung = null } = {}) {
     ...(sung ? { vocals: [voice(0, 60), voice(durationSec - 60, durationSec)] } : {}),
   };
 }
-const plan = (cur, next) => A.plan({ fromId: 'aaaaaaaaaaa', toId: 'bbbbbbbbbbb', from: cur, to: next, durationSec: cur.durationSec, pos: 20, earliest: 25 });
+const plan = (cur, next, pick) => A.plan({ fromId: 'aaaaaaaaaaa', toId: 'bbbbbbbbbbb', from: cur, to: next, durationSec: cur.durationSec, pos: 20, earliest: 25, ...(pick ? { pick } : {}) });
 const fades = (from) => (t) => (t < from ? -10 : -10 - 8 * (t - from));   // 8 LU a second from `from` on
 
 test('the next song starts at full level where the playing one has dropped 8 LU', () => {
@@ -60,6 +60,15 @@ test('the next song starts on the playing one\'s beat, counted on past its endin
     assert.equal(p.segue, true);
     assert.ok(Math.abs(beats - Math.round(beats)) < 0.06, `${bpm}, ${silent} s of silence: ${beats} beats`);
   }
+});
+test('moved by hand, it is still the same short change, where it was put', () => {
+  const cur = song(120, 200, { level: fades(190) }), next = song(80, 200), own = plan(cur, next), at = own.mixOutTrackTime - 0.01;
+  const moved = plan(cur, next, { window: { out: { bar: 0, sec: at }, in: { bar: 0, sec: own.mixInTrackTime } } });
+  assert.equal(moved.segue, true);
+  assert.ok(Math.abs(moved.mixOutTrackTime - at) < 1e-6 && moved.durationSec === own.durationSec, `${moved.mixOutTrackTime}, ${moved.durationSec} s`);
+  // a length picked with it is another mix: that length
+  const long = plan(cur, next, { bars: 4, window: { out: { bar: 0, sec: 180 } } });
+  assert.ok(!long.segue && long.durationSec > 3, `${long.durationSec} s`);
 });
 test('silence at the head of the next song is skipped', () => {
   const p = plan(song(120, 200, { level: fades(190) }), song(80, 200, { level: (t) => (t < 1 ? -90 : -10) }));

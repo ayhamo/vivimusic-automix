@@ -1344,10 +1344,21 @@
   const forcedBy = (ov) => !!ov && ((ov.preset && !['auto', 'loop'].includes(ov.preset)) || ['sync', 'glide'].includes(ov.beatMatch) || !!(ov.window?.out || ov.window?.in));
   // Beat match Off (or Sync/Glide out of range): both songs at their own speed, overlapping over the
   // window and length asked for; with neither asked for, the plain crossfade at the song's end.
-  function overlap(cur, next, fromGrid, ov, earliest, reason, warnings) {
+  // `auto`: Auto's own plan for the pair, where it can't be beat-matched
+  function overlap(cur, next, fromGrid, ov, earliest, reason, warnings, auto) {
     const base = fallback(cur, next, earliest, reason);
     const outW = resolveWindow(ov?.window?.out, null), inW = resolveWindow(ov?.window?.in, null);
     const bars = ov?.bars || PRESET_BARS[ov?.preset] || null;
+    // Auto's hand-over (or change as radio does it), only moved: still that one, with its length and faders, not
+    // a plain fade of the fade setting's length (editor.md §6)
+    const own = auto && !bars && (outW || inW) && (ov.preset || 'auto') === 'auto' && (ov.beatMatch || 'auto') === 'auto' ? auto() : null;
+    if (own?.handoff) {
+      const last = Math.max(earliest, cur.durationSec - 0.1 - own.durationSec), played = outW && outW.sec < earliest - 0.01;
+      if (played) warnings?.push(playedNote(outW.sec));
+      return { ...own,
+        mixOutTrackTime: outW && !played ? clampWindow(outW.sec, earliest, last, 'the mix-out', warnings, null) : own.mixOutTrackTime,
+        mixInTrackTime: inW ? clampWindow(inW.sec, 0, Math.max(0, next.durationSec - 0.3 - own.durationSec), 'the mix-in', warnings, null) : own.mixInTrackTime };
+    }
     if (!bars && !outW && !inW) return base;
     // a placed mix-out may run to A's real end; a length alone stays within A's music
     const end = outW ? cur.durationSec : musicEnd(cur).durationSec, room = end - 0.3 - earliest;
@@ -1400,13 +1411,13 @@
     }
     if (bm === 'off' && both) return overlap(cur, next, fromGrid, pick, earliest, pick.family || pick.preset === 'auto' ? 'picked in the overview' : 'beat match off', warnings);
     if (!fromGrid || cur.gridConfidence < MIN_GRID_CONFIDENCE) {
-      if (forced && both) { warnings.push('no beat grid at this song\'s end: plays without beat match'); return overlap(cur, next, null, pick, earliest, 'this song has no beat grid at its end', warnings); }
+      if (forced && both) { warnings.push('no beat grid at this song\'s end: plays without beat match'); return overlap(cur, next, null, pick, earliest, 'this song has no beat grid at its end', warnings, () => handoff(cur, next, earliest, 'this song has no beat grid at its end')); }
       if (both) return handoff(cur, next, earliest, 'this song has no beat grid at its end');
       return fallback(cur, next, earliest, 'songs not analysed in time');
     }
     if (forced && both && (!toGrid || next.gridConfidence < MIN_GRID_CONFIDENCE)) {
       warnings.push('the next song has no beat grid: plays without beat match');
-      return overlap(cur, next, fromGrid, pick, earliest, 'next song has no beat grid', warnings);
+      return overlap(cur, next, fromGrid, pick, earliest, 'next song has no beat grid', warnings, () => unmatchedMix(cur, next, fromGrid, null, pos, earliest, 'next song has no beat grid'));
     }
     // the tempos as they play: each BPM x its song's speed (spotify-mixes.md rule 10)
     const playedRatio = (g1, g2) => foldRate((g1.bpm * (planSpeed?.out || 1)) / (g2.bpm * (planSpeed?.in || 1)));
@@ -1427,7 +1438,7 @@
       // (a length alone, "Auto, 8 bars": Auto's own move at that length, editor.md §6 "A length picked is kept")
       if (!forced) return unmatchedMix(cur, next, fromGrid, toGrid, pos, earliest, why);
       warnings.push(`${why}: plays without beat match`);
-      return overlap(cur, next, fromGrid, pick, earliest, why, warnings);
+      return overlap(cur, next, fromGrid, pick, earliest, why, warnings, () => unmatchedMix(cur, next, fromGrid, toGrid, pos, earliest, why));
     }
     const contrast = subBassContrast(cur, next);
     const harmonic = harmonicEvidence(cur, next);
