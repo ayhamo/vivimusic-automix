@@ -1,6 +1,8 @@
-- **New:** Automix can split a song into voice, drums and music, so a mix can play only the singing over the next song's beat. Turn on "Split voice and music" in the Automix settings. It is off by default, downloads a 126 MB model once, and needs a graphics card with about 2 GB of free memory. The songs are split on your device.
-- **New:** a custom mix can add its own drum sounds, and change the next song's speed partway through.
-- **Changed:** custom mixes made with parts of a song have to be imported again after this update. Without the new setting they play whole songs.
-- **Fixed:** a short crackle in Firefox about ten seconds after a song started, while Automix loaded the next song.
-- **Fixed:** a click at the start of a mix when the playing song was very loud.
-- **Fixed:** a click at the end of a custom mix when an effect on the new song was still on.
+- **New:** Best Mix order puts songs that have one of your saved mixes next to each other. Before, it ignored saved mixes and often split those songs up.
+- **Changed:** Automix holds the page up far less, above all when a song starts. In a Firefox test with three song starts, the page was held up for 0.6 seconds instead of 14.7. The tab also uses less memory: 367 MB instead of 423 MB in the middle of a song.
+- **Changed:** when two songs' beats can't be matched, Automix now lets the first one play to its ending and starts the next at full volume, on the beat where it can, as radio does. In a test of 1,800 random pairs, 431 cut a singer off mid-line instead of 557. Quiet gaps of over 2 seconds went up slightly, from 524 to 539.
+- **Changed:** when a song ends in an echo, the echo now repeats in the next song's beat, without its bass, so two basses no longer play at once.
+- **Changed:** Automix lets both songs play at full level for a few more key pairs that fit, such as C minor into A-flat major.
+- **Changed:** when lyrics come from Genius, about 30 KB goes to the tab instead of the whole page of 500 KB or more.
+- **Fixed:** a custom mix could move to a later place in the song when Automix misread the playing song just before it began.
+- **Fixed:** the sound could jump by a fraction of a second at the end of a mix on songs with long bass notes.
