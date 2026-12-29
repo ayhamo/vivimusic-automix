@@ -206,7 +206,11 @@ export async function trackBeats(pcm: Float32Array, offsetSec: number): Promise<
     const length = Math.min(CHUNK_FRAMES, spec.frames - start);
     if (length <= 2 * BORDER_FRAMES && start > 0) break;
     const chunk = spec.values.slice(start * BEAT_MELS, (start + length) * BEAT_MELS);
-    const out = await s.run({ [s.inputNames[0]!]: new ort.Tensor('float32', chunk, [1, length, BEAT_MELS]) });
+    const out = await s.run({ [s.inputNames[0]!]: new ort.Tensor('float32', chunk, [1, length, BEAT_MELS]) }).catch((e: unknown) => {
+      beatSession = null;   // (nor is a session that failed: the next song loads the model again)
+      void s.release().catch(() => {});
+      throw e;
+    });
     const beat = out[s.outputNames[0]!]!.data as Float32Array;
     const down = out[s.outputNames[1]!]!.data as Float32Array;
     const keepFrom = start === 0 ? 0 : BORDER_FRAMES;

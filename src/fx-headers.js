@@ -256,6 +256,7 @@ function viviProxyHostOk(u) {
 }
 function viviB64(buf) {
   const bytes = new Uint8Array(buf); let s = ''; const c = 0x8000;
+  if (bytes.toBase64) return bytes.toBase64();   // (the browser's own, where it has one)
   for (let i = 0; i < bytes.length; i += c) s += String.fromCharCode.apply(null, bytes.subarray(i, i + c));
   return btoa(s);
 }

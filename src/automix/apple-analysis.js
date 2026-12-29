@@ -68,18 +68,18 @@
     const bins = n / 2 + 1, win = new Float32Array(n);
     for (let i = 0; i < n; i++) win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / n);
     const re = new Float64Array(n), im = new Float64Array(n);
-    let prev = null; const flux = new Float32Array(frames);
+    let prev = null, spare = new Float32Array(bins); const flux = new Float32Array(frames);
     for (let f = 0; f < frames; f++) {
       const o = f * hop;
       for (let i = 0; i < n; i++) { re[i] = mono[o + i] * win[i]; im[i] = 0; }
       fft(re, im);
-      const cur = new Float32Array(bins);
+      const cur = spare;
       let s = 0;
       for (let k = 0; k < bins; k++) {
-        cur[k] = Math.log1p(1000 * Math.hypot(re[k], im[k]));
+        cur[k] = Math.log1p(1000 * Math.sqrt(re[k] * re[k] + im[k] * im[k]));
         if (prev) { const d = cur[k] - prev[k]; if (d > 0) s += d; }
       }
-      flux[f] = s; prev = cur;
+      flux[f] = s; spare = prev || new Float32Array(bins); prev = cur;
     }
     const k = Math.round(ENV_MEAN_SEC / ENV_STEP_SEC), half = k >> 1, out = new Float32Array(frames);
     let acc = 0, sum = 0;

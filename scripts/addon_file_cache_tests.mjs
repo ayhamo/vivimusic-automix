@@ -20,7 +20,7 @@ function fakeStorage(init = {}) {
 }
 function fakeCache() {
   const m = new Map();
-  return { m, match: async (u) => (m.has(u) ? new Response(m.get(u)) : undefined), put: async (u, r) => { m.set(u, await r.arrayBuffer()); }, delete: async (u) => m.delete(u) };
+  return { m, match: async (u) => (m.has(u) ? new Response(m.get(u)) : undefined), put: async (u, r) => { m.set(u, await r.arrayBuffer()); }, delete: async (u) => m.delete(u.url ?? u), keys: async () => [...m.keys()].map((url) => ({ url })) };
 }
 const bytes = (n, v = 1) => new Uint8Array(n).fill(v).buffer;
 let T = 1000;
@@ -63,6 +63,23 @@ const cacheWith = (maxBytes, st = fakeStorage(), c = fakeCache()) => ({ st, c, F
   check('trim: a smaller size drops the oldest', [await F.has('a'), await F.has('b'), await F.has('c') !== null, c.m.size], [null, null, true, 1]);
   await F.clear();
   check('clear', [await F.stats(), c.m.size], [{ files: 0, bytes: 0 }, 0]);
+}
+{
+  // a file the index doesn't know (written just before the browser stopped) goes with trim and clear; a known one stays
+  const { F, c } = cacheWith(3000);
+  const lost = () => c.m.set('https://vivi-addon-cache.invalid/lost', bytes(10));
+  const k = F.keyOf('idA', "tidal:track:it's (1)!", 'LOSSLESS');
+  await F.put(k, bytes(100));
+  lost();
+  const racing = Promise.all([F.trim(), F.put('new', bytes(100)), F.trim()]);
+  await racing;
+  check('trim: an unknown file goes, known ones and one put meanwhile stay', [c.m.size, (await F.get(k))?.bytes.byteLength, (await F.get('new'))?.bytes.byteLength], [2, 100, 100]);
+  lost();
+  await F.clear();
+  check('clear: an unknown file goes too', c.m.size, 0);
+  delete c.keys;
+  await F.put('a', bytes(100)); await F.trim();
+  check('a store without keys(): trim works as before', c.m.size, 1);
 }
 
 // ---- in the store: OPEN reads the cache before any /stream call, FETCH fills it ----

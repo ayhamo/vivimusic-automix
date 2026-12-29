@@ -218,11 +218,22 @@
     chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.lyricsRealTiming) realTiming = ch.lyricsRealTiming.newValue === true; });
   } catch { /* no storage: the lead stays on */ }
   let duetEls = [];
+  // the shown lines' times, read once per rendered list (this runs every frame; addGaps clears it for a new list)
+  let timedFor = null, timedCount = 0, timedEls = [], timedItems = [];
+  function readTimes(lineEls) {
+    timedFor = lineEls[0] || null; timedCount = lineEls.length;
+    timedEls = []; timedItems = [];
+    for (const el of lineEls) {
+      const start = Number(el.dataset.start), end = Number(el.dataset.end);
+      if (Number.isFinite(start) && Number.isFinite(end)) { timedEls.push(el); timedItems.push({ start, end }); }
+    }
+    if (RULES) timedItems = RULES.trimmed(timedItems);
+  }
   function activeLine(lineEls, nowMs, mode) {
-    const els = [...lineEls].filter((el) => Number.isFinite(Number(el.dataset.start)) && Number.isFinite(Number(el.dataset.end)));
-    const idx = RULES ? RULES.activeLines(els.map((el) => ({ start: Number(el.dataset.start), end: Number(el.dataset.end) })), nowMs,
+    if (!timedFor || lineEls[0] !== timedFor || lineEls.length !== timedCount) readTimes(lineEls);
+    const idx = RULES ? RULES.activeAt(timedItems, nowMs,
       { wordSynced: mode === 'word' || mode === 'syllable', leadMs: realTiming ? 0 : RULES.LEAD_MS }) : [];
-    const actives = idx.map((i) => els[i]);
+    const actives = idx.map((i) => timedEls[i]);
     // lines beyond the first (a duet's other voice) are lit here; lyrics-ui.js lights and settles the first
     const extra = actives.slice(1);
     for (const el of duetEls) if (!extra.includes(el) && el !== actives[0]) el.classList.remove('vivi-lyrics-active');
@@ -397,33 +408,31 @@
     + '.vivi-lyrics-gap i{display:inline-block;width:10px;height:10px;margin:0 4px;border-radius:50%;background:currentColor;opacity:.25;transition:opacity .15s}'
     + '.vivi-lyrics-gap i.f{opacity:.95}';
   (document.head || document.documentElement).append(gapCss);
-  let gapEls = [];
+  let gapEls = [];   // { el, dots, start, end, on, filled }: what each mark shows now
   function addGaps(list, result) {
     gapEls = [];
+    timedFor = null; timedEls = []; timedItems = [];
     translate(list, result);
     if (!RULES || !result || result.mode === 'plain' || !Array.isArray(result.lines)) return;
     const lineEls = list.querySelectorAll('.vivi-lyrics-line');
     for (const [start, end, before] of RULES.gaps(result.lines)) {
       const el = document.createElement('div');
       el.className = 'vivi-lyrics-gap';
-      el.dataset.start = String(start); el.dataset.end = String(end);
       el.innerHTML = '<i></i><i></i><i></i>';
       const next = lineEls[before];
       const sideOf = next && [...next.classList].find((c) => c.startsWith('vivi-lyrics-side-'));
       if (sideOf) el.classList.add(sideOf);   // with the line after it (a duet's side)
       if (next) list.insertBefore(el, next); else list.append(el);
-      gapEls.push(el);
+      gapEls.push({ el, dots: [...el.children], start, end, on: false, filled: 0 });
     }
   }
   function updateGaps(nowMs) {
-    for (const el of gapEls) {
-      const s = Number(el.dataset.start), e = Number(el.dataset.end), at = nowMs + RULES.GAP_AHEAD_MS;
-      const on = at >= s && at < e;
-      el.classList.toggle('on', on);
-      if (on) {
-        const filled = Math.floor(((at - s) / Math.max(1, e - s)) * 3 + 1);
-        el.querySelectorAll('i').forEach((d, k) => d.classList.toggle('f', k < filled));
-      }
+    for (const g of gapEls) {
+      const at = nowMs + RULES.GAP_AHEAD_MS, on = at >= g.start && at < g.end;
+      if (on !== g.on) { g.on = on; g.el.classList.toggle('on', on); }
+      if (!on) continue;
+      const filled = Math.floor(((at - g.start) / Math.max(1, g.end - g.start)) * 3 + 1);
+      if (filled !== g.filled) { g.filled = filled; g.dots.forEach((d, k) => d.classList.toggle('f', k < filled)); }
     }
   }
 

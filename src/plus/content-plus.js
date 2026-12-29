@@ -198,6 +198,7 @@
       if (want[0] === 'video') {
         const mv = await window.__viviVideoCanvas?.(track, 'video');
         if (mv) { if (still()) setLyricsCanvas(mv); return; }
+        if (!still()) return;
       } else await window.__viviVideoCanvas?.(track, 'spotify');   // the song's length for the Spotify match
       const r = await chrome.runtime.sendMessage({
         type: 'VIVI_SPOTIFY_CANVAS',

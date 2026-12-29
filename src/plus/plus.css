@@ -244,11 +244,13 @@ ytmusic-player-bar.vivi-mix-hold #play-pause-button #button::after {
   color: #fff;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
   transition: all 0.35s cubic-bezier(0.16, 1, 0.3, 1);
 }
 #vivi-automix-toast.vivi-automix-visible {
   opacity: 1;
+  visibility: visible;
   transform: translateX(-50%) translateY(0) scale(1);
 }
 #vivi-automix-toast.vivi-automix-done {
@@ -320,6 +322,7 @@ ytmusic-player-bar.vivi-mix-hold #play-pause-button #button::after {
 }
 @media (prefers-reduced-motion: reduce) {
   #vivi-automix-toast, #vivi-automix-toast > * { transition-duration: 0.01s; animation: none; }
+  .vivi-automix-wave span { animation: none; }
 }
 
 /* ── Spotify Canvas behind the side panel (placement "lyrics" / "side") ──

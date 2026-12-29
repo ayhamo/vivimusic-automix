@@ -256,8 +256,9 @@ test('an edit of the drawing shown leaves the other one and the parts as saved',
 });
 
 // The frame with a model store, a network and a worker of our own
-function frame({ setting = true, load = 'ok', fetched = () => {} } = {}) {
-  const st = { automixSplit: setting }, files = new Map(), log = [], workers = [], handlers = [];
+const LEVEL = { vocals: 0.25, drums: 0.5, bass: 0.125, other: 0.0625 };
+function frame({ setting = true, load = 'ok', fetched = () => {}, song = [new Float32Array(SR * 10), new Float32Array(SR * 10)] } = {}) {
+  const st = { automixSplit: setting }, files = new Map(), log = [], workers = [], handlers = [], asked = [];
   const req = (result) => { const r = { result }; return r; };
   const db = { transaction: () => { const tx = { objectStore: () => ({ getAllKeys: () => req([...files.keys()]), get: (k) => req(files.get(k)), put: (v, k) => (files.set(k, v), req()), clear: () => (files.clear(), req()) }) }; setTimeout(() => tx.oncomplete?.()); return tx; } };
   let lock = Promise.resolve();
@@ -268,8 +269,8 @@ function frame({ setting = true, load = 'ok', fetched = () => {} } = {}) {
       setTimeout(() => {
         if (this.gone) return;
         if (m.type === 'load') return this.onmessage({ data: load === 'fail' && this.n === 1 ? { error: 'load failed' } : { ok: true } });
-        const z = () => [0, 1].map((c) => new Float32Array(m.ch[c].length));
-        this.onmessage({ data: { stems: { vocals: z(), drums: z(), bass: z(), other: z() } } });
+        asked.push(plain(m.need));
+        this.onmessage({ data: { stems: Object.fromEntries(m.need.map((k) => [k, m.ch.map((x) => x.map((v) => v * LEVEL[k]))])) } });
       });
     }
   }
@@ -287,7 +288,7 @@ function frame({ setting = true, load = 'ok', fetched = () => {} } = {}) {
       return { ok: true, arrayBuffer: async () => ({ byteLength: f[1], sha: f[2] }) };
     },
     crypto: { subtle: { digest: async (_, b) => Uint8Array.from(b.sha.match(/../g), (x) => parseInt(x, 16)).buffer } },
-    OfflineAudioContext: class { async decodeAudioData() { const x = new Float32Array(SR * 10); return { length: x.length, numberOfChannels: 2, copyFromChannel: (o) => o.set(x) }; } },
+    OfflineAudioContext: class { async decodeAudioData() { return { length: song[0].length, numberOfChannels: song.length, getChannelData: (c) => song[c] }; } },
     chrome: { runtime: { getURL: (p) => p }, storage: { local: { get: (d, cb) => setTimeout(() => cb({ ...d, ...st })), set: async (o) => { Object.assign(st, o); } } } },
   });
   vm.runInContext(read('split-host.js'), g);
@@ -297,7 +298,7 @@ function frame({ setting = true, load = 'ok', fetched = () => {} } = {}) {
     handlers[0]({ origin: 'https://music.youtube.com', source: parent, data: { ch: 'vivi-automix', fileKey, ...m } });
     for (;;) { const r = log.find((x) => x.fileKey === fileKey); if (r) return r; await new Promise((ok) => setTimeout(ok, 2)); }
   };
-  return { st, files, send, workers, total: sizes.length };
+  return { st, files, send, workers, asked, total: sizes.length };
 }
 const job = { type: 'split', bytes: new ArrayBuffer(8), layers: [{ part: 'vocals', at: 0, to: 1, sec: 2, gain: 1 }], rate: 1, sampleRate: SR };
 
@@ -327,6 +328,109 @@ test('after a splitter that did not start, the next job gets a new one', async (
   assert.match((await f.send({ ...job, until: Date.now() - 1 })).message, /too long ago/);
   f.st.automixSplit = false;
   await f.send({ type: 'splitModel', on: false });   // (ends the splitter, and its idle timer)
+});
+test('the splitter is asked for the parts the layers play and no others', async () => {
+  const stereo = [0, 1].map((c) => Float32Array.from({ length: SR * 10 }, (_, i) => Math.sin(i / (50 + c)))), mono = stereo.slice(0, 1);
+  const l = (part, sec) => ({ part, at: sec, to: sec + 1, sec, gain: 1 }), hits = { ...l('hits', 0), hits: [0.1], tones: [[200, 60, 0.1, 0.1, 1]] };
+  for (const song of [stereo, mono]) {
+    const was = song.map((x) => x.slice()), f = frame({ song });
+    await f.send({ type: 'splitModel', on: true });
+    for (const [layers, need, level] of [
+      [[l('drums', 2)], ['drums'], 0.5], [[l('bass', 2), l('all', 4)], ['bass'], 0.125], [[l('music', 2)], ['vocals'], 0.75],
+      [[l('vocals', 2), l('music', 4), l('drums', 6), l('drums', 8)], ['vocals', 'drums'], 0.25], [[l('all', 2), hits], null, 1],
+    ]) {
+      f.asked.length = 0;
+      const { type, message, result } = await f.send({ ...job, layers });
+      assert.equal(type, 'result', message);
+      assert.deepEqual(f.asked, need ? [need] : []);
+      const first = Math.min(...layers.map((x) => x.at));
+      for (const c of [0, 1]) assert.ok(Math.abs(result[c][Math.round((2.5 - first) * SR)] - was[c % was.length][2.5 * SR] * level) < 1e-6);
+    }
+    song.forEach((x, c) => assert.ok(x.every((v, i) => v === was[c][i])));   // (the decoded song is only read)
+    f.st.automixSplit = false;
+    await f.send({ type: 'splitModel', on: false });
+  }
+});
+
+// The worker without its model: a stand-in that makes a spectrum and a sound per part out of the song's own
+function splitter() {
+  const answers = [], code = read('split.worker.js').replace(/^import .*$/m, '').replaceAll('import.meta.url', "'x://t/'");
+  class Tensor { constructor(_, data) { this.data = data; this.location = 'cpu'; } }
+  const run = async ({ mix, mag }) => {
+    const many = (t, by) => { const x = new Float32Array(4 * t.data.length); by.forEach((b, s) => t.data.forEach((v, i) => { x[s * t.data.length + i] = v * b; })); return new Tensor('', x); };
+    return { x: many(mag, [0.5, -1, 0.3, 0.7]), xt: many(mix, [0.1, 0.2, -0.3, 0.4]) };
+  };
+  const g = vm.createContext({ URL, postMessage: (m, moved) => answers.push([m, moved]), ort: { env: { wasm: {} }, Tensor, InferenceSession: { create: async () => ({ inputNames: ['mix', 'mag'], run }) } } });
+  vm.runInContext(code + '\nglobalThis.t = { spectrum, sound };', g);
+  return { ...g.t, send: async (data) => { await g.onmessage({ data }); return answers.pop(); } };
+}
+const same = (a, b, why) => assert.equal(Buffer.compare(Buffer.from(a.buffer), Buffer.from(b.buffer)), 0, why);
+const noise = (n, seed) => { let r = seed; return Float32Array.from({ length: n }, () => { r = (Math.imul(r, 1103515245) + 12345) & 0x7fffffff; return r / 0x40000000 - 1; }); };
+test('a part comes out the same whether it is asked for alone or with the others', async () => {
+  const w = splitter(), n = H.SEG + 50000, song = () => [noise(n, 1), noise(n, 2)];
+  assert.equal((await w.send({ type: 'load', pieces: [{ bytes: new ArrayBuffer(1) }] }))[0].ok, true);
+  const [{ stems: all }, moved] = await w.send({ type: 'split', ch: song() });
+  assert.deepEqual(Object.keys(all), ['drums', 'bass', 'other', 'vocals']);
+  assert.equal(moved.length, 8);
+  for (const need of [['bass'], ['vocals', 'drums']]) {
+    const [{ stems }, sent] = await w.send({ type: 'split', ch: song(), need });
+    assert.deepEqual(Object.keys(stems), need);
+    assert.ok(sent.length === 2 * need.length && need.every((k) => stems[k].every((x) => x.length === n && sent.includes(x.buffer))));
+    for (const k of need) for (const c of [0, 1]) same(stems[k][c], all[k][c], `${k} ${c}`);
+  }
+});
+test("the splitter's spectrum and its way back are to the bit those of the plain transform", () => {
+  const SEG = H.SEG, N = 4096, HOP = 1024, BINS = 2048, FRAMES = 336, PAD = 1536, Z = BINS * FRAMES, NORM = 1 / Math.sqrt(N), w = splitter();
+  const turn = (f) => Float64Array.from({ length: N / 2 }, (_, i) => f((2 * Math.PI * i) / N)), cosT = turn(Math.cos), sinT = turn(Math.sin);
+  const hann = Float64Array.from({ length: N }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N));
+  const fft = (re, im, sign) => {
+    for (let i = 0; i < N; i++) { let j = 0; for (let b = 0; b < 12; b++) j |= ((i >> b) & 1) << (11 - b); if (j > i) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; } }
+    for (let len = 2; len <= N; len <<= 1) for (let k = 0, half = len >> 1; k < half; k++) {
+      const c = cosT[(k * N) / len], s = sign * sinT[(k * N) / len];
+      for (let i = k; i < N; i += len) { const j = i + half, a = re[j] * c - im[j] * s, b = re[j] * s + im[j] * c; re[j] = re[i] - a; im[j] = im[i] - b; re[i] += a; im[i] += b; }
+    }
+  };
+  const reflect = (i, n) => { while (i < 0 || i >= n) i = i < 0 ? -i : 2 * (n - 1) - i; return i; };
+  const spectrum = (ch) => {
+    const out = new Float32Array(4 * Z), re = new Float64Array(N), im = new Float64Array(N);
+    for (let t = 0; t < FRAMES; t++) {
+      for (let i = 0; i < N; i++) { const p = reflect(reflect((t + 2) * HOP + i - N / 2, FRAMES * HOP + 2 * PAD) - PAD, SEG); re[i] = ch[0][p] * hann[i]; im[i] = ch[1][p] * hann[i]; }
+      fft(re, im, -1);
+      for (let k = 0; k < BINS; k++) {
+        const m = (N - k) % N, i = k * FRAMES + t;
+        out[i] = ((re[k] + re[m]) / 2) * NORM; out[Z + i] = ((im[k] - im[m]) / 2) * NORM;
+        out[2 * Z + i] = ((im[k] + im[m]) / 2) * NORM; out[3 * Z + i] = ((re[m] - re[k]) / 2) * NORM;
+      }
+    }
+    return out;
+  };
+  const OUT = HOP * (FRAMES + 3) + N, weight = new Float64Array(OUT);
+  for (let t = 0; t < FRAMES + 4; t++) for (let i = 0; i < N; i++) weight[t * HOP + i] += hann[i] * hann[i];
+  const sound = (x, o) => {
+    const L = new Float64Array(OUT), R = new Float64Array(OUT), re = new Float64Array(N), im = new Float64Array(N), q = N / 2 + PAD;
+    for (let t = 0; t < FRAMES; t++) {
+      re.fill(0); im.fill(0);
+      for (let k = 0; k < BINS; k++) {
+        const i = o + k * FRAMES + t, a = x[i], b = k ? x[Z + i] : 0, c = x[2 * Z + i], d = k ? x[3 * Z + i] : 0;
+        re[k] += a - d; im[k] += b + c;
+        if (k) { re[N - k] += a + d; im[N - k] += c - b; }
+      }
+      fft(re, im, 1);
+      for (let i = 0, p = (t + 2) * HOP; i < N; i++) { L[p + i] += re[i] * hann[i] * NORM; R[p + i] += im[i] * hann[i] * NORM; }
+    }
+    return [L, R].map((y) => Float32Array.from({ length: SEG }, (_, i) => y[q + i] / weight[q + i]));
+  };
+  const edges = [0, 1].map((c) => { const x = new Float32Array(SEG); x[c] = 1; x[SEG - 1 - 700 * c] = -0.5; return x; });
+  for (const ch of [[noise(SEG, 5), noise(SEG, 6)], edges]) {
+    const s = spectrum(ch);
+    same(w.spectrum(ch), s, 'spectrum');
+    const two = new Float32Array(8 * Z);
+    two.set(s, 4 * Z);
+    const got = w.sound(two, 4 * Z), want = sound(two, 4 * Z);
+    for (const c of [0, 1]) same(got[c], want[c], `sound ${c}`);
+    // (and the way back gives the sound that went in, but for the top frequency the spectrum leaves out)
+    if (ch !== edges) { let e = 0; for (let i = 0; i < SEG; i++) e += (got[0][i] - ch[0][i]) ** 2; assert.ok(Math.sqrt(e / SEG) < 0.05); }
+  }
 });
 test('parts that never come: the whole songs’ mix plays at its own place, decided once', () => {
   const xf = read('crossfade.js').replace(/\r\n/g, '\n'), cut = (a, b) => { const i = xf.indexOf(a), j = xf.indexOf(b, i); assert.ok(i > 0 && j > i, a); return xf.slice(i, j); };

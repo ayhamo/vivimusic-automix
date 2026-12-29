@@ -33,6 +33,7 @@
  *                          limit): it is passed over and its file leaves the cache all the same (8.1.4)
  *     VIVI_ADDONS_KEEP     { ticket, why } -> { ok }: that better copy was refused by a later check; the playing one is the ticket's again (8.6)
  *     VIVI_ADDONS_FETCH    { ticket }      -> { bytes (ArrayBuffer), mime } or { none }: the opened file (Firefox passes ArrayBuffers)
+ *     VIVI_ADDONS_PROBE                    -> { probe (ArrayBuffer) }: arrives as something else where messages can't carry one
  *
  * globalThis.__viviAddons
  */
@@ -423,6 +424,7 @@
           addonId: msg.addonId ? String(msg.addonId) : null, rowId: msg.rowId ?? null });
         case 'VIVI_ADDONS_KEEP': return keep(String(msg.ticket || ''), msg.why);
         case 'VIVI_ADDONS_FETCH': return fetchFile(String(msg.ticket || ''));
+        case 'VIVI_ADDONS_PROBE': return { probe: new ArrayBuffer(1) };
         default: return undefined;
       }
     }
@@ -438,9 +440,9 @@
     const FC = globalThis.__viviAddonFileCache;
     const files = FC && globalThis.caches ? FC.create({ storage: chrome.storage.local, maxBytes: async () => (await chrome.storage.local.get({ addonsCacheMB: DEFAULTS.addonsCacheMB })).addonsCacheMB * 1e6 }) : null;
     const store = create({ storage: chrome.storage.local, files });
-    // content scripts (YouTube Music's tab) may only FIND, ISRC, OPEN, UPGRADE, REFRESH and FETCH; the list and its
+    // content scripts (YouTube Music's tab) may only FIND, ISRC, OPEN, UPGRADE, REFRESH, FETCH and PROBE; the list and its
     // settings change only from the extension's own pages (the popup)
-    const PAGE_TYPES = new Set(['VIVI_ADDONS_FIND', 'VIVI_ADDONS_ISRC', 'VIVI_ADDONS_OPEN', 'VIVI_ADDONS_NEXT', 'VIVI_ADDONS_REFUSE', 'VIVI_ADDONS_UPGRADE', 'VIVI_ADDONS_KEEP', 'VIVI_ADDONS_REFRESH', 'VIVI_ADDONS_FETCH']);
+    const PAGE_TYPES = new Set(['VIVI_ADDONS_FIND', 'VIVI_ADDONS_ISRC', 'VIVI_ADDONS_OPEN', 'VIVI_ADDONS_NEXT', 'VIVI_ADDONS_REFUSE', 'VIVI_ADDONS_UPGRADE', 'VIVI_ADDONS_KEEP', 'VIVI_ADDONS_REFRESH', 'VIVI_ADDONS_FETCH', 'VIVI_ADDONS_PROBE']);
     const ours = (sender) => typeof sender?.url === 'string' && sender.url.startsWith(chrome.runtime.getURL(''));
     chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (typeof msg?.type !== 'string' || !msg.type.startsWith('VIVI_ADDONS_')) return undefined;

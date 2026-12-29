@@ -52,6 +52,7 @@
   const TRIM_RATE = 0.003;          // ...then 0.3% (about 5 cents) until back within LOCK_SEC
   const FADE_SEC = 0.05;            // deck <-> YouTube
   const START_TIMEOUT_MS = 8000;    // not playing this long after asked: hand back
+  const MAX_ABORTS = 20;            // play() broken off this often in a row: hand back
   const MAX_SEEKS_PER_10S = 4;      // seeking more than this: it can't follow, hand back
   const log = (...a) => console.log('%c[ViVi stream deck]', 'color:#7c9cff', ...a);
   const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
@@ -102,8 +103,17 @@
       if (!c) { this.handBack('the song is gone'); return; }
       this.el.currentTime = c.pos + startLag;
       this.trimming = false; this.alignSeeks = 0; this.recent = [];
-      if (c.playing) this.el.play().catch((e) => this.handBack('play() refused: ' + (e?.message || e)));
+      this.aborts = 0;
+      if (c.playing) this.play();
       this.timer = setInterval(() => this.tick(), SERVO_MS);
+    }
+
+    // (a pause before it had begun breaks play() off, an AbortError: no refusal, the next tick plays again)
+    play() {
+      this.el.play().then(() => { this.aborts = 0; }, (e) => {
+        if (e?.name === 'AbortError' && ++this.aborts < MAX_ABORTS) return;
+        this.handBack('play() refused: ' + (e?.message || e));
+      });
     }
 
     tick() {
@@ -112,8 +122,9 @@
       if (!c) { this.handBack('the song is gone'); return; }
       if (el.ended || (Number.isFinite(el.duration) && c.pos > el.duration - 0.05)) { this.handBack('the deck\'s audio ended'); return; }
       // YouTube paused or playing: the deck does the same
-      if (!c.playing) { if (!el.paused) el.pause(); return; }
-      if (el.paused) { el.play().catch((e) => this.handBack('play() refused: ' + (e?.message || e))); return; }
+      // (START_TIMEOUT_MS counts the time YouTube plays)
+      if (!c.playing) { if (!el.paused) el.pause(); this.askedAt = performance.now(); return; }
+      if (el.paused) { this.play(); return; }
       if (el.seeking || el.readyState < 3) {
         if (!this.started && performance.now() - this.askedAt > START_TIMEOUT_MS) this.handBack('the deck never started');
         return;

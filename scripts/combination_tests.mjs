@@ -208,6 +208,45 @@ test('3D audio switched off: new pan gains take over at the same level and ramp 
     spatialSplitter: { connect: () => {}, disconnect: () => {} }, spatialTopupTimer: null, spatialScheduledUntil: 9, scheduleSpatialAhead() {}, clearInterval() {}, setInterval() {}, SPATIAL_TOPUP_INTERVAL_MS: 1 });
   run(ctx, between(src('equalizer.js'), '  function freshPan() {', '  function saveSettings()') + ';stopSpatial()');
   assert.deepEqual(calls.filter((c) => c[1] !== 'on'), [['L', 'off'], ['R', 'off'], ['new0', 'set', 1, 5], ['new0', 'ramp', 1, 5.3], ['new1', 'set', 0.4, 5], ['new1', 'ramp', 1, 5.3]]);
+  calls.length = 0;
+  run(ctx, 'stopSpatial()');
+  assert.deepEqual(calls, [], 'no pan runs: a band move leaves the gains alone');
+});
+
+// ── the fluid background's switch ──
+test('Fluid background: no cover is loaded while it is off; switched on again, this song\'s cover comes back', async () => {
+  for (const compat of [false, true]) {
+    const asked = [], img = { src: '' }, el = () => ({ style: { removeProperty() {} }, isConnected: true, width: 0, height: 0 });
+    const layer = { appendChild(c) { this.canvas = c; c.parentElement = layer; } };
+    let made = 0, lastKey = null;
+    const ctx = vm.createContext({ console: { log() {}, warn() {} }, URL, Blob, Uint8Array, atob, location: { href: 'https://music.youtube.com/', origin: 'https://music.youtube.com' }, queueMicrotask, clearTimeout() {}, setTimeout() {},
+      innerWidth: 10, innerHeight: 10, addEventListener() {}, MutationObserver: class { observe() {} }, ResizeObserver: class { observe() {} disconnect() {} },
+      Image: class { set src(v) { setTimeout(() => this.onload(), 1); } },
+      Kawarp: class { constructor() { made++; } resize() {} start() { this.isPlaying = true; } stop() { this.isPlaying = false; } setOptions() {} loadImageElement() { this.hasImage = true; } renderFrame() {} },
+      chrome: { runtime: { sendMessage: async (m) => { asked.push(m.url); return { ok: true, status: 200, body: btoa('x'), headers: {} }; } } },
+      document: { hidden: false, documentElement: {}, addEventListener() {}, createElement: el, getElementById: (id) => (id === 'vivi-bg-layer' ? layer : id === 'vivi-bg-kawarp' ? layer.canvas ?? null : null),
+        querySelector: (q) => (q === 'ytmusic-player-bar' ? { querySelector: () => img, addEventListener() {} } : /player-page-open/.test(q) ? {} : null) } });
+    ctx.window = ctx;
+    ctx.URL = Object.assign(class extends URL {}, { createObjectURL: () => 'blob:x', revokeObjectURL() {} });
+    if (compat) ctx.__viviLayoutCompat = { shouldApplyCover: (k) => (k === lastKey ? false : ((lastKey = k), true)) };
+    const cover = (n) => `https://lh3.googleusercontent.com/${n}=w60-h60-l90-rj`, wait = () => new Promise((r) => setTimeout(r, 15));
+    img.src = cover('A');
+    run(ctx, src('kawarp-bg.js'));
+    const K = ctx.__viviKawarp, shown = () => layer.canvas?.style.opacity === '1';
+    K.setEnabled(false, false); await wait();
+    assert.deepEqual([asked.length, made], [0, 0], 'off');
+    K.setEnabled(false, true); await wait();
+    assert.deepEqual([asked.length, made, shown()], [1, 1, false], 'on, another page open: the cover is ready');
+    K.setEnabled(true, true); assert.equal(shown(), true, 'the player opened');
+    K.setEnabled(false, false); assert.equal(shown(), false);
+    K.setEnabled(true, true); assert.equal(shown(), true, 'on again in the same song: at once'); await wait();
+    assert.equal(asked.length, 1);
+    K.setEnabled(false, false); img.src = cover('B');
+    K.setEnabled(false, false); await wait();
+    assert.equal(asked.length, 1, 'off: the next song\'s cover is not loaded');
+    K.setEnabled(true, true); assert.equal(shown(), false, 'never the old cover'); await wait();
+    assert.deepEqual([asked.length, asked.at(-1).includes('/B=w544'), shown()], [2, true, true]);
+  }
 });
 
 // ── Discord with two tabs ──
@@ -241,6 +280,82 @@ test('Drawing: freehand takes the place of the points under it, in few points', 
   assert.deepEqual(d.pen([[0, 1], [6, 0.9], [9, 0.1], [16, 0]], pen), [[0, 1], [4, 0], [12, 1], [16, 0]]);
 });
 
+// ── the analysis frame (automix/host.js) ──
+// its workers: evidence.worker.js as it is, the analysis worker as `analyse(message, worker)` answers
+function hostWorkers(analyse, made = []) {
+  return class {
+    constructor(url) {
+      made.push(this);
+      this.url = url;
+      if (!url.endsWith('evidence.worker.js')) return;
+      // (as functions, not in a context of their own: number work is a hundred times slower there)
+      const world = {}, load = (f, end = '') => new Function('globalThis', 'importScripts', 'postMessage', 'onmessage', src('automix/' + f) + end)(world, load, (m) => this.say(m));
+      this.hear = load('evidence.worker.js', '\nreturn onmessage;');
+    }
+    say(data) { setImmediate(() => { if (!this.ended) this.onmessage({ data }); }); }
+    postMessage(m) { if (this.hear) this.hear({ data: m }); else if (m.type !== 'init') analyse(m, this); }
+    terminate() { this.ended = true; }
+  };
+}
+test('The analysis frame: its workers come with the first job, serve the next, and go when idle; a dead one fails its song only', async () => {
+  const SR = 22050, sec = 70, made = [], asked = [], saved = {}, replies = new Map(), timers = new Map(), hears = {};
+  const request = (result) => { const r = { result }; setImmediate(() => r.onsuccess?.()); return r; };
+  const store = { get: (id) => request(saved[id]), put: (a) => { saved[a.fileKey] = plain(a); }, clear() {} };
+  const posted = [];
+  let analyse = (m, w) => w.say({ type: 'result', fileKey: m.fileKey, result: { bpm: 120, vocals: [] } }), length = sec, t = 0;
+  run({
+    window: { addEventListener: (type, f) => { hears[type] = f; } }, console,
+    parent: { postMessage: (m) => { posted.push(m); if (m.type !== 'progress') replies.get(m.fileKey)?.(m); } },
+    setTimeout: (f, ms) => { timers.set(++t, { f, ms }); return t; }, clearTimeout: (k) => timers.delete(k),
+    indexedDB: { open: () => request({ transaction: () => ({ objectStore: () => store }) }) },
+    chrome: { runtime: { getURL: (p) => p }, storage: { onChanged: { addListener() {} } } },
+    // a click every half second
+    OfflineAudioContext: class { constructor(o) { this.sr = o.sampleRate; } async decodeAudioData() { const x = Float32Array.from({ length: length > 900 ? 1 : length * this.sr }, (_, i) => (i % (this.sr / 2) < 40 ? 0.5 : 0.001 * Math.sin(i / 9))); return { duration: length, length: x.length, numberOfChannels: 2, getChannelData: () => x }; } },
+    Worker: hostWorkers((m, w) => { asked.push(m); analyse(m, w); }, made),
+  }, src('automix/apple-analysis.js') + src('automix/host.js'));
+  let n = 0;
+  const ask = (type, id, more) => new Promise((r) => { const fileKey = `${id}:${++n}`; replies.set(fileKey, r); hears.message({ origin: 'https://music.youtube.com', data: { ch: 'vivi-automix', type, id, fileKey, bytes: new ArrayBuffer(8), ...more } }); });
+  hears.load();
+  assert.deepEqual(posted.map((m) => m.type), ['ready'], 'ready with no worker made');
+  await ask('cached', 'a');
+  assert.equal(made.length, 0, 'a saved song needs none');
+
+  const a = (await ask('analyzeSong', 'a')).result;
+  assert.ok(a.bpm === 120 && a.contentEndSec > 60 && a.loudnessCurve.values.length === 700 && a.bassCurve && 'chroma' in a, 'the evidence is there');
+  assert.deepEqual(plain(asked[0].beatWindows.map((w) => [w.offsetSec, w.pcm.length])), [[0, 59 * SR], [11, 59 * SR]]);
+  assert.deepEqual([asked[0].samples.length, asked[0].haveTail, asked[0].haveKey], [sec * 44100, false, false]);
+  assert.ok(saved.a, 'kept');
+  const beats = Array.from({ length: 140 }, (_, i) => i * 500);
+  const apple = { id: 7, durationSec: sec, attrs: { beats: { beatsInMilliseconds: beats, barsInMilliseconds: beats.filter((_, i) => i % 4 === 0) }, key: { main: { tonic: 'A', mode: 'minor' } }, vocalActivity: [] } };
+  const b = (await ask('analyzeSong', 'b', { apple })).result;
+  assert.deepEqual([b.appleAnalysis?.id, Math.round(b.tailGrid.bpm), b.keyName], ['7', 120, 'A minor']);
+  assert.deepEqual([asked[1].beatWindows.length, asked[1].haveTail, asked[1].haveKey], [0, true, true], 'neither the beats nor the end nor the key are worked out again');
+  assert.equal(made.length, 2, 'the same two workers for both songs');
+
+  analyse = (m, w) => w.say({ type: 'result', fileKey: m.fileKey, result: { bpm: 120, vocals: [], noBeatModel: true } });
+  assert.equal((await ask('analyzeSong', 'c')).type, 'result');
+  assert.equal(saved.c, undefined, 'a song whose beat model failed is not kept');
+  length = 1000;
+  assert.deepEqual(plain((await ask('analyzeSong', 'long')).result), { tooLong: true, durationSec: 1000 });
+  length = sec;
+
+  // no timer to end a worker while a job runs; one after it, longer than most songs
+  let during;
+  analyse = (m, w) => { during = timers.size; w.onerror({ message: 'crashed' }); };
+  assert.deepEqual([(await ask('analyzeSong', 'd')).message, during], ['crashed', 1], 'its song fails (the timer left is the other worker\'s)');
+  assert.ok(!posted.some((m) => m.type === 'fatal'), 'and only its song');
+  analyse = (m, w) => w.say({ type: 'result', fileKey: m.fileKey, result: { bpm: 121, vocals: [] } });
+  assert.equal((await ask('analyzeSong', 'd')).result.bpm, 121, 'the next job makes a new worker');
+  assert.equal(made.length, 3);
+  assert.equal(timers.size, 2);
+  for (const { f, ms } of [...timers.values()]) { assert.ok(ms >= 5 * 60000); f(); }
+  assert.ok(made.every((w) => w.ended), 'idle: ended');
+  assert.equal((await ask('contentEnd', 'a')).result.loudnessCurve.values.length, 700, 'and made again when needed');
+  // a song that can't be decoded or posted answers too
+  analyse = () => { throw new Error('could not be cloned'); };
+  assert.equal((await ask('analyzeSong', 'e')).message, 'could not be cloned');
+});
+
 // ── saved analyses and a new vocal model ──
 test('A new vocal model: a saved song gets its sung parts again and keeps the rest; Apple\'s curves stay; a failure keeps the old', async () => {
   const curve = (fps) => [{ startSec: 0, fps, curve: [0.9] }];
@@ -259,11 +374,11 @@ test('A new vocal model: a saved song gets its sung parts again and keeps the re
   const store = { get: (id) => request(saved[id]), put: (a) => { saved[a.fileKey] = plain(a); }, clear() {} };
   const window = { addEventListener: (_, f) => { hear = f; } };
   run({
-    window, parent: { postMessage: (m) => { replies.get(m.fileKey)?.(m); } }, console, setTimeout, clearTimeout,
+    window, parent: { postMessage: (m) => { replies.get(m.fileKey)?.(m); } }, console, setTimeout: () => 0, clearTimeout() {},   // (the workers' idle end)
     indexedDB: { open: () => request({ transaction: () => ({ objectStore: () => store }) }) },
     chrome: { runtime: { getURL: (p) => p }, storage: { onChanged: { addListener() {} } } },
     OfflineAudioContext: class { async decodeAudioData() { return { duration: 100, length: 441, numberOfChannels: 1, getChannelData: () => new Float32Array(441) }; } },
-    Worker: class { postMessage(m) { if (m.type === 'init') return; asked.push(m); setImmediate(() => this.onmessage({ data: { fileKey: m.fileKey, ...answer() } })); } },
+    Worker: hostWorkers((m, w) => { asked.push(m); w.say({ fileKey: m.fileKey, ...answer() }); }),
   }, src('automix/host.js'));
   let n = 0;
   const ask = (type, id) => new Promise((r) => { const fileKey = `${id}:${++n}`; replies.set(fileKey, r); hear({ origin: 'https://music.youtube.com', data: { ch: 'vivi-automix', type, id, fileKey, bytes: new ArrayBuffer(8) } }); });
@@ -509,10 +624,10 @@ test('A deck hands its last song back in pieces before the next one is loaded (w
     assert.equal(w.w.audioBuffers.length, 0); assert.equal(w.w.audioBuffersStart, 0); assert.equal(w.w.audioBuffersEnd, 0);
   }
 });
-test('The outgoing deck lets go of its song after a mix, not after one called off; a load that follows waits for it', async () => {
-  for (const [rampGate, cleared] of [[false, 1], [true, 0]]) {
+test('The outgoing deck lets go of its song after a mix, called off or not; a load that follows waits for it', async () => {
+  for (const [rampGate, cleared] of [[false, 1], [true, 1]]) {
     let n = 0; const later = [], param = { value: 0, cancelScheduledValues() {}, setValueAtTime() {}, linearRampToValueAtTime() {} };
-    const ctx = vm.createContext({ fxBuses: new Map(), sdeck: null, live: null, blendBus: { disconnect() {} }, setTimeout: (f) => later.push(f), dropCopy() {}, blendDeck: { gain: { gain: param }, stop() {}, clear: () => n++ } });
+    const ctx = vm.createContext({ fxBuses: new Map(), sdeck: null, live: null, blendBus: { disconnect() {} }, setTimeout: (f) => later.push(f), dropCopy() {}, blendDeck: { gain: { gain: param }, stop() {} }, letGo: () => n++ });
     run(ctx, between(xf, '  const hold = (param, t)', '  // A fade along `shape`') + between(xf, '  function resetPlayerFilters(', "  // The loop mix's decks fall silent") + ';this.cleanup = cleanup');
     ctx.cleanup({ deckRamp: true, vol: { gain: param }, src: { stop() {} } }, { ctx: { currentTime: 1, sampleRate: 48000 }, gate: { gain: param } }, rampGate);
     later.forEach((f) => f()); assert.equal(n, cleared);

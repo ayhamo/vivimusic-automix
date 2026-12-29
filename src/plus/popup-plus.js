@@ -867,10 +867,20 @@
       addonsListEl.appendChild(row);
     });
   }
+  // a browser that can't pass a file from the background (Chrome, Edge) can't play addons: said here, the switch
+  // stays off (page-addons.js asks the same)
+  let needsFirefox = false;
+  ask({ type: 'VIVI_ADDONS_PROBE' }).then((r) => {
+    if (!r || !('probe' in r) || r.probe instanceof ArrayBuffer) return;
+    needsFirefox = true;
+    addonsEnabledToggle.checked = false;
+    addonsEnabledToggle.disabled = true;
+    say('Addons need Firefox: this browser can\'t pass their files to the page.', true);
+  });
   function refreshAddons() {
     return ask({ type: 'VIVI_ADDONS_LIST' }).then((state) => {
       if (!state?.addons) return;
-      addonsEnabledToggle.checked = state.enabled;
+      addonsEnabledToggle.checked = state.enabled && !needsFirefox;
       addonsTierSelect.value = state.tier;
       addonsSlack.value = state.slackSec;
       addonsSlackVal.textContent = state.slackSec + ' s';

@@ -294,6 +294,7 @@
   }
 
   function stopSpatial() {
+    if (!spatialTopupTimer && !spatialScheduledUntil) return; // vivi+: no pan is running
     if (spatialTopupTimer) {
       clearInterval(spatialTopupTimer);
       spatialTopupTimer = null;

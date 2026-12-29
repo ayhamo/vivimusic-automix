@@ -162,6 +162,24 @@ for (const [rate, tol] of [[48000, 0.005], [22050, 0.05]]) {
   check(`K-weighting at ${rate} Hz: a 997 Hz sine at -20 dBFS reads -23.01 LUFS (±${tol})`, near(l, -23.01, tol), l.toFixed(3));
 }
 
+// resample() against its formula, worked out for every output on its own
+{
+  const direct = (x, from, to, cutoff, start, count) => Float32Array.from({ length: count }, (_, n) => {
+    const fc = Math.min(cutoff, 0.5 * Math.min(from, to)), W = Math.ceil((4 * from) / fc), g = (2 * fc) / from, t = (start + n) * (from / to);
+    let s = 0;
+    for (let k = Math.max(0, Math.ceil(t - W)); k <= Math.min(x.length - 1, Math.floor(t + W)); k++) {
+      const a = Math.PI * g * (t - k);
+      s += x[k] * g * (a === 0 ? 1 : Math.sin(a) / a) * (0.5 + 0.5 * Math.cos((Math.PI * (t - k)) / W));
+    }
+    return s;
+  });
+  const x = cut(yt, 0, 4);
+  for (const [name, from, to, start, count] of [['a fractional start', 22050, 4000, 1234.37, 3000], ['before the file', 22050, 4000, -300.7, 900], ['past its end', 22050, 4000, 15500.2, 900], ['up, 44.1 to 48 kHz', 44100, 48000, 0, 3000], ['a rate that is no whole number', 22050, 4000.5, 7.3, 900]]) {
+    const a = F.resample(x, from, to, 1000, start, count), b = direct(x, from, to, 1000, start, count);
+    check(`resample, ${name}: as the formula gives it`, a.length === count && a.every((v, i) => Math.abs(v - b[i]) < 1e-7) && b.some((v) => v !== 0));
+  }
+}
+
 console.log(`(${((Date.now() - t0) / 1000).toFixed(1)} s)`);
 console.log(failed ? `${failed} failed` : 'all passed');
 process.exit(failed ? 1 : 0);

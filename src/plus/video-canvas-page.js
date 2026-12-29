@@ -993,12 +993,15 @@
     // trun's data_offset: from the moof's first byte to the first sample in the mdat
     const trunAt = moof.length - trun.length;
     moof.set(u32(moof.length + 8), trunAt + 16);
-    const mdat = new Uint8Array(8 + picked.reduce((n, s) => n + s.size, 0));
-    mdat.set(u32(mdat.length), 0);
-    mdat.set([0x6d, 0x64, 0x61, 0x74], 4);
-    let at = 8;
-    for (const s of picked) { mdat.set(u.subarray(s.at, s.at + s.size), at); at += s.size; }
-    return { bytes: cat([...head, moof, mdat]), fromSec: k.pts / init.mediaTs, lenSec: total / init.mediaTs };
+    // the samples go straight into the clip: a full video is held twice while it is built, not three times
+    const front = cat([...head, moof]), mdatLen = 8 + picked.reduce((n, s) => n + s.size, 0);
+    const bytes = new Uint8Array(front.length + mdatLen);
+    bytes.set(front, 0);
+    bytes.set(u32(mdatLen), front.length);
+    bytes.set([0x6d, 0x64, 0x61, 0x74], front.length + 4);
+    let at = front.length + 8;
+    for (const s of picked) { bytes.set(u.subarray(s.at, s.at + s.size), at); at += s.size; }
+    return { bytes, fromSec: k.pts / init.mediaTs, lenSec: total / init.mediaTs };
   }
 
   // ═════════════════════════════ the cut's bytes (VideoCanvas.cut, phone audit F5-1) ═════════════════════════════
@@ -1137,11 +1140,22 @@
     throw new Error(last || 'network error');
   }
 
-  async function fetchBytes(url, a, b) {
+  // a skipped song's lookup stops at its next step (run() marks it)
+  const SKIPPED = 'not this time (skipped)';
+  function wanted(song) {
+    if (song.stop) throw Object.assign(new Error(SKIPPED), { skipped: true });
+  }
+
+  /** Bytes [a, b] of the song's stream, after [lead] in the same buffer. */
+  async function fetchBytes(song, url, a, b, lead = new Uint8Array(0)) {
     const STEP = 2 * 1024 * 1024;   // visionOS URLs serve any range; the relay stays small
-    const parts = [];
-    for (let at = a; at <= b; at += STEP) parts.push(await fetchRange(url, at, Math.min(b, at + STEP - 1)));
-    return parts.length === 1 ? parts[0] : cat(parts);
+    const out = new Uint8Array(lead.length + b - a + 1);
+    out.set(lead, 0);
+    for (let at = a; at <= b; at += STEP) {
+      wanted(song);
+      out.set(await fetchRange(url, at, Math.min(b, at + STEP - 1)), lead.length + at - a);
+    }
+    return out;
   }
 
   // ── YouTube's answers ──
@@ -1274,21 +1288,20 @@
 
   // ── cutting ──
   /** The fragments holding [start, end] (video seconds), parsed: init facts, bytes and the chosen samples. */
-  async function fetchCut(f, start, end) {
+  async function fetchCut(song, f, start, end) {
     const url = f.url;
     const { initLen, indexAt, indexEnd: initEnd } = headOf(f);   // (checked: a bad range is never read past)
-    const head = await fetchBytes(url, 0, initEnd);
+    const head = await fetchBytes(song, url, 0, initEnd);
     const sidx = parseSidx(head, indexAt);
     if (!sidx) throw new Error('no sidx');
     const [from, to] = sidxRange(sidx, start, end - start, initEnd + 1);
     checkPart(from, to);
-    const body = await fetchBytes(url, from, to);
-    const u = cat([head.subarray(0, initLen), body]);
+    const u = await fetchBytes(song, url, from, to, head.subarray(0, initLen));
     const init = parseInit(u, initLen);
     const samples = parseSamples(u, initLen, u.length, init, (off) => off - from + initLen);
     const picked = selectSamples(samples, start * init.mediaTs, end * init.mediaTs);
     if (!picked.length) throw new Error('no frames in the part');
-    return { u, init, picked, fetched: head.length + body.length };
+    return { u, init, picked, fetched: head.length + to - from + 1 };
   }
 
   /** Real frames of the picked samples as grids, times in ms from the key frame. */
@@ -1333,9 +1346,9 @@
    * The loop's end (video seconds; on a cut 5 to 9 s in, else 8 s), from a small copy of the
    * same seconds read frame by frame; -1 when it flashes, 0 when the frames could not be read.
    */
-  async function refine(low, start) {
+  async function refine(song, low, start) {
     try {
-      const c = await fetchCut(low, start, start + CLIP_SEC + 2);
+      const c = await fetchCut(song, low, start, start + CLIP_SEC + 2);
       const key = c.picked[0].pts / c.init.mediaTs;
       const fr = await decodeFrames(c.init, c.u, c.picked);
       if (!fr || fr.frames.length < 10) {
@@ -1392,11 +1405,14 @@
    */
   async function tryVideo(song, video, own) {
     const id = video[0];
+    wanted(song);
     if (!own) {
       const type = await videoType(id);
+      wanted(song);
       if (type !== 'MUSIC_VIDEO_TYPE_OMV') { log(id, `'${video[1]}'`, 'is not an official music video (' + (type || 'no type') + ')'); return { why: 'NOT_OFFICIAL', text: 'not an official music video', none: true }; }
     }
     const player = await visionPlayer(id);
+    wanted(song);
     const title = (player && player.videoDetails && player.videoDetails.title) || video[1] || '';
     if (!own && titleSays(song.title, title)) { log(id, `'${title}'`, 'says it is not the music video itself'); return { why: 'TITLE', text: 'its title says it is not the video', none: true }; }
     const status = (player && player.playabilityStatus && player.playabilityStatus.status) || '';
@@ -1412,6 +1428,7 @@
     }
     const dur = Number(player.videoDetails && player.videoDetails.lengthSeconds) || 0;
     const heat = await heatmap(id);
+    wanted(song);
     const peak = heat == null ? null : partStart(heat, dur);
     let b = [0, 0, 0, 0], crop = 0.5, wins = null, judged = false;
     let length = Math.round(dur * 1000);
@@ -1445,11 +1462,13 @@
   /** The song's loop (VideoCanvas.clip): { bytes, meta } or { none:true } (no usable video) or null (not this time). */
   async function clip(song) {
     const t0 = performance.now();
+    wanted(song);
     const found = await findOn({
       findVideo: () => findVideo(song.title, song.artist, song.durationSec, (song.choice && song.choice.rejected) || []),
       otherVideos: (not) => otherVideos(song, not),
       tryVideo: (v, own) => tryVideo(song, v, own),
     }, song);
+    wanted(song);
     if (!found.ok) {
       const text = found.text || { NO_VIDEO: 'no music video by the artist', NOT_A_SONG: 'not a song (a podcast, an upload or live)' }[found.why] || found.why;
       return { none: found.none !== false, why: text };
@@ -1458,7 +1477,7 @@
     let { start, why } = found;
     if (song.full) {
       // Full video (§13 rule 7): the whole music video, muted, looped; no part picked
-      const c = await fetchCut(f, 0, dur + 1);
+      const c = await fetchCut(song, f, 0, dur + 1);
       const out = buildClip(c.u, c.init, c.picked);
       log(video[0], `'${video[1]}'`, 'full video', f.height + 'p itag ' + f.itag + ',', Math.round(out.bytes.length / 1048576), 'MB, ready', Math.round(performance.now() - t0), 'ms after the lookup');
       return { bytes: out.bytes, meta: { videoId: video[0], videoTitle: video[1], width: Number(f.width) || c.init.width, height: Number(f.height) || c.init.height, startSec: 0, lenSec: Math.round(out.lenSec * 1000) / 1000, full: true } };
@@ -1474,7 +1493,8 @@
     let end = start + CLIP_SEC, flashing = null;   // ms
     if (low) {
       for (let attempt = 0; attempt < 2; attempt++) {
-        const e = await refine(low, start);
+        const e = await refine(song, low, start);
+        wanted(song);   // (refine answers 0 for a stop too)
         if (e > 0) { end = e; break; }
         // another part of the same video, once (the first runner-up)
         const next = wins == null ? null : runnersUp(wins, Math.round(start * 1000))[0];
@@ -1496,7 +1516,7 @@
     const otherParts = (part && part.video === video[0] && Array.isArray(part.others) ? part.others
       : wins == null ? [] : runnersUp(wins, startMs)).filter((ms) => ms !== startMs && ms !== flashing).slice(0, 4);
     // the loop starts on the key frame at or before [start]
-    const c = await fetchCut(f, start, end);
+    const c = await fetchCut(song, f, start, end);
     const out = buildClip(c.u, c.init, c.picked);
     const width = Number(f.width) || c.init.width, height = Number(f.height) || c.init.height;
     const meta = {
@@ -1528,7 +1548,7 @@
   // clip files mv_<song>.mp4 kept under 80 MB, least recently shown first out.
   const DAY = 24 * 3600 * 1000;
   const CACHE_BYTES = 80 * 1024 * 1024;
-  const MEM_MAX = 4;
+  const MEM_MAX = 4, MEM_BYTES = 64 * 1024 * 1024;   // the clips kept in memory: at most 4, and 64 MB beside those on show
   const keyOf = (id) => 'mv_' + id;   // id: the song's cache id (cacheId)
   // the quality and mode asked last (§13 rules 6-7; Auto = 720p, the PC builds its own clip), part of the cache id
   let pref = { want: 480, full: false };
@@ -1547,17 +1567,25 @@
     for (const ch of parts.join('|')) h = (Math.imul(h, 31) + ch.charCodeAt(0)) | 0;
     return '|c' + (h >>> 0).toString(36);
   }
-  const mem = new Map();          // song id -> { blobUrl, meta }
-  let lastShown = '';
+  const mem = new Map();          // song id -> { blobUrl, meta, size }
+  // the clip shown last and the one before it, which may still play while the new one comes in
+  let lastShown = '', shownBefore = '';
+  function shown(id) {
+    if (id !== lastShown) { shownBefore = lastShown; lastShown = id; }
+  }
 
-  function memPut(id, blob, meta) {
+  function memPut(id, bytes, meta) {
     const old = mem.get(id);
     if (old) { mem.delete(id); mem.set(id, old); return old; }
-    const e = { blobUrl: URL.createObjectURL(blob), meta };
+    const e = { blobUrl: URL.createObjectURL(new Blob([bytes], { type: 'video/mp4' })), meta, size: bytes.byteLength };
     mem.set(id, e);
+    const onShow = (k) => k === id || k === lastShown || k === shownBefore;
+    let others = 0;   // bytes of the clips not on show
+    for (const [k, v] of mem) if (!onShow(k)) others += v.size;
     for (const k of [...mem.keys()]) {
-      if (mem.size <= MEM_MAX) break;
-      if (k === id || k === lastShown) continue;
+      if (mem.size <= MEM_MAX && others <= MEM_BYTES) break;
+      if (onShow(k)) continue;
+      others -= mem.get(k).size;
       URL.revokeObjectURL(mem.get(k).blobUrl);
       mem.delete(k);
     }
@@ -1612,51 +1640,86 @@
     return v;
   }
 
+  // one lookup at a time per id: the cover and the lyrics ask for the same song together
+  const reading = new Map();
+  function stored(id) {
+    let p = reading.get(id);
+    if (!p) reading.set(id, p = lookup(id).finally(() => reading.delete(id)));
+    return p;
+  }
+
+  // the clips' shown times and sizes in one row of their own ({ key: { shown, size } }), so that no clip is read
+  // or written again to know which go first
+  const LRU = 'lru';
+  let indexSeen = false;
+  /** Changes the index (and rows with it) in one transaction: all of it is kept (true), or none. */
+  function index(change) {
+    return tx('readwrite', (st, set) => {
+      const r = st.get(LRU);
+      r.onsuccess = () => {
+        const m = r.result || {};
+        const apply = () => { change(m, st); st.put(m, LRU); set(true); };
+        if (r.result && indexSeen) { apply(); return; }
+        // once a page: the rows it doesn't know are read (clips stored before there was an index, or by an older
+        // version in another tab; and the misses, which are small), and what has no row any more goes
+        const all = st.getAllKeys();
+        all.onsuccess = () => {
+          const has = new Set(all.result), unknown = all.result.filter((k) => k !== LRU && !m[k]);
+          for (const k of Object.keys(m)) if (!has.has(k)) delete m[k];
+          const next = () => {
+            if (!unknown.length) { apply(); return; }
+            const k = unknown.pop(), g = st.get(k);
+            g.onsuccess = () => { const v = g.result; if (v && !v.miss) m[k] = { shown: v.shown || v.at || 0, size: v.size || 0 }; next(); };
+          };
+          next();
+        };
+      };
+    }).then((kept) => { if (kept) indexSeen = true; return kept; });
+  }
+
   async function save(id, got) {
     const now = Date.now();
     if (got.meta && got.bytes.byteLength > CACHE_BYTES / 2) return;   // a long full video: memory only
-    if (got.meta) await idbPut(keyOf(id), { at: now, shown: now, size: got.bytes.byteLength, bytes: got.bytes.buffer.slice(got.bytes.byteOffset, got.bytes.byteOffset + got.bytes.byteLength), meta: got.meta });
-    else await idbPut(keyOf(id), { at: now, miss: true, why: got.why || '' });
-    if (got.meta) trim(keyOf(id));
+    if (!got.meta) { await idbPut(keyOf(id), { at: now, miss: true, why: got.why || '' }); return; }
+    const u = got.bytes, whole = u.byteOffset === 0 && u.byteLength === u.buffer.byteLength;
+    const bytes = whole ? u.buffer : u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength);
+    let removed = 0;
+    const kept = await index((m, st) => {
+      st.put({ at: now, shown: now, size: u.byteLength, bytes, meta: got.meta }, keyOf(id));
+      m[keyOf(id)] = { shown: now, size: u.byteLength };
+      removed = trim(m, st, keyOf(id));
+    });
+    if (kept && removed) log('cache over', CACHE_BYTES / 1048576, 'MB, removed', removed, 'old loops');
   }
 
-  /** Keep the clips under CACHE_BYTES: the least recently shown go first. */
-  async function trim(keep) {
-    const rows = [];
-    await tx('readonly', (st) => {
-      const r = st.openCursor();
-      r.onsuccess = () => {
-        const c = r.result;
-        if (!c) return;
-        const v = c.value;
-        if (v && !v.miss) rows.push({ k: c.key, shown: v.shown || v.at || 0, size: v.size || 0 });
-        c.continue();
-      };
-    });
-    rows.sort((a, b) => b.shown - a.shown);
+  /** Keep the clips under CACHE_BYTES: the least recently shown go first. Answers how many went. */
+  function trim(m, st, keep) {
     let total = 0, removed = 0;
-    for (const r of rows) {
+    for (const [k, r] of Object.entries(m).sort((a, b) => b[1].shown - a[1].shown)) {
       total += r.size;
-      if (total > CACHE_BYTES && r.k !== keep) { await idbDel(r.k); removed++; }
+      if (total > CACHE_BYTES && k !== keep) { st.delete(k); delete m[k]; removed++; }
     }
-    if (removed) log('cache over', CACHE_BYTES / 1048576, 'MB, removed', removed, 'old loops');
+    return removed;
   }
 
   // ═════════════════════════════ the page: one at a time ═════════════════════════════
   const queue = [];
   const inflight = new Map();   // song id -> job
-  let running = false;
+  let running = false, current = null;   // current: the job being looked up
 
   function run(song) {
     song.ck = song.ck || cacheId(song.id);
     song.want = pref.want; song.full = pref.full;
     let job = inflight.get(song.ck);
-    if (job) return job.done;
+    if (job) { job.song.stop = false; return job.done; }
     // skipping through songs: only the newest song's lookup is still wanted
     for (const old of queue.splice(0)) {
       inflight.delete(old.song.ck);
-      old.resolve({ none: false, why: 'not this time (skipped)' });
+      old.resolve({ none: false, why: SKIPPED });
     }
+    // the one being looked up stops too; not a video the listener is trying, nor the song's own lookup for such a try
+    const only = (s) => !!(s.choice && s.choice.only);
+    if (current && !only(current.song) && !(only(song) && song.id === current.song.id)) current.song.stop = true;
     job = { song };
     job.done = new Promise((resolve, reject) => { job.resolve = resolve; job.reject = reject; });
     inflight.set(song.ck, job);
@@ -1670,15 +1733,18 @@
     running = true;
     while (queue.length) {
       const job = queue.shift();
+      current = job;
       try {
         const got = await clipOrAgain(job.song);
+        job.resolve(got);   // (the canvas doesn't wait for the cache)
         if (got.meta || (got.none && !(job.song.choice && job.song.choice.only))) await save(job.song.ck, got);
-        job.resolve(got);
       } catch (e) {
+        if (e && e.skipped) { job.resolve({ none: false, why: SKIPPED }); continue; }
         log('failed for', `'${job.song.title}':`, (e && e.message) || e);
         job.reject(e);
       } finally {
         inflight.delete(job.song.ck);
+        current = null;
       }
     }
     running = false;
@@ -1812,26 +1878,30 @@
     const m = mem.get(id);
     if (m) {
       mem.delete(id); mem.set(id, m);
-      lastShown = id;
+      shown(id);
       log('cache hit (memory):', id, '->', m.meta.videoId);
       return answer(d.reqId, m, 'cache');
     }
-    const saved = await lookup(id);
+    const saved = await stored(id);
     if (saved && saved.miss && !(choice && choice.only)) {
       log('cache hit: no video for', `'${song.title}'`, '(saved', Math.round((Date.now() - saved.at) / 60000), 'min ago)');
       return { reqId: d.reqId, ok: false, none: true, why: 'no music video (saved miss: ' + (saved.why || 'none') + ')' };
     }
     if (saved && !saved.miss) {   // (a saved miss with choice.only: asked again below)
-      idbPut(keyOf(id), { ...saved, shown: Date.now() });
-      lastShown = id;
-      const e = memPut(id, new Blob([saved.bytes], { type: 'video/mp4' }), saved.meta);
+      index((m, st) => {
+        const k = keyOf(id), now = Date.now();
+        if (!m[k]) st.put({ ...saved, shown: now }, k);   // (another tab dropped it since it was read)
+        m[k] = { shown: now, size: saved.size || 0 };
+      });
+      shown(id);
+      const e = memPut(id, saved.bytes, saved.meta);
       log('cache hit (stored):', id, '->', saved.meta.videoId, Math.round(saved.size / 1024), 'KB');
       return answer(d.reqId, e, 'cache');
     }
     const got = await run(song);
     if (!got.meta) return { reqId: d.reqId, ok: false, none: !!got.none, why: got.why || 'not this time' };
-    if (my === findSeq) lastShown = id;   // a stale answer must not shield its clip from eviction
-    return answer(d.reqId, memPut(id, new Blob([got.bytes], { type: 'video/mp4' }), got.meta), 'net');
+    if (my === findSeq) shown(id);   // a stale answer must not shield its clip from eviction
+    return answer(d.reqId, memPut(id, got.bytes, got.meta), 'net');
   }
 
   window.addEventListener('message', async (e) => {

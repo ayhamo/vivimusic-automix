@@ -2680,7 +2680,7 @@
 
   function updateKawarpVisibility() {
     const active = isMainPlayerPageActive() && !document.hidden;
-    window.__viviKawarp?.setEnabled(kawarpUserEnabled && !resourceSaver && active);
+    window.__viviKawarp?.setEnabled(kawarpUserEnabled && !resourceSaver && active, kawarpUserEnabled && !resourceSaver); // vivi+ hook: switched on, or only not in view
     // Reuses the same detection this function already does for Kawarp
     // (including the immediate MutationObserver added above) so the EQ
     // toggle button disappears the instant the player is minimized too,

@@ -99,6 +99,8 @@
     const sb = nativeAdd.call(this, mime);
     try {
       if (/^audio\//i.test(String(mime))) {
+        // (nothing reads a closed one's audio any more: liveSink)
+        for (const s of sinks) if (s.ms.readyState === 'closed') { s.parts = []; s.bytes = 0; }
         sinks.push({ sb, ms: this, init: null, webm: false, tick: 0, parts: [], bytes: 0 });
         while (sinks.length > MAX_SINKS) sinks.shift();
       }
@@ -847,6 +849,15 @@
       if (rowMeta.size > 12000) rowMeta.delete(rowMeta.keys().next().value);
     } catch { /* the row changed shape */ }
   }
+  // best-mix.md rule 4: a song/video pair is listed by its entry's own id but can play as the other one
+  // (music-only plays a video's song version), and its mixes are saved under what plays (nextQueued's side):
+  // { listed id: the id it plays as }, or null while the listed ones play
+  function playedAs(q, at) {
+    const raw = moviePlayer()?.getVideoData?.()?.video_id || '';
+    const other = (it) => it?.playlistPanelVideoWrapperRenderer?.counterpart?.[0]?.counterpartRenderer?.playlistPanelVideoRenderer?.videoId || '';
+    if (!raw || itemVideoId(q.items[at]) === raw || other(q.items[at]) !== raw) return null;
+    return Object.fromEntries(q.items.filter(other).map((it) => [itemVideoId(it), other(it)]));
+  }
   async function allQueueSongs() {
     const q = queueStore()?.getState?.()?.queue;
     const at = playingAt(q);
@@ -885,7 +896,7 @@
       const have = new Set(ids);
       for (const v of found) if (!have.has(v)) { have.add(v); ids.push(v); fromPlaylist++; }
     }
-    return { current: ids[0] || '', ids, fromPlaylist };
+    return { current: ids[0] || '', ids, fromPlaylist, playedAs: playedAs(q, at) };
   }
   function orderUpcoming(ids, current, restore = false) {
     const store = queueStore(), q = store?.getState?.()?.queue;
@@ -1027,6 +1038,6 @@
     const raw = moviePlayer()?.getVideoData?.()?.video_id || '';
     const other = (it) => it?.playlistPanelVideoWrapperRenderer?.counterpart?.[0]?.counterpartRenderer?.playlistPanelVideoRenderer?.videoId || '';
     const at = raw && !ids.includes(raw) ? q.items.findIndex((it) => other(it) === raw) : -1;
-    return { current: ids[sel] || '', index: sel, ids, shuffle: !!q.shuffleEnabled, playing: at >= 0 ? ids[at] : raw };
+    return { current: ids[sel] || '', index: sel, ids, shuffle: !!q.shuffleEnabled, playing: at >= 0 ? ids[at] : raw, playedAs: playedAs(q, sel) };
   }
 })();

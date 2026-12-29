@@ -167,6 +167,7 @@ client.manifest = async (base) => /b\.example/.test(base) ? { settings: [{ key: 
   const send = (m, url) => new Promise((resolve) => { if (listener(m, { url }, resolve) !== true) setTimeout(() => resolve('(no answer)'), 5); });
   const page = 'https://music.youtube.com/watch?v=x';
   check('gate: the tab may report an ISRC', await send({ type: 'VIVI_ADDONS_ISRC', videoId: 'v1', isrc: 'USUM71900001' }, page), { ok: true });
+  check('gate: the tab may ask whether a file gets through', (await send({ type: 'VIVI_ADDONS_PROBE' }, page)).probe?.byteLength, 1);
   check('gate: the tab may not change the list', (await send({ type: 'VIVI_ADDONS_REMOVE', id: 'x' }, page)).error, 'Only the add-on settings can do that.');
 }
 {

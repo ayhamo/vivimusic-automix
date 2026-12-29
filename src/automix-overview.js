@@ -100,13 +100,15 @@
   // Decoded on demand from the song automix already downloaded, at 22 kHz
   // mono, and filtered here in slices (the page stays responsive). The last
   // few songs are kept. Without the download, the analysis' energy curve.
-  const waves = new Map();       // id -> Promise<{ low, mid, high, fr, coarse? }>
+  // (a coarse one with noBytes: the audio wasn't there, asked for again later)
+  const waves = new Map();       // id -> Promise<{ low, mid, high, fr, coarse?, noBytes? }>
   const waveCache = new Map();   // id -> the same, once there (the drawing is synchronous)
   function waveOf(id, decoded = null) {
     if (waves.has(id)) return waves.get(id);
     const p = decoded ? bandsOf(decoded).catch(() => null) : (async () => {
+      let noBytes = false;
       try {
-        const bytes = await A().audioBytes(id);
+        const bytes = await A().audioBytes(id).catch((e) => { noBytes = true; throw e; });
         const ctx = new OfflineAudioContext(1, DECODE_SR, DECODE_SR);
         const buf = await ctx.decodeAudioData(bytes);
         return await bandsOf(buf);
@@ -116,17 +118,32 @@
         if (!c?.length || !(a.durationSec > 0)) return null;
         const max = Math.max(...c) || 1;
         const mid = Float32Array.from(c, (v) => v / max);
-        return { low: new Float32Array(mid.length), mid, high: new Float32Array(mid.length), fr: c.length / a.durationSec, coarse: true };
+        return { low: new Float32Array(mid.length), mid, high: new Float32Array(mid.length), fr: c.length / a.durationSec, coarse: true, noBytes };
       }
     })();
     waves.set(id, p);
     p.then((w) => {
-      if (!w) { waves.delete(id); return; }
+      if (!w || w.noBytes) waves.delete(id);
+      const had = waveCache.get(id);
+      if (!w || (w.coarse && had && !had.coarse)) return;
+      waveCache.delete(id);
       waveCache.set(id, w);
-      while (waveCache.size > 6) waveCache.delete(waveCache.keys().next().value);
+      sig = '';
+      // (both maps let go of the same songs: one still in `waves` alone was never drawn)
+      while (waveCache.size > 6) { const old = waveCache.keys().next().value; waveCache.delete(old); waves.delete(old); }
     });
-    while (waves.size > 6) waves.delete(waves.keys().next().value);
     return p;
+  }
+  // The playing song's audio, asked for again while its picture is coarse for want of it: at most every 10 s,
+  // 6 times (each answered ask copies the file). The next song's comes with its decode (primeWave).
+  let again = { id: '', n: 0, at: 0 };
+  function askWaveAgain(id) {
+    if (!waveCache.get(id)?.noBytes || waves.has(id)) return;
+    const now = performance.now();
+    if (again.id !== id) again = { id, n: 0, at: now };
+    if (again.n >= 6 || now - again.at < 10000) return;
+    again.n++; again.at = now;
+    waveOf(id);
   }
   // RBJ biquad coefficients
   function biquad(type, f, sr, q = Math.SQRT1_2) {
@@ -440,7 +457,7 @@
     const queueNote = el('span', 'vivi-amx-ov-note', '');
     const queueBtn = (text, title, fn) => { const b = el('button', 'vivi-amx-ov-chip', text); b.type = 'button'; b.title = title; b.addEventListener('click', () => { if (!b.disabled) fn(); }); queueChips.append(b); return b; };
     // (best-mix.md rule 9: pressed once, it keeps adding blocks of 50 drawn from the whole playlist)
-    const bestMixBtn = queueBtn('Best Mix order', 'Play the whole playlist in blocks of up to 50 songs drawn at random and put in the order that mixes best; the next block comes by itself', async () => {
+    const bestMixBtn = queueBtn('Best Mix order', 'Play the whole playlist in blocks of up to 50 songs drawn at random and put in the order that mixes best, your saved mixes first; the next block comes by itself', async () => {
       bestMixBtn.disabled = restoreBtn.disabled = true; queueNote.textContent = 'Drawing songs and sorting…';
       const r = await xf().bestMix();
       bestMixBtn.disabled = false; restoreBtn.disabled = !xf().canRestoreOrder?.();
@@ -494,7 +511,7 @@
     document.getElementById(root.id)?.remove();   // (one closing, or left open by the copy before an update of the add-on)
     document.body.append(root);
     ui = { root, card, sub, songOut, songIn, canvas, play, pill, msg, clock, prog, progText, progFill, presetRow, custom, laneSel, matchRow, nudgeBtns, winReset, lateIn, lock, reset, badge, note,
-      drawRow, curveChips, repUnit, repBtn, undoBtn, undoReplace, drawHint, importBtn, exportPair, exportAll, playMixes, fileNote };
+      drawRow, curveChips, repUnit, repBtn, undoBtn, undoReplace, drawHint, importBtn, exportPair, exportAll, playMixes, fileNote, offs: [bmOff, aqOff] };
     canvas.addEventListener('dblclick', (e) => pointDelete(e));
     canvas.addEventListener('contextmenu', (e) => { if (drawOn(xf()?.overview?.())) { e.preventDefault(); pointDelete(e); } });
     canvas.addEventListener('pointerdown', dragStart);
@@ -508,8 +525,10 @@
   }
   function hide() {
     if (!ui) return;
-    const root = ui.root;
+    const { root, canvas, offs } = ui;
     ui = null;
+    for (const off of offs) off?.();   // (kept, they held the closed dialog until the page's reload)
+    staticLayer = drawnShape = hover = null;
     drag = null;   // (a drag the Esc key cut short is dropped, not saved)
     pdrag = null; drawKey = null; undo.length = 0; pendingDraw = null;
     if (refused?.until) refused = null;
@@ -517,7 +536,7 @@
     frame = 0;
     document.removeEventListener('keydown', onKey, true);
     root.classList.remove('vivi-open');
-    setTimeout(() => root.remove(), 250);
+    setTimeout(() => { root.remove(); canvas.width = canvas.height = 0; }, 250);
   }
   function onKey(e) {
     if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); hide(); return; }
@@ -748,6 +767,7 @@
     return !!s && !s.why && s.editable && !!s.toId && s.mix.style !== 'loop' && ov?.preset !== 'loop';
   }
   function dragStart(e) {
+    if (!ui) return;   // (fading out: the canvas still gets the pointer; dragMove, dragEnd too)
     const s = xf()?.overview?.();
     if (drawOn(s)) { if (e.button === 0 && e.detail < 2) pointStart(e, s); return; }
     if (!windowEditable(s) || e.button !== 0) return;
@@ -772,13 +792,13 @@
   let hover = null;              // { side, i }
   function hoverAt(e) {
     const s = xf()?.overview?.();
-    const h = drawOn(s) ? hitOf(e, s) : null, was = hover;
+    const h = drawOn(s) ? hitOf(e, s) : null;
     hover = h && h.i != null ? { side: h.side, i: h.i } : null;
     const cur = h ? (hover ? 'grab' : 'crosshair') : windowEditable(s) ? 'grab' : '';
     if (ui.canvas.style.cursor !== cur) ui.canvas.style.cursor = cur;
-    if (was?.side !== hover?.side || was?.i !== hover?.i) sig = '';
   }
   function dragMove(e) {
+    if (!ui) return;
     if (pdrag) { pointMove(e); return; }
     if (!drag) { hoverAt(e); return; }
     if (!(e.buttons & 1)) { drag = null; sig = ''; return; }   // released where we didn't hear it
@@ -811,6 +831,7 @@
     return w;
   }
   function dragEnd(e) {
+    if (!ui) return;
     if (pdrag) { pointEnd(e); return; }
     if (!drag) return;
     const d = drag;
@@ -979,7 +1000,6 @@
     ui.canvas.setPointerCapture(e.pointerId);
     ui.canvas.style.cursor = pdrag.pen ? 'crosshair' : 'grabbing';
     e.preventDefault();
-    sig = '';
   }
   // the chosen line's height under the pointer, in px
   function lineY(h) {
@@ -1011,7 +1031,7 @@
     return [...base.filter(([x]) => x < a), ...thin(pen, norm, 0.025), ...base.filter(([x]) => x > b)];
   }
   function pointMove(e) {
-    if (!(e.buttons & 1)) { pdrag = null; sig = ''; return; }
+    if (!(e.buttons & 1)) { pdrag = null; return; }
     const r = ui.canvas.getBoundingClientRect(), s = pdrag.s;
     const h = { px: e.clientX - r.left, py: e.clientY - r.top, k: pdrag.k, L: layout(s.D, r.width, r.height), c: drawCtx(s), d: pdrag.d };
     if (pdrag.pen) {
@@ -1040,7 +1060,6 @@
       pdrag.d = withPoints(pdrag.d, pdrag.key, pdrag.side, m.pts);
     }
     pdrag.moved = true;
-    sig = '';
   }
   function pointEnd(e) {
     const d = pdrag;
@@ -1184,10 +1203,10 @@
       if (!text && s.loop?.state === 'loading') { text = 'Looking for a loop mix…'; kind = 'busy'; }
     }
     const { prog, progText, progFill } = ui;
-    if (text) prog.hidden = false;
+    if (text) setIf(prog, 'hidden', false);
     setIf(prog.style, 'visibility', text ? 'visible' : 'hidden');
     setIf(progText, 'textContent', text);
-    prog.dataset.kind = kind;
+    setIf(prog.dataset, 'kind', kind);
     setIf(progFill.style, 'width', pct == null ? '' : pct + '%');
   }
 
@@ -1279,29 +1298,24 @@
   function render() {
     let s = xf()?.overview?.();
     progressRow(s);
-    ui.playMixes.disabled = !lastImport?.ids.length || queuing;   // (with or without a mix on screen)
+    setIf(ui.playMixes, 'disabled', !lastImport?.ids.length || queuing);   // (with or without a mix on screen)
     if (!s || s.why) {
-      ui.sub.textContent = s?.why || 'Automix is not running';
-      ui.msg.textContent = s?.why || '';
-      ui.msg.hidden = false;
-      ui.canvas.hidden = true;
-      ui.songOut.replaceChildren(); ui.songIn.replaceChildren();
-      ui.play.hidden = true; ui.pill.hidden = true;
+      setIf(ui.sub, 'textContent', s?.why || 'Automix is not running');
+      setIf(ui.msg, 'textContent', s?.why || '');
+      setIf(ui.msg, 'hidden', false);
+      setIf(ui.canvas, 'hidden', true);
+      if (songsSig) { ui.songOut.replaceChildren(); ui.songIn.replaceChildren(); }
+      setIf(ui.play, 'hidden', true); setIf(ui.pill, 'hidden', true);
       songsSig = '';
       // (No transition: the presets stay, to pick another)
-      setControls(s?.noTransition ? s : null);
-      ui.clock.textContent = '';
       // an edit for these two songs, with no mix to show: Reset can still clear it
-      if (s?.pick) {
-        ui.reset.disabled = false;
-        ui.badge.hidden = false;
-        ui.note.textContent = 'These two songs have an edit of their own: Reset to Auto clears it.';
-      }
+      setControls(s?.noTransition ? s : null, !!s?.pick);
+      setIf(ui.clock, 'textContent', '');
       return;
     }
-    ui.msg.hidden = true;
-    ui.canvas.hidden = false;
-    ui.sub.textContent = describe(s.mix, s);
+    setIf(ui.msg, 'hidden', true);
+    setIf(ui.canvas, 'hidden', false);
+    setIf(ui.sub, 'textContent', describe(s.mix, s));
     // while a song is dragged, it is drawn where it would mix
     if (drag?.sec != null) s = { ...s, mix: { ...s.mix, [drag.side === 'out' ? 'mixOutTrackTime' : 'mixInTrackTime']: drag.sec,
       // (a build-up's roll moves with its song, as the drag will save it)
@@ -1313,21 +1327,25 @@
     else if (pendingDraw && s.mix.style !== 'loop' && s.mix.preset === 'custom') { const l = pendingDraw.lane; pendingDraw = null; startDraw(l); return; }   // (the next frame shows the saved drawing)
     setControls(s);
     draw(s);
+    askWaveAgain(s.fromId);
     // the outro copy Preview waits for, asked for now (once per song), so the press jumps at once
     if (s.editable && s.previewAt > 0) xf().warmPreview?.();
   }
 
+  // (every frame: only what changed is written, or each frame woke the page's observers and its layout)
   const setIf = (node, key, v) => { if (node[key] !== v) node[key] = v; };
-  function setControls(s) {
+  const setAria = (node, name, on) => { if (node.getAttribute(name) !== String(on)) node.setAttribute(name, String(on)); };
+  // (keptEdit: no mix to show, but an edit for the pair)
+  function setControls(s, keptEdit = false) {
     const { presetRow, custom, laneSel, matchRow, pill, nudgeBtns, winReset, lateIn, lock, reset, badge, note } = ui;
     const ov = A()?.migratePick?.(s?.pick) || {};
     const has = !!s?.pick;
     const preset = ov.preset || 'auto', bm = A()?.beatMatchOf?.(ov) || ov.beatMatch || 'auto';   // (an imported mix: Sync)
     const loopNone = s?.loop?.state === 'none';
-    const mark = (b, on) => { b.classList.toggle('vivi-on', on); b.setAttribute('aria-checked', String(on)); };
+    const mark = (b, on) => { b.classList.toggle('vivi-on', on); setAria(b, 'aria-checked', on); };
     for (const b of presetRow.chips) {
       mark(b, b.dataset.v === preset);
-      b.disabled = !s?.toId || (b.dataset.v === 'loop' && loopNone);
+      setIf(b, 'disabled', !s?.toId || (b.dataset.v === 'loop' && loopNone));
       setIf(b, 'title', b.dataset.v === 'loop' && loopNone ? `No loop mix for these two: ${s.loop.why}` : '');
       if (b.dataset.v === 'auto') setIf(b, 'textContent', preset === 'auto' ? autoName(s?.mix) : 'Auto');
     }
@@ -1336,8 +1354,8 @@
     const onAuto = preset === 'auto' && !!s?.mix;
     const lanes = preset === 'loop' || onAuto ? null : preset === 'custom' && ov.lanes ? ov.lanes : A()?.PRESET_LANES?.[preset] || A()?.PRESET_LANES?.smooth || null;
     for (const [k, sel] of Object.entries(laneSel)) {
-      sel.disabled = !s?.toId || preset === 'loop' || preset === 'none';
-      sel.options[0].hidden = !onAuto;
+      setIf(sel, 'disabled', !s?.toId || preset === 'loop' || preset === 'none');
+      setIf(sel.options[0], 'hidden', !onAuto);
       // (no Effects or Looping lane: none, editor.md §12 rule 1, §13)
       const v = onAuto ? 'auto' : lanes?.[k] ? (typeof lanes[k] === 'object' ? 'draw' : lanes[k]) : lanes && (k === 'fx' || k === 'looping') ? 'none' : '';
       if (v && sel.value !== v) sel.value = v;
@@ -1346,23 +1364,23 @@
     const drawnLanes = preset === 'custom' && ov.lanes ? Object.keys(ov.lanes).filter((k) => typeof ov.lanes[k] === 'object') : [];
     const canDraw = !!s?.toId && !!s.mix && s.mix.style !== 'loop' && drawnLanes.length > 0;
     if (drawKey && !(canDraw && drawnLanes.includes(CURVES[drawKey].lane))) { drawKey = null; pdrag = null; }
-    ui.drawRow.hidden = !canDraw;
-    ui.undoReplace.hidden = canDraw || !undo.some((u) => u.pair === s?.pairKey);
+    setIf(ui.drawRow, 'hidden', !canDraw);
+    setIf(ui.undoReplace, 'hidden', canDraw || !undo.some((u) => u.pair === s?.pairKey));
     for (const b of ui.curveChips.chips) {
       const key = b.dataset.v;
-      b.hidden = !!key && !drawnLanes.includes(CURVES[key].lane);
+      setIf(b, 'hidden', !!key && !drawnLanes.includes(CURVES[key].lane));
       mark(b, key === (drawKey || ''));
     }
     if (canDraw) {
       setIf(ui.repUnit, 'textContent', ((drawKey && drawingOf(s, CURVES[drawKey].lane)?.unit) || drawCtx(s).unit) === 'sec' ? 's' : 'beats');
-      ui.repBtn.disabled = !drawKey;
-      ui.undoBtn.disabled = !undo.some((u) => u.pair === s.pairKey);
+      setIf(ui.repBtn, 'disabled', !drawKey);
+      setIf(ui.undoBtn, 'disabled', !undo.some((u) => u.pair === s.pairKey));
       setIf(ui.drawHint, 'textContent', drawKey
         ? `Draw ${CURVES[drawKey].chip.toLowerCase()} with the mouse held down, or click to add a point. Drag a point or the line to move it, double-click or right-click a point to delete it (Shift: no snapping). Done moves the songs again.`
         : 'Pick a line to draw on.');
     }
     custom.classList.toggle('vivi-off', preset === 'loop');
-    for (const b of matchRow.chips) { mark(b, b.dataset.v === bm); b.disabled = !s?.toId || preset === 'loop' || preset === 'none'; }
+    for (const b of matchRow.chips) { mark(b, b.dataset.v === bm); setIf(b, 'disabled', !s?.toId || preset === 'loop' || preset === 'none'); }
     const isLoop = preset === 'loop' || (preset === 'auto' && s?.mix?.style === 'loop');
     // §14 rule 7: the pill reads the plan's length; its options are §6's
     // (a plan with no bars, a crossfade-style one, shows its seconds; a Loop pick its loop's bars, no "Auto")
@@ -1370,7 +1388,7 @@
     const secs = s?.D ? `${s.D.toFixed(1)} s` : '';
     for (const o of pill.options) {
       const v = Number(o.value);
-      o.disabled = isLoop && v !== 0;
+      setIf(o, 'disabled', isLoop && v !== 0);
       if (!v) setIf(o, 'textContent', preset === 'loop' && shown ? `${shown} bars` : shown ? `Auto · ${shown} bars` : secs || 'Auto');
       else setIf(o, 'textContent', v === (ov.bars || 0) && s?.mix && !shown && secs ? secs : `${v} bars`);
     }
@@ -1378,26 +1396,26 @@
     const moved = ui.pair !== (s?.pairKey || '');
     ui.pair = s?.pairKey || '';
     if (moved || document.activeElement !== pill) setIf(pill, 'value', String(ov.bars || 0));
-    pill.disabled = !s?.toId || preset === 'none';
+    if (pill.disabled !== (!s?.toId || preset === 'none')) pill.disabled = !s?.toId || preset === 'none';
     setIf(pill, 'title', isLoop ? 'A loop mix sets its own length' : 'Length');
     const winOn = windowEditable(s);
     // (disabled, they say why: a disabled button that said nothing looked broken)
     const winWhy = winOn || !s?.mix ? '' : !s.editable ? 'Mixing now: the window is for the next time these two play'
       : 'A loop mix places its own window: pick another preset (or Custom) to move it';
-    for (const b of nudgeBtns) { b.disabled = !winOn; setIf(b, 'title', winWhy || b.dataset.title); }
-    winReset.disabled = !winOn || !ov.window;
-    lateIn.disabled = !winOn;
+    for (const b of nudgeBtns) { setIf(b, 'disabled', !winOn); setIf(b, 'title', winWhy || b.dataset.title); }
+    setIf(winReset, 'disabled', !winOn || !ov.window);
+    setIf(lateIn, 'disabled', !winOn);
     setIf(winReset, 'title', winWhy || winReset.dataset.title);
     setIf(lateIn, 'title', winWhy || lateIn.dataset.title);
     if (moved || document.activeElement !== lateIn) setIf(lateIn, 'value', String(ov.window?.in?.delaySec || 0));
     mark(winReset, !ov.window);
-    lock.disabled = !has;
-    lock.setAttribute('aria-pressed', String(!!ov.lock));
+    setIf(lock, 'disabled', !has);
+    setAria(lock, 'aria-pressed', !!ov.lock);
     lock.classList.toggle('vivi-on', !!ov.lock);
     setIf(lock, 'textContent', ov.lock ? 'Locked' : 'Lock');
-    reset.disabled = !has;
-    ui.exportPair.disabled = !has;
-    badge.hidden = !has;   // any saved override is an edit (a lone lock is never saved: editor.md §1, §2)
+    setIf(reset, 'disabled', !has && !keptEdit);
+    setIf(ui.exportPair, 'disabled', !has);
+    setIf(badge, 'hidden', !has && !keptEdit);   // any saved override is an edit (a lone lock is never saved: editor.md §1, §2)
     // §14 rule 6: Preview while the mix is far; ■ (pause) while it is near or playing; ▶ resumes a paused player
     const left = s && s.at != null ? -s.at : null;
     const mixing = !!s?.mix && left != null && left <= 0 && -left <= s.D;
@@ -1406,7 +1424,7 @@
     const paused = !xf()?.active?.() && !!document.querySelector('video')?.paused;
     // (far from the mix and paused, as while editing, ▶ is still Preview: it jumps and plays; it resumed where the player stood)
     const mode = mixing || near ? (paused ? 'resume' : 'stop') : s?.editable && s.previewAt > 0 && left != null ? 'preview' : '';
-    ui.play.hidden = !mode || !s?.toId;
+    setIf(ui.play, 'hidden', !mode || !s?.toId);
     if (ui.play.dataset.mode !== mode) {
       ui.play.dataset.mode = mode;
       ui.play.textContent = mode === 'stop' ? '■' : '▶';
@@ -1416,7 +1434,8 @@
     const m = s?.mix;
     if (refused?.until < performance.now()) refused = null;
     let n = '';
-    if (!s) n = '';
+    if (keptEdit) n = 'These two songs have an edit of their own: Reset to Auto clears it.';
+    else if (!s) n = '';
     else if (drag?.pos) {
       const other = drag.side === 'out' ? positionOf(m.mixInTrackTime, gridFor(s, 'in'), false, false) : positionOf(m.mixOutTrackTime, gridFor(s, 'out'), false, false);
       n = (drag.side === 'out' ? readout(s, drag.pos, other) : readout(s, other, drag.pos)) + (drag.limit ? ` · held: ${drag.limit}` : '');
@@ -1436,7 +1455,7 @@
     else if (m.reason) n = m.reason;
     else if (windowEditable(s)) n = 'Drag a song left or right to move it. It lands on the nearest beat (Shift: exactly where you let go).';
     else if (winWhy) n = winWhy + '.';
-    if (note.textContent !== n) note.textContent = n;
+    setIf(note, 'textContent', n);
   }
 
   async function drawSongs(s) {
@@ -1477,12 +1496,12 @@
         c.t.textContent = meta?.song || id;
         c.ar.textContent = meta?.artist || '';
       });
-      waveOf(id).then(() => { if (ui && songsSig === key) sig = ''; });
+      waveOf(id);
     }
   }
 
   // The static picture (waveforms, window, grid, lanes) is drawn once per
-  // plan; each frame only adds the playhead.
+  // plan; each frame only adds the playhead and the chosen curve (drawPoints).
   function draw(s) {
     const cv = ui.canvas, dpr = window.devicePixelRatio || 1;
     const w = Math.max(200, cv.clientWidth), h = Math.max(120, cv.clientHeight);
@@ -1516,7 +1535,7 @@
         clock = s.at < 0 ? `Mix in ${fmt(-s.at)}` : s.at <= s.D ? `Mixing · ${fmt(s.at)} / ${fmt(s.D)}` : '';
       }
     }
-    ui.clock.textContent = s.paused && clock ? clock + ' (paused)' : clock;
+    setIf(ui.clock, 'textContent', s.paused && clock ? clock + ' (paused)' : clock);
     drawPoints(g, s, w, h);
     // editor.md §14 rules 6, 7: the play button and the length pill centred on the window
     const cx = Math.round(Math.min(w - 24, Math.max(24, X(s.D / 2))));
@@ -1524,11 +1543,11 @@
     setIf(ui.play.style, 'top', Math.round(h / 2) + 'px');
     setIf(ui.pill.style, 'left', cx + 'px');
     setIf(ui.pill.style, 'top', (h - 2) + 'px');   // on the window's bottom edge, whatever the canvas' height (rule 7)
-    ui.pill.hidden = !s.toId;
+    setIf(ui.pill, 'hidden', !s.toId);
   }
 
   function drawStatic(s, w, h, dpr) {
-    const layer = document.createElement('canvas');
+    const layer = staticLayer || document.createElement('canvas');   // (setting its size clears it)
     layer.width = Math.round(w * dpr); layer.height = Math.round(h * dpr);
     const g = layer.getContext('2d');
     g.scale(dpr, dpr);
@@ -1702,6 +1721,10 @@
 
   // crossfade.js hands over the next song it decoded for its deck (YouTube's copy, the whole song), so its
   // waveform is ready before the overview opens and the song isn't decoded a second time.
-  const primeWave = (id, buf) => { if (id && buf && !waves.has(id)) waveOf(id, buf); };
+  const primeWave = (id, buf) => {
+    if (!id || !buf || (waves.has(id) && !waveCache.get(id)?.coarse)) return;
+    waves.delete(id);   // (a coarse one gives way)
+    waveOf(id, buf);
+  };
   window.__viviAutomixOverview = { open, hide, primeWave };
 })();

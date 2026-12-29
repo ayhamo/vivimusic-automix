@@ -18,14 +18,19 @@
    * trimmed. lines: [{ start, end }] in order; opts: { wordSynced, leadMs (0: "lyrics by real timing") }.
    * Answers the active lines' indices, in order.
    */
-  function activeLines(lines, pos, opts = {}) {
-    const lead = opts.leadMs ?? LEAD_MS;
-    const items = (Array.isArray(lines) ? lines : []).map((l, i, all) => {
+  const activeLines = (lines, pos, opts) => activeAt(trimmed(lines), pos, opts);
+  /** The lines' times with the short overlaps trimmed: the same at every position, so the panel keeps them per song. */
+  function trimmed(lines) {
+    return (Array.isArray(lines) ? lines : []).map((l, i, all) => {
       const next = all[i + 1];
       let end = Number(l.end);
       if (next && end > next.start && end - next.start < OVERLAP_MIN_MS) end = Number(next.start);
       return { start: Number(l.start), end };
     });
+  }
+  /** activeLines on lines already trimmed. */
+  function activeAt(items, pos, opts = {}) {
+    const lead = opts.leadMs ?? LEAD_MS;
     const predictive = pos + lead;
     const overlapTime = pos + (lead > 0 ? Math.max(OVERLAP_MIN_MS, lead - (opts.wordSynced ? 150 : 250)) : 0);
     const out = [];
@@ -209,7 +214,7 @@
     return ms > 0 ? Math.min(ms, 3600e3) : 60e3;
   }
 
-  const api = { LEAD_MS, activeLines, offsetOf, sides, gaps, GAP_AHEAD_MS, lrcOffsetMs, withLrcOffset, sungOnly, saysNoSinging, pickLrclib, retryAfterMs };
+  const api = { LEAD_MS, activeLines, trimmed, activeAt, offsetOf, sides, gaps, GAP_AHEAD_MS, lrcOffsetMs, withLrcOffset, sungOnly, saysNoSinging, pickLrclib, retryAfterMs };
   globalThis.__viviLyricsRules = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
 })();

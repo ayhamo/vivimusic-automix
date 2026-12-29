@@ -259,6 +259,23 @@ async function getPaxsenixLyrics(track) {
 }
 
 // ── Genius (Plain Lyrics Fallback) ──
+// The page's lyric blocks alone (lyrics-plus.js reads nothing else of it), about a hundredth of the page. The whole
+// page when they can't be cut for sure: none found, a block that isn't closed, one missed, or a script or comment in one (but for the empty ones Genius's pages have).
+function geniusLyricsPart(html) {
+  const out = [], open = /<div\b[^>]*\sdata-lyrics-container="true"[^>]*>/g;
+  let m;
+  while ((m = open.exec(html))) {
+    const tag = /<(\/?)div\b[^>]*>/g;
+    tag.lastIndex = open.lastIndex;
+    let depth = 1, t;
+    while (depth && (t = tag.exec(html))) depth += t[1] ? -1 : 1;
+    if (depth) return html;
+    out.push(html.slice(m.index, tag.lastIndex));
+    open.lastIndex = tag.lastIndex;
+  }
+  const part = out.join('');
+  return !out.length || out.length !== html.match(/\sdata-lyrics-container="true"/g).length || /<script|<!--(?! -->)/i.test(part) ? html : part;
+}
 async function getGeniusLyrics(track) {
   const song = cleanTitleForLyrics(track.song || '');
   const artist = cleanArtistForLyrics(track.artist || '');
@@ -292,7 +309,7 @@ async function getGeniusLyrics(track) {
       }
     });
     if (!pageRes.ok) return null;
-    return await plusRead(pageRes, PLUS_PAGE_MAX);
+    return geniusLyricsPart(await plusRead(pageRes, PLUS_PAGE_MAX));
   } catch (e) {
     console.warn('[Vivi] Genius fetch failed:', e?.message || e);
     return null;
@@ -561,10 +578,14 @@ getSecretDict = async function getSecretDict() {
 // ── apple-canvas.js ──
 //  - the web player's own JWT is scraped from music.apple.com's bundles,
 //    picked by its kid/iss, not just the first JWT that parses;
-//  - the last good one is saved in storage as the backup for when a scrape
-//    fails, until it expires (no baked-in token, those die within weeks);
+//  - the last good one is saved in storage and used until it expires, so a
+//    restarted background needs no scrape (no baked-in token, those die within
+//    weeks); a saved one that isn't the web player's own is only the backup for
+//    when a scrape fails;
+//  - callers at the same time share one lookup;
 //  - a 401 strikes the token off (never picked again), re-scrapes and retries
-//    the request once; a failed scrape waits 30 min before the next try;
+//    the request once; a scrape that finds no token waits 30 min before the next
+//    try, one that could not read Apple's pages 1 min;
 //  - motion art: the square clip first, an alternate to retry with, the 3:4 one
 //    for portrait, older key names too; the browser's storefront; a failed
 //    lookup is reported and not cached as "no Canvas".
@@ -572,7 +593,7 @@ getSecretDict = async function getSecretDict() {
 // taken before the album id), and so does fetchMotionArtwork.
 {
   const APPLE_TOKEN_BACKUP_KEY = 'viviAppleTokenBackup';
-  const APPLE_TOKEN_RETRY_MS = 30 * 60 * 1000;
+  const APPLE_TOKEN_RETRY_MS = 30 * 60 * 1000, APPLE_TOKEN_FAILED_MS = 60 * 1000;
   let ampScrapeRetryAt = 0;
   const rejectedAmpTokens = new Set();
 
@@ -591,10 +612,10 @@ getSecretDict = async function getSecretDict() {
     } catch { return false; }
   }
 
-  async function useBackupAmpToken(now) {
+  async function useBackupAmpToken(now, ownOnly = false) {
     try {
       const { [APPLE_TOKEN_BACKUP_KEY]: b } = await chrome.storage.local.get(APPLE_TOKEN_BACKUP_KEY);
-      if (b?.jwt && b.exp - 60_000 > now && !rejectedAmpTokens.has(b.jwt)) {
+      if (b?.jwt && b.exp - 60_000 > now && !rejectedAmpTokens.has(b.jwt) && (!ownOnly || isWebPlayerToken(b.jwt))) {
         cachedAmpToken = b.jwt;
         ampTokenExpiryMs = b.exp;
         return b.jwt;
@@ -605,50 +626,69 @@ getSecretDict = async function getSecretDict() {
 
   async function scrapeAmpToken(now) {
     const htmlRes = await plusFetch('https://music.apple.com/us/browse');
+    if (htmlRes.status >= 400) throw new Error('HTTP ' + htmlRes.status);
     const html = await plusRead(htmlRes, PLUS_PAGE_MAX);
     const scripts = [...new Set(html.match(/\/assets\/index(?:-legacy)?[~-][a-zA-Z0-9_-]+\.js/g) || [])];
     // Every bundle is read before picking: the web player's own token may sit in
     // a later bundle than an unlabelled one (audit 2026-11-24).
     const candidates = [];
+    // (a token struck off while the pages were read is not picked either)
+    const usable = (c) => c.exp && c.exp > now && !rejectedAmpTokens.has(c.t);
+    let unread = false;
     for (const scriptPath of scripts) {
       let scriptText;
       try {
-        scriptText = await plusRead(await plusFetch(`https://music.apple.com${scriptPath}`), 16e6);   // (a bundle is a few MB)
-      } catch { continue; }
+        const res = await plusFetch(`https://music.apple.com${scriptPath}`);
+        if (res.status >= 400) throw new Error('HTTP ' + res.status);
+        scriptText = await plusRead(res, 16e6);   // (a bundle is a few MB)
+      } catch { unread = true; continue; }
       for (const t of scriptText.match(/ey[a-zA-Z0-9_-]+\.ey[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+/g) || []) {
         if (!rejectedAmpTokens.has(t) && !candidates.some((c) => c.t === t)) candidates.push({ t, exp: jwtExpiryMs(t) });
       }
       // The web player's own token ends the search early; an unlabelled one waits for the rest.
-      const own = candidates.find((c) => c.exp && c.exp > now && isWebPlayerToken(c.t));
+      const own = candidates.find((c) => usable(c) && isWebPlayerToken(c.t));
       if (own) return own;
     }
     // No web player token in any bundle: the first unexpired one is a guess, kept
     // so a change in how Apple labels it is not fatal.
-    return candidates.find((c) => c.exp && c.exp > now) || null;
+    const found = candidates.find(usable) || null;
+    if (!found && unread) throw new Error('a bundle could not be read');
+    return found;
   }
 
+  let ampTokenJob = null;
   getOrFetchAmpToken = async function getOrFetchAmpToken() {
+    await ampStateRead;
+    if (cachedAmpToken && Date.now() < ampTokenExpiryMs - 60_000) return cachedAmpToken;
+    ampTokenJob ??= findAmpToken().finally(() => { ampTokenJob = null; });
+    return ampTokenJob;
+  };
+  async function findAmpToken() {
     const now = Date.now();
-    if (cachedAmpToken && now < ampTokenExpiryMs - 60_000) return cachedAmpToken;
+    const saved = await useBackupAmpToken(now, true);
+    if (saved) return saved;
     if (now < ampScrapeRetryAt) return useBackupAmpToken(now);
 
-    let found = null;
-    try { found = await scrapeAmpToken(now); } catch { /* network hiccup */ }
+    let found = null, failed = false;
+    try { found = await scrapeAmpToken(now); } catch { failed = true; /* network hiccup */ }
     if (found) {
       cachedAmpToken = found.t;
       ampTokenExpiryMs = found.exp;
-      try { await chrome.storage.local.set({ [APPLE_TOKEN_BACKUP_KEY]: { jwt: found.t, exp: found.exp } }); } catch { /* ignore */ }
+      // (not waited for: a caller that has the token by now may strike it off, and its removal must come after this)
+      try { chrome.storage.local.set({ [APPLE_TOKEN_BACKUP_KEY]: { jwt: found.t, exp: found.exp } }).catch(() => {}); } catch { /* ignore */ }
       return found.t;
     }
-    console.warn('[Vivi Apple] no usable web player token found; retrying in 30 min, using the saved one meanwhile');
-    ampScrapeRetryAt = now + APPLE_TOKEN_RETRY_MS;
+    console.warn(`[Vivi Apple] no usable web player token found; retrying in ${failed ? 1 : 30} min, using the saved one meanwhile`);
+    ampScrapeRetryAt = Date.now() + (failed ? APPLE_TOKEN_FAILED_MS : APPLE_TOKEN_RETRY_MS);
+    saveAmpState();
     return useBackupAmpToken(now);
-  };
+  }
 
   async function rejectAmpToken(token) {
+    // a rejected token is worth an immediate re-scrape (once: several requests with it may come back 401)
+    if (!rejectedAmpTokens.has(token) && ampScrapeRetryAt) { ampScrapeRetryAt = 0; saveAmpState(); }
     rejectedAmpTokens.add(token);
     if (cachedAmpToken === token) { cachedAmpToken = null; ampTokenExpiryMs = 0; }
-    ampScrapeRetryAt = 0;   // a rejected token is worth an immediate re-scrape
     try {
       const { [APPLE_TOKEN_BACKUP_KEY]: b } = await chrome.storage.local.get(APPLE_TOKEN_BACKUP_KEY);
       if (b?.jwt === token) await chrome.storage.local.remove(APPLE_TOKEN_BACKUP_KEY);
@@ -661,12 +701,28 @@ getSecretDict = async function getSecretDict() {
   // Retry-After when it sends one), and back to normal at the first good answer.
   const AMP_WAIT_FIRST_MS = 5 * 60 * 1000, AMP_WAIT_MAX_MS = 60 * 60 * 1000;
   let ampWaitUntil = 0, ampWaitMs = 0;
+  // The waits outlast the background, which the browser stops when idle, but not the browser (storage.session).
+  const AMP_STATE_KEY = 'viviAmpWait';
+  const ampStateRead = (async () => {
+    try {
+      const { [AMP_STATE_KEY]: w } = await chrome.storage.session.get(AMP_STATE_KEY);
+      if (!w) return;
+      const now = Date.now(), left = (until, max) => (until > now ? Math.min(until, now + max) : 0);
+      ampWaitUntil = Math.max(ampWaitUntil, left(w.until, AMP_WAIT_MAX_MS));
+      ampWaitMs = Math.max(ampWaitMs, Math.min(Number(w.ms) || 0, AMP_WAIT_MAX_MS));
+      ampScrapeRetryAt = Math.max(ampScrapeRetryAt, left(w.scrape, APPLE_TOKEN_RETRY_MS));
+    } catch { /* no session storage: they last as long as the background */ }
+  })();
+  function saveAmpState() {
+    try { chrome.storage.session.set({ [AMP_STATE_KEY]: { until: ampWaitUntil, ms: ampWaitMs, scrape: ampScrapeRetryAt } }).catch(() => {}); } catch { /* as above */ }
+  }
   const ampWaitError = () => new Error('Apple Music asks us to wait (too many requests)');
 
   // Throws on network errors, a missing token, a 401 that a fresh token did not fix, a 429 (and
   // while its wait lasts), a server error (5xx) and an answer that can't be read, so callers report a
   // failed lookup instead of caching "no Canvas" (canvas.md §2 rule 1). Other answers (404, 403): null.
   ampGet = async function ampGet(path, params, retried = false) {
+    await ampStateRead;
     if (Date.now() < ampWaitUntil) throw ampWaitError();
     const token = await getOrFetchAmpToken();
     if (!token) throw new Error('no Apple Music token');
@@ -687,10 +743,11 @@ getSecretDict = async function getSecretDict() {
       // (doubled once per wait: requests sent together that all come back 429 are one refusal, not several)
       if (Date.now() >= ampWaitUntil) ampWaitMs = Math.min(AMP_WAIT_MAX_MS, ampWaitMs ? ampWaitMs * 2 : AMP_WAIT_FIRST_MS);
       ampWaitUntil = Math.max(ampWaitUntil, Date.now() + (asked > 0 ? Math.min(asked, AMP_WAIT_MAX_MS) : ampWaitMs));
+      saveAmpState();
       console.warn(`[Vivi Apple] too many requests: no Apple Music requests for ${Math.round((ampWaitUntil - Date.now()) / 60000)} min`);
       throw ampWaitError();
     }
-    if (res.ok) ampWaitMs = 0;
+    if (res.ok && ampWaitMs) { ampWaitMs = 0; saveAmpState(); }
     if (res.status >= 500) throw new Error(`Apple Music HTTP ${res.status}`);
     if (!res.ok) return null;
     return plusRead(res, PLUS_JSON_MAX, 'json');   // (a truncated or malformed answer throws: a failed lookup)

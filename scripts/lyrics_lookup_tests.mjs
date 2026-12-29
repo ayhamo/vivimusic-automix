@@ -15,7 +15,8 @@ function page(answer, on = { lrclib: true }) {
   const calls = [], clock = { now: 1766600000000 };
   class FakeDate extends Date { static now() { return clock.now; } }
   const providers = Object.fromEntries(['lyricsplus', 'betterlyrics', 'lrcred', 'musixmatch', 'unison', 'binilyrics', 'paxsenix', 'genius', 'simpmusic', 'ytmusic', 'ytcaptions', 'spotify', 'lrclib'].map((k) => [k, !!on[k]]));
-  const ctx = vm.createContext({ console: { log() {}, warn() {} }, setTimeout, clearTimeout, URL, URLSearchParams, structuredClone, Date: FakeDate, navigator: { onLine: true },
+  const ctx = vm.createContext({ console: { log() {}, warn() {} }, setTimeout: (f, ms) => setTimeout(f, ms).unref(), clearTimeout,   // (a time limit still running must not hold the tests open)
+    URL, URLSearchParams, structuredClone, Date: FakeDate, navigator: { onLine: true },
     fetch: async (url) => {
       const u = new URL(url), path = u.pathname.split('/').pop(), q = Object.fromEntries(u.searchParams);
       calls.push(path);
@@ -122,4 +123,28 @@ test('KuGou says "pure music": no lyrics, "Instrumental", and no search by the t
   assert.equal(await L.fetchBestLyrics(t), null);
   assert.equal(L.isInstrumental(t), true);
   assert.equal(calls.filter((c) => c === 'search').length, 1);
+});
+
+// the panel's own part (src/plus/lyrics-ui-plus.js) on a stand-in list
+test('The lit line follows a song shown anew with as many lines, a duet lights both, a gap mark comes and goes', () => {
+  const names = () => { const s = new Set(); return { add: (c) => s.add(c), remove: (c) => s.delete(c), has: (c) => s.has(c), toggle: (c, on) => (on ? s.add(c) : s.delete(c)), [Symbol.iterator]: () => s[Symbol.iterator]() }; };
+  const el = () => ({ classList: names(), dataset: {}, style: {}, children: [], append(...x) { this.children.push(...x); }, insertBefore(x, at) { this.children.splice(this.children.indexOf(at), 0, x); },
+    set className(v) { this.classList.add(v); }, set innerHTML(v) { this.children = v.match(/<i>/g).map(el); }, querySelectorAll(q) { return this.children.filter((x) => x.classList.has(q.slice(1))); } });
+  const ctx = vm.createContext({ document: { createElement: el, head: el(), addEventListener() {} }, chrome: { storage: { local: { get: async (d) => d }, onChanged: { addListener() {} } } }, navigator: {} });
+  ctx.window = ctx;
+  for (const f of ['plus/lyrics-rules.js', 'plus/lyrics-ui-plus.js']) vm.runInContext(src(f), ctx);
+  const U = ctx.__viviPlus.lyricsUi;
+  const shown = (times) => {
+    const list = el(), lines = times.map(([start, end]) => ({ start, end }));
+    for (const l of lines) { const e = el(); e.className = 'vivi-lyrics-line'; Object.assign(e.dataset, { start: String(l.start), end: String(l.end) }); list.append(e); }
+    U.addGaps(list, { mode: 'line', lines });
+    const els = list.querySelectorAll('.vivi-lyrics-line'), gap = list.querySelectorAll('.vivi-lyrics-gap')[0];
+    return { at: (ms) => els.indexOf(U.activeLine(els, ms, 'line')), els, gap: () => [gap.classList.has('on'), gap.children.filter((d) => d.classList.has('f')).length] };
+  };
+  const a = shown([[0, 1000], [2000, 3000], [2500, 4000]]);
+  assert.deepEqual([a.at(100), a.at(1900), a.at(2400)], [0, 1, 1]);
+  assert.equal(a.els[2].classList.has('vivi-lyrics-active'), true, 'the second voice');
+  const b = shown([[9000, 10000], [11000, 12000], [13000, 14000]]);
+  assert.deepEqual([b.at(100), b.gap(), b.at(5000), b.gap(), b.at(8500), b.gap()], [-1, [true, 1], -1, [true, 2], 0, [false, 2]]);
+  assert.equal(b.at(11500), 1);
 });

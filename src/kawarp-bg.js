@@ -27,6 +27,7 @@
   let kawarp = null;
   let canvas = null;
   let enabled = false;         // user setting, off until storage confirms on
+  let wanted = false;          // vivi+: the setting alone, whatever page is open (enabled: and the player page shows)
   let webglOk = true;          // flips false permanently on first hard failure
   let lastUrl = null;
   let pendingUrl = null;
@@ -342,6 +343,7 @@
 
   function syncFromBar() {
     barSyncScheduled = false;
+    if (!wanted) return; // vivi+: switched off, no cover is loaded and no WebGL context made
     const url = readBarThumbUrl();
     if (url && window.__viviLayoutCompat && !window.__viviLayoutCompat.shouldApplyCover(artKey(url))) return;
     if (url) applyArtwork(url); // vivi+: it knows the cover already shown
@@ -366,7 +368,14 @@
   }
   watchBarThumb();
 
-  function setEnabled(next) {
+  function setEnabled(next, want = next) {
+    // vivi+: switched on: the cover of the song that plays now, never an older song's
+    if (want && !wanted) {
+      const cur = readBarThumbUrl();
+      if (cur && artKey(cur) !== lastUrl) lastUrl = null;
+      scheduleBarSync();
+    }
+    wanted = !!want; // vivi+
     enabled = !!next;
     if (!enabled) {
       hideCanvas();

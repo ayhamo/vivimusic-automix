@@ -16,6 +16,7 @@
  *   drop(key)               forgets one file
  *   stats()                 -> { files, bytes }
  *   clear()
+ *   trim() and clear() also delete files the index doesn't know (written just before the browser stopped)
  *
  * globalThis.__viviAddonFileCache
  */
@@ -89,6 +90,13 @@
       });
     }
 
+    // (in the turn that wrote [ix], so a file put() is writing is not taken for an unknown one)
+    async function dropUnknown(c, ix) {
+      if (!c.keys) return;
+      const known = new Set(Object.keys(ix).map((k) => new URL(urlOf(k)).href));
+      for (const r of await c.keys()) if (!known.has(r.url)) await c.delete(r);
+    }
+
     // the size setting went down: drop the oldest until within it
     function trim() {
       return inTurn(async () => {
@@ -101,6 +109,7 @@
           await c.delete(urlOf(k));
         }
         await save(ix);
+        await dropUnknown(c, ix);
       });
     }
 
@@ -125,6 +134,7 @@
         const ix = await index(), c = await files();
         for (const k of Object.keys(ix)) await c.delete(urlOf(k));
         await save({});
+        await dropUnknown(c, {});
       });
     }
 

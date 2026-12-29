@@ -224,7 +224,7 @@
           if (k < 0 || k >= whole.length) return 0;
           if (!reg) return whole[k];
           const i = k - reg.from;
-          if (i < 0 || i >= reg.stems.vocals[c].length) return 0;
+          if (i < 0 || i >= reg.to - reg.from) return 0;
           return l.part === 'music' ? whole[k] - reg.stems.vocals[c][i] : reg.stems[l.part][c][i];
         };
         for (let i = 0; i < len; i++) {
@@ -269,14 +269,16 @@
   }
   async function tapeOf({ bytes, layers, rate, sampleRate }) {
     const buf = await new OfflineAudioContext({ numberOfChannels: 2, length: 1, sampleRate: SR }).decodeAudioData(bytes);
-    const song = [0, 1].map((c) => { const x = new Float32Array(buf.length); buf.copyFromChannel(x, Math.min(c, buf.numberOfChannels - 1)); return x; });
+    const song = [0, 1].map((c) => buf.getChannelData(Math.min(c, buf.numberOfChannels - 1)));   // (the decoded sound itself: only read)
     const parts = [], rs = regions(layers, rate, buf.length);
+    // only the parts the layers play: each one costs the worker time and memory of its own
+    const need = [...new Set(layers.filter((l) => l.part !== 'all' && l.part !== 'hits').map((l) => (l.part === 'music' ? 'vocals' : l.part)))];
     if (rs.length) {
       try {
         await ensureWorker();
         for (const [from, to] of rs) {
           const ch = song.map((x) => x.slice(from, to));
-          parts.push({ from, to, stems: (await ask({ type: 'split', ch }, ch.map((x) => x.buffer))).stems });
+          parts.push({ from, to, stems: (await ask({ type: 'split', ch, need }, ch.map((x) => x.buffer))).stems });
         }
       } catch (e) { endWorker(); throw e; }   // (a lost graphics card: the next job starts afresh)
       idle = setTimeout(() => endWorker(), IDLE_MS);

@@ -1353,7 +1353,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           status: res.status,
           statusText: res.statusText,
           headers: [...res.headers.entries()],
-          body: toB64(buf), // vivi+ (audit 2026-11-26)
+          body: viviB64(buf), // vivi+ (audit 2026-11-26): fx-headers.js
         });
       } catch (e) {
         sendResponse({ ok: false, error: String((e && e.message) || e) });

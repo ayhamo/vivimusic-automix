@@ -26,6 +26,7 @@ const win = {
 };
 const deliver = (data) => listeners.forEach((f) => f({ source: win, data }));
 let store = { addonsEnabled: false };
+let probeAnswer = { probe: new ArrayBuffer(1) }, probes = 0, findFails = 0;
 let fetchAnswer = { none: 'ticket expired' };
 const chrome = {
   storage: {
@@ -35,8 +36,16 @@ const chrome = {
   runtime: {
     lastError: null,
     sendMessage(msg, cb) {
+      if (msg.type === 'VIVI_ADDONS_PROBE') { probes++; setTimeout(() => cb(probeAnswer), 1); return; }
       sent.push(msg);
       setTimeout(() => {
+        if (msg.type === 'VIVI_ADDONS_FIND' && findFails > 0) {   // (the background stopped before it answered)
+          findFails--;
+          chrome.runtime.lastError = { message: 'Could not establish connection.' };
+          cb(undefined);
+          chrome.runtime.lastError = null;
+          return;
+        }
         if (msg.type === 'VIVI_ADDONS_FIND') cb(msg.song.title === 'Vaina Loca' || msg.song.title === 'Poker Face' ? { ticket: 't-' + msg.song.title, candidates: [{ addon: 'nullbeat.example', rows: 1 }], tried: [] } : { none: 'no addon has it', tried: [] });
         else if (msg.type === 'VIVI_ADDONS_REFRESH') cb({ ok: true, cleared: 2, files: 1 });
         else if (msg.type === 'VIVI_ADDONS_UPGRADE') cb({ addon: { name: 'Better', host: 'better.example' }, row: { id: 'better-1' }, stream: { codec: 'flac', sampleRate: 96000, bitDepth: 24 }, tried: [] });
@@ -47,7 +56,7 @@ const chrome = {
     },
   },
 };
-const ctx = vm.createContext({ window: win, chrome, console: { info: () => {} }, setTimeout: (f, ms) => setTimeout(f, Math.min(ms, 2)), Promise });   // fast timers: the details retries take ms, not s
+const ctx = vm.createContext({ window: win, chrome, console: { info: () => {} }, setTimeout: (f, ms) => setTimeout(f, Math.min(ms, 2)), Promise, ArrayBuffer });   // fast timers: the details retries take ms, not s
 vm.runInContext(fs.readFileSync(new URL('../src/addons/page-addons.js', import.meta.url), 'utf8'), ctx);
 const P = win.__viviAddonsPage;
 const state = (id, next, dur = 237) => deliver({ ch: 'vivi-xfade', dir: 'out', type: 'state', id, next, dur });
@@ -174,6 +183,39 @@ check('turned off: off, forgotten', P.statusOf('s1').state, 'off');
 check('read-ahead: 26 s before the mix-out: not yet; 25 s: now; past it: still', [P.openDue(174, 200), P.openDue(175, 200), P.openDue(199, 200)], [false, true, true]);
 check('read-ahead: a song shorter than 25 s: from its start', P.openDue(0, 20), true);
 check('read-ahead: no transition known: never', [P.openDue(100, NaN), P.openDue(100, 0), P.openDue(NaN, 200)], [false, false, false]);
+
+// a search whose message itself failed is sent once more; with no answer again it is 'none' like before
+{
+  const on = () => { storageListeners.forEach((f) => f({ addonsEnabled: { newValue: false } }, 'local')); storageListeners.forEach((f) => f({ addonsEnabled: { newValue: true } }, 'local')); };
+  on();
+  let n = sent.length;
+  findFails = 1;
+  const once = await P.lookAhead('s2');
+  check('FIND: the background stopped meanwhile: asked once more', [once.state, types().slice(n)], ['found', ['VIVI_ADDONS_FIND:Vaina Loca', 'VIVI_ADDONS_FIND:Vaina Loca']]);
+  on();
+  n = sent.length;
+  findFails = 9;
+  const twice = await P.lookAhead('s2');
+  findFails = 0;
+  check('FIND: failed twice: none, no third message', [twice.state, sent.length - n], ['none', 2]);
+}
+// a browser whose messages can't carry a file
+{
+  check('the file check: asked once while it is answered', probes, 1);
+  const load = async (answer) => {
+    probeAnswer = answer; store = { addonsEnabled: true }; listeners.length = 0; storageListeners.length = 0;
+    vm.runInContext(fs.readFileSync(new URL('../src/addons/page-addons.js', import.meta.url), 'utf8'), ctx);
+    const n = sent.length, Q = win.__viviAddonsPage;
+    state('s1', 's2');
+    for (let i = 0; i < 6; i++) await tick();
+    storageListeners.forEach((f) => f({ addonsEnabled: { newValue: true } }, 'local'));
+    state('s2', 's1');
+    for (let i = 0; i < 6; i++) await tick();
+    return [Q.isOn(), Q.statusOf('s1').state, types().slice(n).filter((t) => /FIND|OPEN/.test(t)).length];
+  };
+  check('a file that arrives as {}: addons stay off, nothing is searched or opened', await load({ probe: {} }), [false, 'off', 0]);
+  check('no answer to the file check: addons go on', await load(undefined), [true, 'ready', 4]);
+}
 
 console.log(failed ? `${failed} failed` : 'all passed');
 process.exit(failed ? 1 : 0);

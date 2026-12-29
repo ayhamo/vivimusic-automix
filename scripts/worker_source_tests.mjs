@@ -79,8 +79,27 @@ async function singing() {
   const cut = Math.max(...mid(M.to16k(tone(9000, 44100, 44100))).map(Math.abs));
   return { kept, cut, nan };
 }
+// a beat model that loads and then fails: the song says so, and the next song loads the model again
+async function failing() {
+  const { InferenceSession } = await import('shipped:libs'), out = [], names = { inputNames: ['x'], outputNames: ['beat', 'down'] };
+  let made = 0;
+  InferenceSession.create = async () => (++made === 1 ? { ...names, run: async () => { throw new Error('no memory'); } }
+    : { ...names, run: async ({ x }) => { const none = { data: new Float32Array(x.dims[1]).fill(-9) }; return { beat: none, down: none }; } });
+  globalThis.postMessage = (m) => out.push(m);
+  console.warn = () => {};
+  await import(SRC + 'analysis.worker.ts');
+  const ask = async (fileKey, more) => {
+    const [left, , mono22] = song(12, 120);
+    self.onmessage({ data: { fileKey, samples: left, sampleRate: SR, beatWindows: [{ offsetSec: 0, pcm: mono22 }], ...more } });
+    while (!out.some((m) => m.fileKey === fileKey)) await new Promise((r) => setTimeout(r, 20));
+    return out.find((m) => m.fileKey === fileKey).result;
+  };
+  const a = await ask('a'), b = await ask('b', { haveKey: true });
+  return a?.noBeatModel === true && a.keyName && b && !('noBeatModel' in b) && made === 2 && b.keyName === null && b.camelot === null && b.bpm === a.bpm;
+}
 if (side === 'singing') {
-  process.send(await singing(), () => process.exit(0));
+  const sung = await singing();
+  process.send({ ...sung, failed: await failing() }, () => process.exit(0));
 } else if (side) {
   const out = {};
   for (const k in SONGS) out[k] = await analyse(k, ...song(...SONGS[k]), side === 'source' ? SRC + 'analysis.worker.ts' : undefined);
@@ -95,6 +114,8 @@ if (side === 'singing') {
   const near = sung.kept < 1e-3 && sung.cut < 1e-3 && sung.nan;
   if (!near) bad++;
   console.log(`${near ? 'ok  ' : 'FAIL'} the singing model: not a number is not sung, resampler ${sung.kept.toExponential(1)} / ${sung.cut.toExponential(1)}`);
+  if (!sung.failed) bad++;
+  console.log(`${sung.failed ? 'ok  ' : 'FAIL'} a beat model that fails while it runs: the song is marked, the next one loads it again; a key the host has is not looked for`);
   for (const k in SONGS) {
     const x = shipped[k], a = JSON.stringify(x), b = JSON.stringify(source[k]);
     // the models and essentia must really have answered, or two empty results would pass

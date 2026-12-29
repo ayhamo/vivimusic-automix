@@ -6,7 +6,8 @@
  *   - the next song: FIND only, the look-ahead. Its OPEN (a /stream call, which
  *     TorBox-backed addons limit to a few a minute) waits until it is needed:
  *     openFor(id) from the mix or the deck.
- * Nothing happens while addons are off. The background keeps the links and
+ * Nothing happens while addons are off, or in a browser that can't pass a file from
+ * the background to the page (Chrome, Edge: an ArrayBuffer arrives empty). The background keeps the links and
  * file URLs; this script holds tickets and what the page may show.
  *
  *   window.__viviAddonsPage = { statusOf(id), openFor(id), lookAhead(id), fetchFor(id), note(id, patch), keepCopy(id, why), isOn(), slackSec(), openDue(posSec, transitionSec), upgradeFor(id), upgradeQuality(id), badgeFor(id) }
@@ -17,6 +18,7 @@
   const CHANNEL = 'vivi-xfade';
   const log = (...a) => console.info('[vivi addons]', ...a);
   let enabled = false;
+  let noFiles = false;       // this browser's messages carry no ArrayBuffer: addons stay off
   const songs = new Map();   // id -> { state, meta, ticket, find (promise), open (promise), ... }
   const SONGS_MAX = 40;
 
@@ -24,20 +26,32 @@
   let slack = 5;
   const slackOf = (v) => { const n = Number(v); return Number.isFinite(n) ? Math.max(0, Math.min(10, n)) : 5; };
   try {
-    chrome.storage.local.get({ addonsEnabled: false, addonsSlackSec: 5 }, (s) => { enabled = s.addonsEnabled === true; slack = slackOf(s.addonsSlackSec); });
+    chrome.storage.local.get({ addonsEnabled: false, addonsSlackSec: 5 }, (s) => { enabled = s.addonsEnabled === true && !noFiles; slack = slackOf(s.addonsSlackSec); });
     chrome.storage.onChanged.addListener((ch, area) => {
       if (area === 'local' && ch.addonsSlackSec) slack = slackOf(ch.addonsSlackSec.newValue);
       if (area !== 'local' || !ch.addonsEnabled) return;
-      enabled = ch.addonsEnabled.newValue === true;
+      enabled = ch.addonsEnabled.newValue === true && !noFiles;
       if (!enabled) { songs.clear(); curId = nextId = ''; }   // turned on again: the playing song is asked for again
     });
   } catch { /* no extension context */ }
 
+  // (unsent: the message itself failed, no addon was asked)
   const ask = (msg) => new Promise((resolve) => {
     try {
-      chrome.runtime.sendMessage(msg, (r) => resolve(chrome.runtime.lastError ? { none: chrome.runtime.lastError.message } : r || { none: 'no answer' }));
-    } catch (e) { resolve({ none: String(e?.message || e) }); }
+      chrome.runtime.sendMessage(msg, (r) => resolve(chrome.runtime.lastError ? { none: chrome.runtime.lastError.message, unsent: true } : r || { none: 'no answer', unsent: true }));
+    } catch (e) { resolve({ none: String(e?.message || e), unsent: true }); }
   });
+  // asked once, before the first search: does an ArrayBuffer get through? Without an answer nothing is known,
+  // so addons go on and the next song asks again
+  let probe = null;
+  const filesPass = () => (probe ??= ask({ type: 'VIVI_ADDONS_PROBE' }).then((r) => {
+    if (!('probe' in r)) { probe = null; return true; }
+    if (r.probe instanceof ArrayBuffer) return true;
+    noFiles = true; enabled = false;
+    songs.clear();
+    log('addons need Firefox: this browser can\'t pass a file to the page');
+    return false;
+  }));
 
   // the queue's details for a song (crossfade-page.js answers 'meta')
   const metaWaits = new Map();
@@ -79,6 +93,7 @@
     if (s.find && !(s.state === 'none' && Date.now() - s.findAt > RESEARCH_MS)) return s.find;
     s.findAt = Date.now();
     s.find = (async () => {
+      if (!(await filesPass())) return null;
       // right after a page load the queue may not have the song's details yet: ask again for a while
       let m = await metaOf(id);
       for (let i = 0; i < 6 && !m?.song && enabled; i++) {
@@ -88,7 +103,8 @@
       if (!m?.song) { Object.assign(s, { state: 'none', why: 'no song details' }); return s; }
       s.meta = m;
       const song = { videoId: id, title: m.song, artist: m.artist, album: m.album || null, durationSec: m.duration || fallbackSec || null };
-      const r = await ask({ type: 'VIVI_ADDONS_FIND', song });
+      let r = await ask({ type: 'VIVI_ADDONS_FIND', song });
+      if (r.unsent && enabled) r = await ask({ type: 'VIVI_ADDONS_FIND', song });   // (the background stopped or restarted meanwhile: once more)
       if (r.ticket) Object.assign(s, { state: 'found', ticket: r.ticket, candidates: r.candidates, tried: r.tried });
       else Object.assign(s, { state: 'none', why: r.none, tried: r.tried });
       show();

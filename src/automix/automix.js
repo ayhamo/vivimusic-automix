@@ -60,22 +60,15 @@
   const setStatus = (status, extra = {}) => Object.assign(live, { status, updatedAt: Date.now() }, extra);
 
   // ───────── analysis host frame ─────────
-  let frame = null, frameReady = null, frameDead = false;
+  let frame = null, frameReady = null;
   const pending = new Map();
   let seq = 0;
 
   window.addEventListener('message', (e) => {
     if (e.origin !== HOST_ORIGIN || !e.data || e.data.ch !== 'vivi-automix') return;
+    if (e.source !== frame?.contentWindow) return;   // (a removed host's last messages)
     const d = e.data;
     if (d.type === 'ready') { frameReady?.resolve(); return; }
-    if (d.type === 'fatal') {
-      log('analysis host failed:', d.message);
-      frameDead = true;
-      frameReady?.reject(new Error(d.message));
-      for (const p of pending.values()) p.reject(new Error(d.message));
-      pending.clear();
-      return;
-    }
     if (d.type === 'progress') { const id = String(d.fileKey || '').split(':')[0]; if (status.get(id) === 'analyzing') stageOf(id, d.stage); return; }
     const p = pending.get(d.fileKey);
     if (!p) return;
@@ -83,12 +76,12 @@
     // (copied once into this script's own world: in Firefox a message's data stays the page's, read
     // through a wrapper that costs microseconds a property, and the planner reads the curves every
     // tick; one carve of the vocal mask took 240 ms of the main thread at a song's start, a crackle)
-    if (d.type === 'result') { let r = d.result; try { r = structuredClone(r); } catch { /* as it came */ } p.resolve(r); }
+    // (a split tape as it came: its sound only goes to copyToChannel, which reads it without the wrapper)
+    if (d.type === 'result') { let r = d.result; if (!p.raw) try { r = structuredClone(r); } catch { /* as it came */ } p.resolve(r); }
     else p.reject(new Error(d.message || 'analysis failed'));
   });
 
   function ensureFrame() {
-    if (frameDead) return Promise.reject(new Error('analysis host unavailable'));
     if (frame && frame.isConnected) return frameReady.promise;
     const ready = frameReady = { done: false };
     ready.promise = new Promise((resolve, reject) => {
@@ -251,12 +244,14 @@
     running = false;
   }
 
-  const askHostWhenReady = async (msg) => { await ensureFrame(); return askHost(msg, [], 15000); };
-  // A message to the analysis frame, answered by fileKey.
-  function askHost(msg, transfer = [], timeoutMs = 180000) {
+  const askHostWhenReady = (msg) => askHost(msg, [], 15000);
+  // A message to the analysis frame, answered by fileKey. (The frame is waited for each time: it may
+  // have been built again since the last message, and one still loading would lose this one.)
+  async function askHost(msg, transfer = [], timeoutMs = 180000) {
+    await ensureFrame();
     const fileKey = msg.id + ':' + (++seq);
     return new Promise((resolve, reject) => {
-      pending.set(fileKey, { resolve, reject });
+      pending.set(fileKey, { resolve, reject, raw: msg.type === 'split' });
       setTimeout(() => { if (pending.delete(fileKey)) reject(new Error('analysis timed out')); }, timeoutMs);
       frame.contentWindow.postMessage({ ch: 'vivi-automix', ...msg, fileKey }, HOST_ORIGIN, transfer);
     });
@@ -1687,12 +1682,14 @@
     };
   }
   // Both keys trusted and 2 or more steps apart on the circle of fifths (a minor key counts as its relative major)
-  function keysApart(a, b) {
+  const keysApart = (a, b) => keySteps(a, b) >= 2;
+  // The steps, 0 to 6; null: a key missing or not trusted
+  function keySteps(a, b) {
     const ka = parsedKey(a.keyName), kb = parsedKey(b.keyName);
-    if (!ka || !kb || harmonicEvidence(a, b).confidence < TRUSTED_KEY) return false;
+    if (!ka || !kb || harmonicEvidence(a, b).confidence < TRUSTED_KEY) return null;
     const fifths = (k) => (k.root + (k.mode === 'minor' ? 3 : 0)) * 7;
     const d = (((fifths(ka) - fifths(kb)) % 12) + 12) % 12;
-    return Math.min(d, 12 - d) >= 2;
+    return Math.min(d, 12 - d);
   }
   // Where two songs meet (localHarmony.js): each side's pitch profile over at
   // least 24 s (a key, not the passing chord), correlated; a side without a
@@ -2175,30 +2172,22 @@
   // for a music video: its audio rarely runs on the song's lyric times.
   const sungCache = new Map();   // id -> { spans: array | null | 'pending', at, tries }
   const SUNG_RETRY_MS = 60000;   // no lyrics found: asked once more after this long (a slow lookup), then never
+  let askLyrics = true;          // false in a trial plan (freshPlan): only lyrics already known are read
   function lyricSpans(a) {
     if (!a || a.stub || a.musicVideo || !a.fileKey) return null;
     const id = a.fileKey;
     const known = sungCache.get(id);
+    if (!askLyrics) return Array.isArray(known?.spans) ? carveSung(known.spans, a) : null;
     if (!known || (known.spans === null && known.tries < 2 && Date.now() - known.at > SUNG_RETRY_MS)) {
       const me = { spans: 'pending', at: Date.now(), tries: (known?.tries ?? 0) + 1 };
       sungCache.set(id, me);
-      const got = (s) => { me.spans = s ?? null; me.at = Date.now(); planRev++; };
-      sharedSungSpans(id).then(got, () => got(null));
+      // (no lyrics, or an entry since dropped, changes no plan)
+      const got = (s) => { me.spans = s ?? null; me.at = Date.now(); if (Array.isArray(s) && sungCache.get(id) === me) planRev++; };
+      sungSpans(id).then(got, () => got(null));
       while (sungCache.size > 24) sungCache.delete(sungCache.keys().next().value);
     }
     const s = sungCache.get(id).spans;
     return Array.isArray(s) ? carveSung(s, a) : null;
-  }
-  // One lyrics lookup per song at a time: the loop mix's lookup and this one,
-  // made at the same moment, share a single answer.
-  const sungInflight = new Map();
-  function sharedSungSpans(id) {
-    let p = sungInflight.get(id);
-    if (!p) {
-      p = sungSpans(id).finally(() => sungInflight.delete(id));
-      sungInflight.set(id, p);
-    }
-    return p;
   }
 
   // Sung or not at song second t: 1/0 from lyric lines when the song has
@@ -2245,6 +2234,8 @@
     if (!b.none && b.mixOut >= earliest) return handoff(cur, next, earliest, why);
     const lo = Math.max(earliest, pos), avoid = avoidedMove();
     const fWhy = `${why}: a filter mix (no beat match)`;
+    const s = segue(cur, next, fromGrid, earliest, why);
+    if (s) return s;
     const f = filterMix(cur, next, fromGrid, toGrid, filterBars(), pos, earliest, fWhy, lo);
     if (f.style === 'filter' && f.clash <= V2_CLASH_MAX && avoid !== 'filter') return f;
     const search = f.style === 'filter' && avoid !== 'filter' && !pinnedBars;
@@ -2305,12 +2296,14 @@
       if (c - beat < lo - 1e-6 || c < cur.durationSec / 2 || c + D > cur.durationSec - 0.3 || c > end) continue;
       if ((voiceRisk(cur, c - beat, c, sung) ?? 0) >= SWAP_CLEAR) continue;   // the beat that repeats is sung
       const mixIn = toGrid && toGrid.downbeatSec <= ECHO_FIRST_BEAT_MAX_SEC ? toGrid.downbeatSec : 0;
+      const inTime = mixIn > 0 || toGrid?.downbeatSec === 0
+        ? echoOnNext(beat, toGrid).find((e) => c - e.fromSec >= lo - 1e-6 && !((voiceRisk(cur, c - e.fromSec, c - e.fromSec + beat, sung) ?? 0) >= SWAP_CLEAR)) : null;
       return {
         style: 'blend', shape: 'echo', fallback: false,
         reason: `${reason}${k ? ` (${Math.abs(k)} bar${Math.abs(k) === 1 ? '' : 's'} ${k > 0 ? 'earlier' : 'later'}, off a sung beat)` : ''}`,
         v2: true, clash: 0, vocalsBy: null, keyClash: null,
         ...(a ? { anchor: { kind: a.kind, sec: a.sec, score: a.score } } : {}),
-        echo: { beats, delaySec: beat, feedback: ECHO_FEEDBACK, cutSec: ECHO_CUT_SEC },
+        echo: { beats, delaySec: beat, feedback: ECHO_FEEDBACK, cutSec: ECHO_CUT_SEC, ...(inTime ? { ...inTime, beats: D / inTime.delaySec } : {}) },
         glide: null, subBassContrast: null, swapAt: null, swapMoved: null, harmonic: null, trim: null,
         mixOutTrackTime: c, durationSec: D, mixInTrackTime: mixIn, rate: 1,
         outRate: 1, rampBeats: 0, rampSongSec: 0, beatSec: beat,
@@ -2318,6 +2311,19 @@
       };
     }
     return null;
+  }
+  // The echo in the next song's beat (it plays at its own speed from the catch on): the repeats (`delaySec`) that beat
+  // apart, or half or double it, whichever is nearest the playing song's. The first one lands on the catch, and what
+  // is fed starts on a beat of the playing song: `fromSec` before the catch, whole beats, held back `preSec`; no longer
+  // than a beat or a repeat (`feedSec`). Repeats longer than a beat need the beat before the last too; where that one
+  // is sung, half of them (second in the list) take the last beat alone.
+  function echoOnNext(beat, toGrid) {
+    if (!(toGrid?.beatSec > 0)) return [];
+    const far = (x) => Math.abs(Math.log(x / beat)), near = [0.5, 1, 2].map((k) => k * toGrid.beatSec).sort((a, b) => far(a) - far(b))[0];
+    return (near > beat + 1e-6 ? [near, near / 2] : [near]).map((delaySec) => {
+      const fromSec = Math.ceil(delaySec / beat - 1e-6) * beat;
+      return { delaySec, fromSec, preSec: Math.max(0, fromSec - delaySec), feedSec: Math.min(beat, delaySec) };
+    });
   }
   // The adlib outro: from `time` to the music's end the voice
   // never pauses 2 s for a line to finish, while the beat is gone over the last 4 s (beat presence
@@ -2354,10 +2360,12 @@
     while (recentMoves.length > RECENT_MOVES) recentMoves.shift();
     while (recentTools.length > RECENT_MOVES) recentTools.shift();
   }
-  // a plan as if no mix was heard yet (Best Mix: what was played last says nothing about a pair further on)
+  // a plan as if no mix was heard yet (Best Mix: what was played last says nothing about a pair further on);
+  // it asks for no lyrics: a block's lookups would push the playing pair's out of sungCache
   function freshPlan(args) {
     const moves = recentMoves.splice(0), tools = recentTools.splice(0);
-    try { return plan(args); } finally { recentMoves.push(...moves); recentTools.push(...tools); }
+    askLyrics = false;
+    try { return plan(args); } finally { askLyrics = true; recentMoves.push(...moves); recentTools.push(...tools); }
   }
   function avoidedMove() {
     const n = recentMoves.length, m = recentMoves[n - 1];
@@ -2369,6 +2377,57 @@
     return n >= 2 && recentTools[n - 1].includes(t) && recentTools[n - 2].includes(t);
   }
   const heardLast = (t) => !!recentTools[recentTools.length - 1]?.includes(t);
+  // A change as radio does it: the playing song runs to its ending, and once it has dropped SEGUE_DROP_LU under
+  // its own loudness for good (SEGUE_TAIL_LU where a tail longer than SEGUE_TAIL_SEC follows) and its last line is
+  // sung, the next song starts at full level from its first sound; what is left of the playing one fades under it.
+  // null where it can't: no loudness curves, a length picked, too late, or over SEGUE_SLOW_SEC of quiet around the
+  // change (it would leave a hole).
+  const SEGUE_DROP_LU = 8, SEGUE_TAIL_LU = 20, SEGUE_TAIL_SEC = 15, SEGUE_FADE_SEC = [0.6, 3], SEGUE_SLOW_SEC = 2;
+  const SEGUE_SOUND_LU = 35, SEGUE_OVER_SEC = 2, SEGUE_LEAD_SEC = 0.03, SEGUE_LINE_SEC = 4;
+  function segue(cur, next, grid, earliest, reason) {
+    if (pinnedBars || !hasCurves(cur) || !hasCurves(next)) return null;
+    const la = wholeLoudness(cur), lb = wholeLoudness(next);
+    if (la == null || lb == null) return null;
+    const at = (a, t, len = 0.4) => { const m = ampMean(a, t, t + len); return m > 0 ? 20 * Math.log10(m) - 0.691 : -99; };
+    const end = Math.min(musicEnd(cur).durationSec, cur.durationSec - 0.3);
+    // (over two seconds: a last hit alone after the music has dropped doesn't count, nor a loud blip before a quiet start)
+    const last = (drop) => { let t = end; while (t > end / 2 && (at(cur, t - 0.4) < la - drop - 4 || at(cur, t - SEGUE_OVER_SEC, SEGUE_OVER_SEC) < la - drop)) t -= 0.1; return t; };
+    const audible = last(SEGUE_SOUND_LU);
+    let out = last(SEGUE_DROP_LU);
+    if (audible - out > SEGUE_TAIL_SEC) out = last(SEGUE_TAIL_LU);
+    // the last line is sung to its end
+    const sung = lyricSpans(cur), until = Math.min(audible, out + SEGUE_LINE_SEC);
+    while (out < until && (voiceRisk(cur, out, out + 0.4, sung) ?? 0) >= SWAP_SINGING) out += 0.1;
+    if (out < earliest) return null;
+    let from = 0;
+    while (from < 20 && at(next, from) < lb - SEGUE_SOUND_LU) from += 0.1;
+    // (`at` looks 0.4 s ahead: on to the 0.1 s its first sound is in, which is what has to land on the beat)
+    const head = next.loudnessCurve;
+    let first = from;
+    while (first < from + 0.4 && (head.values[Math.round((first - head.start) / head.step)] ?? 0) < lb - SEGUE_SOUND_LU) first += 0.1;
+    const inAt = Math.max(0, first - SEGUE_LEAD_SEC);
+    let full = from;
+    while (full < from + 60 && at(next, full, SEGUE_OVER_SEC) < lb - SEGUE_DROP_LU) full += 0.1;
+    if (full - from > SEGUE_SLOW_SEC) return null;
+    // the quiet around the change, this song's before it and the next one's after it
+    let quietA = 0, quietB = 0;
+    while (quietA < 60 && at(cur, out - quietA - 0.4) < la - SEGUE_DROP_LU) quietA += 0.1;
+    while (quietB < 60 && at(next, from + quietB) < lb - SEGUE_DROP_LU) quietB += 0.1;
+    if (quietA + quietB > SEGUE_SLOW_SEC) return null;
+    // the next song's first sound on this song's next beat, counted on past its ending, where the quiet allows it
+    if (grid?.beatSec > 0) {
+      const beats = (out + first - inAt - grid.downbeatSec) / grid.beatSec, wait = (Math.ceil(beats - 0.05) - beats) * grid.beatSec;
+      if (quietA + wait + quietB <= SEGUE_SLOW_SEC && out + wait <= cur.durationSec - 0.1 - SEGUE_FADE_SEC[0]) out += wait;
+    }
+    const D = clamp(audible - out, ...SEGUE_FADE_SEC), mixOut = Math.min(out, cur.durationSec - 0.1 - D);
+    if (mixOut < earliest) return null;
+    return {
+      style: 'crossfade', fallback: false, handoff: true, segue: true,
+      reason: `${reason}, so the next song starts as this one's ending fades`,
+      mixOutTrackTime: mixOut, durationSec: D, mixInTrackTime: inAt, rate: 1,
+      bars: 0, swapDb: 0, barSec: 0, bpm: null, inBpm: null,
+    };
+  }
   function handoff(cur, next, earliest, reason) {
     // first rung: the two songs' beatless edges, at any tempo
     // a length picked: the bridge or hand-over runs it, ending where it would have ended
@@ -2562,12 +2621,13 @@
     let gIn, gOut, inHp, outHp, outLp;
     if (m.shape === 'echo') {
       // echo out: the playing song's dry sound cut on the catch (10 ms), the next song in at full
-      // level with it; the echo (crossfade.js, the outgoing deck's delay line) rings on over it
+      // level with it; the echo (crossfade.js, the outgoing deck's delay line) rings on over it,
+      // without its bass: the next song's is in
       const e = Math.min((m.echo?.cutSec ?? ECHO_CUT_SEC) / D, 0.05);
       gIn = (p) => clamp(p / e, 0, 1);
       gOut = (p) => 1 - clamp(p / e, 0, 1);
       outLp = () => 20000;
-      outHp = () => 20;
+      outHp = (p) => (p < e ? 20 : 200);
       inHp = () => 20;
     } else if (m.shape === 'dropin') {
       const e = Math.min(0.02 / D, 0.05);
@@ -2602,6 +2662,9 @@
   // sampled shape → points over 0..D (about 8 a second, at least 65)
   const pointsOf = (arr, D) => Array.from(arr, (v, i) => [(D * i) / (arr.length - 1), v]);
   const curveSamples = (D) => Math.max(65, Math.ceil(D * 8) + 1);
+  // The faders of a change without a beat match: equal power, or (a change as radio does it, `segue`) the next song
+  // at full level from its start. 257 samples: over its longest fade, 3 s, the first step is 12 ms.
+  const fadeGains = (m, D) => [m.segue ? Float32Array.from({ length: 257 }, (_, i) => Math.min(1, (i / 256) * D / 0.01)) : equalPower(65, true), equalPower(65, false)];
   const equalPower = (n, rising) => Float32Array.from({ length: n }, (_, i) => (rising ? Math.sin : Math.cos)((i / (n - 1)) * Math.PI / 2));
 
   // A blend, filter mix or crossfade plan's curves.
@@ -2617,7 +2680,7 @@
       out.lowpassHz = pointsOf(s.outLp, D); out.highpassHz = pointsOf(s.outHp, D);
       inn.highpassHz = pointsOf(s.inHp, D);
     } else {
-      const [gIn, gOut] = trimmed(m, equalPower(65, true), equalPower(65, false));
+      const [gIn, gOut] = trimmed(m, ...fadeGains(m, D));
       out.gain = pointsOf(gOut, D); inn.gain = pointsOf(gIn, D);
       if (style !== 'crossfade') {
         // the bass swaps within one bar at the midpoint
@@ -2927,7 +2990,9 @@
     const aRisk = (f0, f1) => voiceRisk(cur, o + f0 * outSpan, o + f1 * outSpan, sung.out);
     const bRisk = (f0, f1) => voiceRisk(next, i + f0 * inSpan, i + f1 * inSpan, sung.in);
     const unsung = (r) => r != null && r < TOOL_UNSUNG;
-    const h = p.harmonic, keys = !!h && h.confidence >= TRUSTED_KEY && h.score >= TOOL_KEYS;
+    // rule 2: the key table marks some pairs down that are a step or less apart (C minor, Ab major); the steps let them in
+    const h = p.harmonic, steps = keySteps(cur, next);
+    const keys = !!h && h.confidence >= TRUSTED_KEY && (h.score >= TOOL_KEYS || (steps != null && steps <= 1));
     const clash = p.clash || 0, midSwap = !p.swapMoved;
     const x2 = (v) => v.toFixed(2);
     // rule 3: the lane moves that fit, in their order
@@ -3049,11 +3114,17 @@
     delaySend: { lane: 'fx', name: 'delay', lo: 0, hi: 1, hz: false },
   };
   const deckCurve = (drawing, side, key) => { const c = DRAW_CURVES[key], d = drawing?.[side]; return c.name ? d?.[c.name] : d; };
+  // the last glide worked out: a drawing asks for the same one at each of its points
+  let lastGlide = null;
+  function glideFor({ q, beats, beatOutSec }) {
+    if (lastGlide?.q !== q || lastGlide.beats !== beats || lastGlide.beatOutSec !== beatOutSec) lastGlide = { q, beats, beatOutSec, G: glideSteps(q, beats, beatOutSec) };
+    return lastGlide.G;
+  }
   // rule 4: x (beats of A, or seconds) -> seconds of the mix. glide: the plan's { q, beats, beatOutSec }.
   function drawSec(x, unit, beatSec, glide) {
     if (unit === 'sec') return x;
     if (glide?.q && glide.beats > 0) {
-      const G = glideSteps(glide.q, glide.beats, glide.beatOutSec), B = G.dur.length;
+      const G = glideFor(glide), B = G.dur.length;
       const k = Math.min(B - 1, Math.max(0, Math.floor(x)));
       return G.at[k] + (x - k) * G.dur[k];
     }
@@ -3063,7 +3134,7 @@
   function drawX(t, unit, beatSec, glide) {
     if (unit === 'sec') return t;
     if (glide?.q && glide.beats > 0) {
-      const G = glideSteps(glide.q, glide.beats, glide.beatOutSec), B = G.dur.length;
+      const G = glideFor(glide), B = G.dur.length;
       let k = 0;
       while (k < B - 1 && G.at[k + 1] <= t) k++;
       return k + (t - G.at[k]) / G.dur[k];
@@ -3498,7 +3569,17 @@
   // Where [id] is sung, from its synced
   // lyrics (the lyrics panel's lookup and cache); null when it has none, or
   // they don't come in time: the loop mix then goes by the vocal mask.
-  async function lyricLines(id) {
+  // One lookup per song at a time: the loop mix's and the planner's, made at the same moment, share its answer.
+  const linesInflight = new Map();
+  function lyricLines(id) {
+    let p = linesInflight.get(id);
+    if (!p) {
+      p = findLines(id).finally(() => linesInflight.delete(id));
+      linesInflight.set(id, p);
+    }
+    return p;
+  }
+  async function findLines(id) {
     try {
       const L = window.__viviLyrics;
       if (!L?.fetchBestLyrics) return null;
@@ -3560,13 +3641,22 @@
     return spans.length ? spans : null;
   }
 
+  // (each stretch copied into an array of our own first: in Firefox the song's own samples are the page's,
+  // and reading them one by one through the wrapper held the page for most of a second)
+  let rmsCopy = new Float32Array(0);
   function rms(buffer, from, to) {
-    const data = buffer.getChannelData(0);
     const a = Math.max(0, Math.floor(from * buffer.sampleRate));
-    const b = Math.min(data.length, Math.floor(to * buffer.sampleRate));
+    const b = Math.min(buffer.length, Math.floor(to * buffer.sampleRate));
+    if (!(b > a)) return 0;
+    let data;
+    if (typeof buffer.copyFromChannel === 'function') {
+      if (rmsCopy.length < b - a) rmsCopy = new Float32Array(b - a);
+      data = rmsCopy.subarray(0, b - a);
+      buffer.copyFromChannel(data, 0, a);
+    } else data = buffer.getChannelData(0).subarray(a, b);
     let ss = 0, n = 0;
-    for (let i = a; i < b; i += 16) { ss += data[i] * data[i]; n++; }
-    return n ? Math.sqrt(ss / n) : 0;
+    for (let i = 0; i < data.length; i += 16) { ss += data[i] * data[i]; n++; }
+    return Math.sqrt(ss / n);
   }
 
   /**
@@ -3634,7 +3724,7 @@
     gridOk: (a) => !!gridOf(a) && a.gridConfidence >= MIN_GRID_CONFIDENCE,
     audioBytes,
     planLoopMix, loopVeto,
-    sungSpans: sharedSungSpans,
+    sungSpans,
     lyricLines,
     sungSpansFromLines,
     carveSung,
@@ -3648,7 +3738,7 @@
     loopSchedule,
     djShape,
     glideSteps,
-    trimmed,
+    trimmed, fadeGains,
     dropInTrim,
     DROP_IN_OUT_DB,
     kickLock,
@@ -3665,9 +3755,9 @@
     setStatus,
     getLiveState: () => ({ ...live }),
     // a message to the analysis frame (split.js)
-    askFrame: async (msg, transfer = [], timeoutMs) => { await ensureFrame(); return askHost(msg, transfer, timeoutMs); },
+    askFrame: (msg, transfer = [], timeoutMs) => askHost(msg, transfer, timeoutMs),
     // the addon copy's fit and level in the analysis frame's worker (addons/fit.worker.js);
     // `transfer`: the job's arrays, handed over (gone here afterwards)
-    addonWork: async (job, transfer = []) => { await ensureFrame(); return askHost({ id: 'addon', type: 'addonWork', job, transfer }, transfer, 60000); },
+    addonWork: (job, transfer = []) => askHost({ id: 'addon', type: 'addonWork', job, transfer }, transfer, 60000),
   };
 })();

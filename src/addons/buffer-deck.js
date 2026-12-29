@@ -76,7 +76,13 @@
       const m = e.data;
       if (m.chunk) { chunks.push(m); return; }
       const w = waits.get(m.id);
-      if (w) { waits.delete(m.id); w(m); }
+      if (!w) return;
+      waits.delete(m.id);
+      // (its sound copied once into our own world: in a Firefox content script a message's arrays are the page's,
+      // and reading them sample by sample is slow)
+      let own = m;
+      try { own = structuredClone(m); } catch { /* as it came */ }
+      w(own);
     };
     // (a closed tap answers at once, empty: a deck anchoring on it must not wait forever)
     let closed = false;
@@ -109,14 +115,14 @@
     };
   }
 
-  // the file's best match for `tmpl` (YouTube's last ANCHOR_SEC) near `guess` (a file sample index):
-  // coarse on an 8x average, then sample by sample; { index, score }
-  // a buffer's mono mix (what the tap's audio is found in), through one scratch channel
-  function monoOf(buffer) {
-    const n = buffer.numberOfChannels, len = buffer.length, mono = new Float32Array(len), x = new Float32Array(len);
-    for (let c = 0; c < n; c++) { buffer.copyFromChannel(x, c); for (let i = 0; i < len; i++) mono[i] += x[i] / n; }
+  // the mono mix of `len` samples of a buffer from `from` on (what the tap's audio is found in), through one scratch channel
+  function monoSpan(buffer, from, len) {
+    const n = buffer.numberOfChannels, mono = new Float32Array(len), x = new Float32Array(len);
+    for (let c = 0; c < n; c++) { buffer.copyFromChannel(x, c, from); for (let i = 0; i < len; i++) mono[i] += x[i] / n; }
     return mono;
   }
+  // the file's best match for `tmpl` (YouTube's last ANCHOR_SEC) near `guess` (a file sample index):
+  // coarse on an 8x average, then sample by sample; { index, score }
   function locate(file, tmpl, guess, range) {
     const L = tmpl.length;
     const dec = (x, from, n) => { const out = new Float32Array(Math.floor(n / DECIM)); for (let i = 0; i < out.length; i++) { let s = 0; for (let j = 0; j < DECIM; j++) s += x[from + i * DECIM + j] || 0; out[i] = s; } return out; };
@@ -150,10 +156,8 @@
       this.maxAbsError = 0;
     }
 
-    // `mono`: the file's mono mix when the caller keeps one (made once per file, shared by its decks)
-    load(buffer, off, mono = monoOf(buffer)) {
+    load(buffer, off) {
       this.buf = buffer; this.off = off;
-      this.mono = mono;
       this.state = 'ready';
     }
 
@@ -220,13 +224,18 @@
         let g = await this.tp.grab(L + Math.round(0.05 * sr));
         // a tap only just made holds too little yet
         for (let i = 0; i < 10 && !g.closed && g.filled < L + 128; i++) { await new Promise((r) => setTimeout(r, 100)); g = await this.tp.grab(L + Math.round(0.05 * sr)); }
-        if (g.closed || g.chans[0].length < L) return { t: tRead, at: est(tRead), score: null, by: 'time' };   // the tap closed meanwhile
+        const buf = this.buf;
+        // the tap or the deck closed meanwhile
+        if (g.closed || g.chans[0].length < L || !buf || this.state !== 'following') return { t: tRead, at: est(tRead), score: null, by: 'time' };
         const guess = Math.round(est(g.end / sr) * sr) - L;
         const tmpl = new Float32Array(L), A = g.chans[0], B = g.chans[1], from = A.length - L;
         let e = 0;
         for (let i = 0; i < L; i++) { tmpl[i] = (A[from + i] + B[from + i]) / 2; e += tmpl[i] * tmpl[i]; }
         if (Math.sqrt(e / L) > 1e-5) {
-          const hit = locate(this.mono, tmpl, guess, Math.round(SEARCH_SEC * sr));
+          // (only the stretch searched is mixed to mono: a whole song held the page for 0.1 s and 46 MB)
+          const R = Math.round(SEARCH_SEC * sr), lo = Math.max(0, guess - R), len = Math.min(buf.length, guess + R + L) - lo;
+          const hit = len > L ? locate(monoSpan(buf, lo, len), tmpl, guess - lo, R) : null;
+          if (hit) hit.index += lo;
           if (hit && hit.score > 0.8) {
             const at = (hit.index + L) / sr;
             timeBias = (timeBias ?? 0) + at - est(g.end / sr);
@@ -379,9 +388,9 @@
       this.handBack(why);
       this.stop(this.state === 'empty' ? 'empty' : this.state);
       const out = this.out;
-      setTimeout(() => { this.stopVoices(); try { out.disconnect(); } catch { /* gone */ } this.buf = null; this.mono = null; }, 1500);
+      setTimeout(() => { this.stopVoices(); try { out.disconnect(); } catch { /* gone */ } this.buf = null; }, 1500);
     }
   }
 
-  window.__viviBufferDeck = { create: (ctx, destination) => new BufferDeck(ctx, destination), tap, locate, monoOf };
+  window.__viviBufferDeck = { create: (ctx, destination) => new BufferDeck(ctx, destination), tap, locate, monoSpan };
 })();

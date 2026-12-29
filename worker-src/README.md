@@ -17,7 +17,7 @@ and onnxruntime-web 1.31.1. The extension ships only the bundle.
 ## Changed from AutoMix
 
 - `fitGrid` finds the beat period on which the beat times line up best. AutoMix numbered them one by one, so a gap in the beat broke the fit.
-- The rhythm step runs twice, on the first 100 s and on the last 120 s, each with its own grid.
+- The rhythm step runs on the first 100 s, and on the last 120 s where nothing else gives that end a grid.
 - Essentia's confidence is read against 3.5, its documented "excellent", not against its maximum of 5.32.
 - Beat This! replaces both grids where it finds beats, and FireRedVAD adds the vocal curves.
 

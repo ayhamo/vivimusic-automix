@@ -34,6 +34,9 @@ export interface AnalyzeRequest {
   vocalStarts?: number[];
   /** Only the vocal mask: a saved analysis whose curves an older model made. */
   vocalsOnly?: boolean;
+  /** The host has the end's grid, or the key, from elsewhere: essentia's own is not worked out. */
+  haveTail?: boolean;
+  haveKey?: boolean;
 }
 
 export interface AnalyzeResponse {
@@ -50,7 +53,7 @@ interface SongResult {
   gridConfidence: number;
   camelot: { num: number; letter: 'A' | 'B' } | null;
   keyName: string | null;
-  keyConfidence: number;
+  keyConfidence: number | null;
   energy: number;
   energyCurve: number[];
   introEndSec: number | null;
@@ -58,7 +61,7 @@ interface SongResult {
   tailGrid: LocalGrid | null;
   headBeats: BeatSide | null;
   tailBeats: BeatSide | null;
-  /** The beat model didn't load: the host doesn't keep this analysis. */
+  /** The beat model didn't load or failed while it ran: the host doesn't keep this analysis. */
   noBeatModel?: true;
 }
 
@@ -75,7 +78,7 @@ self.onmessage = async (ev: MessageEvent<InitRequest | AnalyzeRequest>) => {
     postMessage({ type: 'ready' });
     return;
   }
-  const { fileKey, samples, sampleRate, beatWindows = [], vocalStarts = [], vocalsOnly = false } = ev.data;
+  const { fileKey, samples, sampleRate, beatWindows = [], vocalStarts = [], vocalsOnly = false, haveTail = false, haveKey = false } = ev.data;
   try {
     const vocals: VocalWindow[] = [];
     for (const startSec of vocalStarts) {
@@ -88,16 +91,22 @@ self.onmessage = async (ev: MessageEvent<InitRequest | AnalyzeRequest>) => {
     }
     await ready;
     essentia ??= new Essentia(EssentiaWASM);
-    const result = { ...analyze(essentia, samples, sampleRate), vocals };
+    const result = { ...analyze(essentia, samples, sampleRate, haveKey), vocals };
 
     // Beat This! replaces essentia's grids
     // wherever it finds one; essentia's stay as the fallback.
     // one at a time: a single wasm session runs one inference at once
+    let beatRunFailed = false;
+    const track = async (w: { offsetSec: number; pcm: Float32Array }) => beatRunFailed ? null : trackBeats(w.pcm, w.offsetSec).catch((e: unknown) => {
+      beatRunFailed = true;
+      console.warn('automix: the beat model failed', e);
+      return null;
+    });
     const grids: (ModelGrid | null)[] = [];
-    for (const w of beatWindows.slice(0, 2)) grids.push(await trackBeats(w.pcm, w.offsetSec).catch(() => null));
+    for (const w of beatWindows.slice(0, 2)) grids.push(await track(w));
     // no beats in the last 59 s (a beatless outro): the 59 s before it, when the host sends them
     // (spec/automix/analysis-cases.md "A beat window kept")
-    if (grids.length > 1 && !grids[1] && beatWindows[2]) grids[1] = await trackBeats(beatWindows[2].pcm, beatWindows[2].offsetSec).catch(() => null);
+    if (grids.length > 1 && !grids[1] && beatWindows[2]) grids[1] = await track(beatWindows[2]);
     const [head = null, tail = null] = grids;
     result.headBeats = head ? beatSide(head) : null;
     result.tailBeats = tail ? beatSide(tail) : (beatWindows.length === 1 ? result.headBeats : null);
@@ -106,32 +115,34 @@ self.onmessage = async (ev: MessageEvent<InitRequest | AnalyzeRequest>) => {
       Object.assign(result, { bpm: g.bpm, beatIntervalSec: g.beatIntervalSec, firstDownbeatSec: g.firstDownbeatSec, gridConfidence: g.gridConfidence });
     }
     if (result.tailBeats) result.tailGrid = localGrid(result.tailBeats);
+    else if (!result.tailGrid && !haveTail) result.tailGrid = endGrid(essentia, samples, sampleRate);
 
-    if (beatWindows.length && beatModelMissing) result.noBeatModel = true;
+    if (beatWindows.length && (beatModelMissing || beatRunFailed)) result.noBeatModel = true;
     postMessage({ type: 'result', fileKey, result } satisfies AnalyzeResponse);
   } catch (e) {
     postMessage({ type: 'error', fileKey, message: String(e) } satisfies AnalyzeResponse);
   }
 };
 
-function analyze(ess: Essentia, samples: Float32Array, sampleRate: number): SongResult {
+function analyze(ess: Essentia, samples: Float32Array, sampleRate: number, haveKey: boolean): SongResult {
   const durationSec = samples.length / sampleRate;
-  const vec = ess.arrayToVector(samples);
+  const vec = haveKey ? null : ess.arrayToVector(samples);
   try {
     // --- rhythm ---
     // AutoMix ran this once over the whole track. It runs here over
     // the opening (where the track is mixed in) and the last two minutes
     // (where it is mixed out), each with its own grid and confidence.
     const head = rhythmGrid(ess, samples, sampleRate, 0, Math.min(durationSec, HEAD_SEC));
-    const tailGrid = durationSec > HEAD_SEC ? rhythmGrid(ess, samples, sampleRate, Math.max(0, durationSec - TAIL_SEC), durationSec) : head;
+    // (the end takes seconds: here only when the opening has no grid, else after the models, if they found none)
+    const tailGrid = head && durationSec > HEAD_SEC ? null : (head ?? endGrid(ess, samples, sampleRate));
     const bpm = head?.bpm ?? tailGrid?.bpm ?? null;
     const beatIntervalSec = head?.beatIntervalSec ?? null;
     const firstDownbeatSec = head?.firstDownbeatSec ?? null;
     const gridConfidence = head?.gridConfidence ?? 0;
 
     // --- key ---
-    const key = ess.KeyExtractor(vec);
-    const camelot = toCamelot(key.key, key.scale);
+    const key = vec && ess.KeyExtractor(vec);
+    const camelot = key && toCamelot(key.key, key.scale);
 
     // --- energy / structure ---
     const windowSec = (beatIntervalSec ?? tailGrid?.beatIntervalSec) ? (beatIntervalSec ?? tailGrid!.beatIntervalSec) * 16 : 4;
@@ -145,8 +156,8 @@ function analyze(ess: Essentia, samples: Float32Array, sampleRate: number): Song
       firstDownbeatSec,
       gridConfidence,
       camelot,
-      keyName: `${key.key} ${key.scale}`,
-      keyConfidence: key.strength,
+      keyName: key && `${key.key} ${key.scale}`,
+      keyConfidence: key && key.strength,
       energy,
       energyCurve: curve,
       introEndSec,
@@ -156,7 +167,7 @@ function analyze(ess: Essentia, samples: Float32Array, sampleRate: number): Song
       tailBeats: null,
     };
   } finally {
-    vec.delete();
+    vec?.delete();
   }
 }
 
@@ -169,6 +180,12 @@ const TICK_JITTER_MS = 20;
 const HEAD_SEC = 100;
 /** How much of the end the mix-out grid is fitted to (a 32-bar blend at 90 BPM is 85 s). */
 const TAIL_SEC = 120;
+
+/** The mix-out grid. A song no longer than HEAD_SEC has only the one of its opening. */
+function endGrid(ess: Essentia, samples: Float32Array, sampleRate: number): LocalGrid | null {
+  const durationSec = samples.length / sampleRate;
+  return durationSec > HEAD_SEC ? rhythmGrid(ess, samples, sampleRate, Math.max(0, durationSec - TAIL_SEC), durationSec) : null;
+}
 
 /** AutoMix's rhythm step (RhythmExtractor2013 -> fitGrid -> downbeat -> confidence) over [startSec, endSec). */
 function rhythmGrid(ess: Essentia, samples: Float32Array, sampleRate: number, startSec: number, endSec: number): LocalGrid | null {

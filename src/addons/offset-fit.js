@@ -33,17 +33,28 @@
     const g = (2 * fc) / fromRate;
     const out = new Float32Array(Math.max(0, count));
     const step = fromRate / toRate;
-    for (let n = 0; n < out.length; n++) {
-      const t = (start + n) * step;
-      const k0 = Math.max(0, Math.ceil(t - W)), k1 = Math.min(x.length - 1, Math.floor(t + W));
-      let s = 0;
-      for (let k = k0; k <= k1; k++) {
-        const u = t - k;
+    // t_n's fraction repeats every P outputs, Q inputs on: h is worked out once for each of the P (rates
+    // that are not whole numbers: for every output)
+    let P = Infinity, Q = 0;
+    if (Number.isInteger(fromRate) && Number.isInteger(toRate)) {
+      let d = fromRate, e = toRate;
+      while (e) [d, e] = [e, d % e];
+      P = toRate / d; Q = fromRate / d;
+    }
+    for (let p = 0; p < P && p < out.length; p++) {
+      const t = (start + p) * step, k0 = Math.ceil(t - W), h = new Float64Array(Math.floor(t + W) - k0 + 1);
+      for (let i = 0; i < h.length; i++) {
+        const u = t - (k0 + i);
         const a = Math.PI * g * u;
         const sinc = u === 0 ? 1 : Math.sin(a) / a;
-        s += x[k] * g * sinc * (0.5 + 0.5 * Math.cos((Math.PI * u) / W));
+        h[i] = g * sinc * (0.5 + 0.5 * Math.cos((Math.PI * u) / W));
       }
-      out[n] = s;
+      for (let n = p, k = k0; n < out.length; n += P, k += Q) {
+        const i1 = Math.min(h.length, x.length - k);
+        let s = 0;
+        for (let i = Math.max(0, -k); i < i1; i++) s += x[k + i] * h[i];
+        out[n] = s;
+      }
     }
     return out;
   }
