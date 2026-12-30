@@ -63,7 +63,7 @@ Get the zips from this repo's **Releases**.
 
 ## Staying in sync with upstream
 
-`.github/workflows/fork-sync-release.yml` runs when started by hand. Inside the runner it merges upstream's newest GitHub release and AMO Firefox build, checks the merged code. Then it publishes both zips as a release, with an AMO-signed `.xpi` when the repo has AMO API keys. When a merge needs a person, the run fails and nothing is published.
+`.github/workflows/fork-sync-release.yml` runs when started by hand. Inside the runner it merges upstream's newest GitHub release and AMO Firefox build and checks the merged code. Then it publishes both zips as a release, with an AMO-signed `.xpi` when the repo has AMO API keys. When a merge needs a person, the run fails and nothing is published.
 
 ## Building
 
