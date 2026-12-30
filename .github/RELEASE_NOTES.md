@@ -1,12 +1,12 @@
 - **New:** Best Mix order puts songs that have one of your saved mixes next to each other. Before, it ignored saved mixes and often split those songs up.
-- **Changed:** Automix holds the page up far less, above all when a song starts. In a Firefox test with three song starts, the page was held up for 0.6 seconds instead of 14.7. The tab also uses less memory: 367 MB instead of 423 MB in the middle of a song.
+- **Changed:** the page stutters far less while Automix gets a song ready, above all when a song starts. The tab also uses less memory.
 - **Changed:** when two songs' beats can't be matched, Automix now lets the first one play to its ending and starts the next at full volume, on the beat where it can, as radio does. If the next song opens quietly, that opening plays under the end of the first one.
-- **Changed:** Automix cuts singers off less often. In a test of 1,800 random pairs, 360 lost a line partway instead of 558, and quiet gaps of over 2 seconds fell from 532 to 505.
-- **Changed:** in a beat-matched mix, the first song keeps its bass until the next song's bass starts. In a test of 731 mixes, 369 went over 2 seconds without bass instead of 407.
+- **Changed:** Automix cuts singers off in the middle of a line less often, and leaves fewer quiet gaps between songs.
+- **Changed:** in a beat-matched mix, the first song keeps its bass until the next song's bass starts, so the bass drops out less often.
 - **Changed:** Automix also lines up the beats of songs whose rhythm drifts away from their average speed, where the drums confirm it. If the kick drums are too weak to compare, it uses the measured beats instead, so you hear fewer double drum hits.
 - **Changed:** when a song ends in an echo, the echo now repeats in the next song's beat, without its bass, so two basses no longer play at once.
 - **Changed:** Automix lets both songs play at full level for a few more key pairs that fit, such as C minor into A-flat major.
-- **Changed:** when lyrics come from Genius, about 30 KB goes to the tab instead of the whole page of 500 KB or more.
+- **Changed:** when lyrics come from Genius, only the lyrics go to the tab, not the whole Genius page.
 - **Fixed:** a custom mix could move to a later place in the song when Automix misread the playing song just before it began.
 - **Fixed:** moving a short change between two songs in the Automix overview no longer turns it into a long fade.
 - **Fixed:** the sound could jump by a fraction of a second at the end of a mix on songs with long bass notes.

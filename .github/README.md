@@ -18,16 +18,17 @@ Vivimusic Web is made by **[Archimetrix](https://github.com/Archimetrix/VIVIMUSI
 
 ### Automix
 - **Whole songs downloaded early.** As soon as a song plays, the current and the next song in the queue are downloaded and analysed in the background: tempo, key, beat grid (Beat This!), intro and outro, and the sung parts.
-- **Blend.** Over the end of the song, finishing a bar before it ends, the next song comes in time-stretched to the current tempo, locked to the beat. The bass swaps at the midpoint, and afterwards the new song glides back to its own tempo.
+- **Blend.** Where the two songs fit best near the end, the next song comes in time-stretched to the current tempo, locked to the beat. The playing song keeps its bass until the next song's bass starts, and afterwards the new song glides back to its own tempo.
 - **Loop mix.** When both songs have clean instrumental bars (judged from synced lyrics, or from a vocal model when there are none), the old song loops 4/2/1 bars while the new one enters, and the tempo ramps across.
-- **Filter mix** for pairs that can't be beatmatched, and a plain 12 s crossfade when nothing better is possible.
-- **Blend length.** Auto picks 4 or 8 bars per pair (8 only when both sides are calm, never over 12-16 s); or set "Up to 4 / 8 / 16 / 32 bars" yourself.
+- **When the beats can't be matched.** Some pairs get a filter mix. For the others, the song plays to its ending and the next starts at full volume, as radio does; a quiet opening plays under that ending. A plain crossfade is only used when nothing better is possible.
+- **Blend length.** Auto picks 4 or 8 bars per pair, where the two songs meet best; or set "Up to 4 / 8 / 16 / 32 bars" yourself.
 - **Analysis cache.** Each song is analysed once. The Audio playback card shows how many are saved and has a **Clear** button.
 - A toast shows each mix (bars, length, BPM) and "Blend finished". A pause, seek, skip or ad during a mix stops it cleanly.
-- **Automix v2.** Tempos up to 12% apart glide to meet. Pairs that can't blend get a bridge, a hand-over or an echo out, and Auto can use the editor's tools too, such as an echo on the exit or a loop under the next song's entry.
+- **Automix v2.** Tempos up to 12% apart glide to meet. Other pairs can get an echo out in the next song's beat, and Auto can use the editor's tools too, such as an echo on the exit or a loop under the next song's entry.
 - **Overview and transition editor.** Shows the coming mix with both songs' waveforms and lets you change it per pair: presets, lanes, drawn curves, beat match, length and window. Mix files (up to 5 MB) import and export your edits.
+- **Split voice and music** (off by default). Splits songs into voice, drums and music, so a saved mix can loop the voice or the drums alone.
 - **Apple Music's analysis.** For songs Apple Music has, its own beat grid and key replace the models, so a song is ready in about 5 s.
-- **Best Mix order** reorders the coming songs for the best transitions, and **Analyse the queue** analyses a whole playlist ahead of time.
+- **Best Mix order** reorders the coming songs for the best transitions and keeps your saved mixes together, and **Analyse the queue** analyses a whole playlist ahead of time.
 
 ### Addons
 - **Your own addons as the source.** Add an addon link (with your own token) in the popup's **Addons** card. When an addon has the playing song, its copy, lossless or Hi-Res when it has one, is lined up against YouTube's audio and takes over. YouTube's player still controls playback and the queue, and its sound comes back if the copy doesn't line up.
@@ -37,7 +38,7 @@ Vivimusic Web is made by **[Archimetrix](https://github.com/Archimetrix/VIVIMUSI
 
 ### Firefox and Edge / Chrome
 - Runs in Firefox 142+ (event-page background, Firefox's header handling) and in Edge / Chrome from the same code.
-- Releases come from a workflow, started by hand, that merges upstream's GitHub and AMO releases, runs the spec tests, then builds, lints and signs.
+- Releases come from a workflow, started by hand, that merges upstream's GitHub and AMO releases, then checks, builds and signs.
 
 ### Fixes and smaller additions
 - Crossfade on manual skip without double skips or replayed audio; full audio capture.
@@ -62,7 +63,7 @@ Get the zips from this repo's **Releases**.
 
 ## Staying in sync with upstream
 
-`.github/workflows/fork-sync-release.yml` runs when started by hand. Inside the runner it merges upstream's newest GitHub release and AMO Firefox build, runs the spec tests on the merged code and lints it. Then it publishes both zips as a release, with an AMO-signed `.xpi` when the repo has AMO API keys. When a merge needs a person, the run fails and nothing is published.
+`.github/workflows/fork-sync-release.yml` runs when started by hand. Inside the runner it merges upstream's newest GitHub release and AMO Firefox build, checks the merged code. Then it publishes both zips as a release, with an AMO-signed `.xpi` when the repo has AMO API keys. When a merge needs a person, the run fails and nothing is published.
 
 ## Building
 
