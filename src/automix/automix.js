@@ -647,8 +647,6 @@
           if (s.out || s.in) { p.split = s; p.fromId = fromId; }
         }
       }
-      const off = beatShift(p, from, to);
-      if (off) p.beatShift = off;
       p.curves = blendCurves(p);
       // a length picked is kept whatever the move (editor.md §6); only a song with no tempo can't take it
       if (ov?.bars && ov.preset !== 'loop' && warnings.length === notes.length && pinnedSec(from) == null && (p.handoff || p.bridge || p.fallback)) {
@@ -686,6 +684,10 @@
         const t = autoTools(p, asOutgoing({ ...from, durationSec }), to);
         if (t) applyTools(p, t);
       }
+      // (after the tools: a build-up moves the next song's start)
+      const off = beatShift(p, from, to), gap = beatGap(p, from, to);
+      if (off) p.beatShift = off;
+      if (gap) p.beatGap = gap;
       if (lateNotes.length) p.warnings = [...(p.warnings || []), ...lateNotes];
       return p;
     } finally { pinnedBars = null; planSpeed = null; fallbackSec = FALLBACK_SEC; }
@@ -1357,9 +1359,9 @@
     // hand-over can't play them. (With its place given, the kind doesn't hang on how far A has played)
     const sOut = planSpeed?.out || 1, sIn = planSpeed?.in || 1;   // (song seconds a second of the mix, at a playlist speed)
     let own = auto && !bars && (outW || inW) && !ov.cues?.in?.length && !ov.cues?.out?.length && !(ov.window?.in?.delaySec > 0) && (ov.preset || 'auto') === 'auto' && (ov.beatMatch || 'auto') === 'auto' ? auto(outW ? 0 : earliest) : null;
-    // (a quiet opening that no longer fits before A's end: what Auto does from here. Half a second over is let through:
+    // (a hand-over that no longer fits before A's end: what Auto does from here. Half a second over is let through:
     // the earliest mix-out passes the last place by that much just before the mix starts there)
-    if (own?.leadSec && earliest > cur.durationSec + 0.4 - own.durationSec * sOut) own = auto(earliest);
+    if (own?.handoff && outW && earliest > cur.durationSec + 0.4 - own.durationSec * sOut) own = auto(earliest);
     if (own?.handoff) {
       const last = Math.max(earliest, cur.durationSec - 0.1 - own.durationSec * sOut), played = outW && outW.sec < earliest - 0.01;
       if (played) warnings?.push(playedNote(outW.sec));
@@ -1605,6 +1607,8 @@
         swap.moved = `off a bar both sing on, ${by > 0 ? '+' : ''}${by} bar${Math.abs(by) === 1 ? '' : 's'}`;
       }
     }
+    // (a muffle has its own rule for its swap, above; a next song that comes in late is silent where its bass is read)
+    if (swap && !shape && !(pick?.window?.in?.delaySec > 0)) Object.assign(swap, bassSwapWait(cur, next, mixOut, outSpan, mixIn, inPerOut, bars, swap.at));
 
     return {
       style: 'blend', fallback: false, reason: shapeWhy,
@@ -1919,7 +1923,32 @@
     const d = b - a - Math.round(b - a);
     return Math.abs(d) > KICK_LIMIT / KICK_BINS ? Math.round(d * m.beatSec * ck.inPerOut * 1e4) / 1e4 : 0;
   }
+  // How far the next song's drums lie from the playing one's inside the blend, in its own seconds, by pairing their
+  // measured beats: what the kick lock falls back on where the kicks can't be compared (kickLock). Only a steady gap
+  // that is heard as a double hit: 40 ms early or 50 ms late, up to 120 ms. 0: none, or not sure.
+  const BEAT_GAP_EARLY = 0.04, BEAT_GAP_LATE = 0.05, BEAT_GAP_MAX = 0.12, BEAT_GAP_SPREAD = 0.015, BEAT_GAP_MIN_BEATS = 8;
+  function beatGap(m, cur, next) {
+    if (m.style !== 'blend' || m.shape || !(m.beatSec > 0) || !cur?.tailBeats?.beats || !next?.headBeats?.beats) return 0;
+    const ck = blendClocks(m), mid = (x) => [...x].sort((p, q) => p - q)[x.length >> 1];
+    // a song's beats inside the blend, on the mix's clock
+    const heard = (beats, clock) => beats.filter((t) => t >= clock(0) - 0.1 && t <= clock(ck.D) + 0.1).map((t) => {
+      let lo = -1, hi = ck.D + 1;
+      for (let k = 0; k < 40; k++) { const x = (lo + hi) / 2; if (clock(x) < t) lo = x; else hi = x; }
+      return (lo + hi) / 2;
+    });
+    const a = heard(cur.tailBeats.beats, ck.out), b = heard(next.headBeats.beats, ck.in);
+    if (a.length < BEAT_GAP_MIN_BEATS || b.length < BEAT_GAP_MIN_BEATS) return 0;
+    // each beat of the next song to the nearest of the playing one (the other way round where the playing one has far fewer)
+    const fewer = a.length < b.length * 0.75, [each, of, sign] = fewer ? [a, b, -1] : [b, a, 1];
+    const gaps = each.map((t) => sign * of.reduce((d, u) => (Math.abs(t - u) < Math.abs(d) ? t - u : d), Infinity));
+    const gap = mid(gaps), spread = mid(gaps.map((d) => Math.abs(d - gap)));
+    if (spread > BEAT_GAP_SPREAD || Math.abs(gap) > BEAT_GAP_MAX || (gap < BEAT_GAP_LATE && gap > -BEAT_GAP_EARLY)) return 0;
+    // (the gap is in the mix's seconds: times the next song's own speed there)
+    const shift = Math.round(((gap * (ck.in(ck.D) - ck.in(0))) / ck.D) * 1e4) / 1e4;
+    return m.mixInTrackTime + shift >= 0 ? shift : 0;
+  }
   // a blend's mix-in moves to the kicks unless the user placed it (editor.md §6)
+  const BEAT_GAP_MATCH = 0.3;   // under this the kicks don't say the songs line up
   const kickLockAllowed = (m) => m?.style === 'blend' && !m.windowIn;
   function kickLock(m, outSide, inSide) {
     if (m.windowIn) return { none: 'the mix-in was placed in the editor' };
@@ -1933,6 +1962,8 @@
         if (got > (own.shift ? own.score : own.asPlanned) && kickMoves(got, gain)) return { shift: m.beatShift + (at.shift || 0), score: got, gain, beats: true };
       }
     }
+    // the kicks can't be compared: the measured beats, where they are steadily apart
+    if (!own.shift && m.beatGap && (own.asPlanned ?? 0) < BEAT_GAP_MATCH) return { shift: m.beatGap, beats: true, score: own.asPlanned ?? null };
     const { asPlanned: _, ...rest } = own;
     return rest;
   }
@@ -2608,6 +2639,40 @@
     return { at: moves[0], moved: `off a sung line, ${by > 0 ? '+' : ''}${by} bar${Math.abs(by) === 1 ? '' : 's'}` };
   }
 
+  // The bass swap waits for the next song's bass (versions.md "The swap waits for the bass"): the bar line, a quarter to
+  // three quarters in and off the playing song's lines, with the shortest stretch without bass, where that is at least
+  // SWAP_BASS_GAIN_SEC shorter than at `at`. { at, moved }, or null: the swap stays.
+  const FOR_THE_BASS = 'for the bass', SWAP_BASS_MIN = 0.3, SWAP_BASS_GAIN_SEC = 1, SWAP_BASS_AFTER_SEC = 8;
+  const bassWaitMemo = new WeakMap();   // A's bass curve -> its last answer (the planner asks every tick)
+  function bassSwapWait(cur, next, mixOut, outSpan, mixIn, inPerOut, bars, at) {
+    if (!cur.bassCurve || !next.bassCurve) return null;
+    const spans = lyricSpans(cur), read = [next.bassCurve, spans, cur.vocals, mixOut, outSpan, mixIn, inPerOut, bars, at];
+    const kept = bassWaitMemo.get(cur.bassCurve);
+    if (kept && read.every((x, i) => x === kept.read[i])) return kept.got;
+    const without = (f) => {
+      let run = 0, max = 0;
+      for (let t = 0; t < outSpan + SWAP_BASS_AFTER_SEC; t += 0.1) {
+        const from = t < f * outSpan ? mixOut + t : mixIn + t * inPerOut;
+        run = (bassMean(t < f * outSpan ? cur : next, from, from + 0.1) ?? 0) >= SWAP_BASS_MIN ? 0 : run + 0.1;
+        max = Math.max(max, run);
+      }
+      return max;
+    };
+    const here = without(at);
+    let best = null, least = here;
+    for (let k = 1; k < bars; k++) {
+      const f = k / bars;
+      if (f < 0.25 || f > 0.75) continue;
+      const sung = voiceRisk(cur, mixOut + f * outSpan - 0.5, mixOut + f * outSpan + 0.5, spans);
+      if (sung != null && sung >= SWAP_SINGING) continue;
+      const gap = without(f);
+      if (gap < least - 1e-6 && here - gap >= SWAP_BASS_GAIN_SEC) { best = f; least = gap; }
+    }
+    const got = best == null ? null : { at: best, moved: FOR_THE_BASS };
+    bassWaitMemo.set(cur.bassCurve, { read, got });
+    return got;
+  }
+
   function fallback(cur, next, earliest, reason) {
     const len = pinnedSec(cur) ?? fallbackSec;   // a length picked: the crossfade runs it
     const target = cur.durationSec - 0.3 - len;
@@ -2661,7 +2726,7 @@
     } else {
       const top = glideTo(520, 950, clash), openBy = onBar(0.45 + 0.25 * clash);
       const from = onBar(0.3 - 0.18 * clash), floor = glideTo(2200, 1100, clash);
-      const fallFrom = Math.max(0, Math.min(swapAt, 0.5, grid ? 1 - 4 / grid : 0.5));
+      const fallFrom = Math.max(0, Math.min(swapAt, m.swapMoved === FOR_THE_BASS ? 0.75 : 0.5, grid ? 1 - 4 / grid : 0.5));
       outLp = (p) => glideTo(20000, floor, (p - from) / (1 - from));
       outHp = (p) => bassCutHz(h(p));
       inHp = (p) => Math.max(bassCutHz(1 - h(p)), entryHp(p, top, openBy));
@@ -2875,7 +2940,8 @@
     const b = beatSec > 0 ? beatSec : 0.5, r6 = (v) => Math.round(v * 1e6) / 1e6;
     return { echoSec: r6((echoBeats || FX_ECHO_BEATS) * b), delaySec: r6((delayBeats || FX_DELAY_BEATS) * b) };
   };
-  // draw: { beatSec, glide } for drawn lanes (editor.md §10 rule 4; default: beatSec, no glide)
+  // draw: { beatSec, glide } for drawn lanes (editor.md §10 rule 4; default: beatSec, no glide); its `swapAt`: where
+  // Auto's own lane moves change the bass over (a fraction of D), instead of the middle
   function presetCurves(override, D, beatSec, draw = null) {
     const lanes = override?.preset === 'custom' ? override.lanes : PRESET_LANES[override?.preset];
     if (!lanes || !(D > 0)) return null;
@@ -2894,6 +2960,7 @@
       if (drawn('fx')) base.fxTime = fxTime(lanes.fx.echoBeats, lanes.fx.delayBeats, draw?.beatSec ?? beatSec);
       return base;
     }
+    const SW = draw?.swapAt || 0.5;
     const e = CUT_RAMP_SEC / D, hb = beatSec > 0 ? (0.5 * beatSec) / D : 0.02, C = EDITOR_CUT_DB;
     const r4 = (v) => Math.round(v * 1e6) / 1e6;
     const at = (pts) => pts.map(([x, v]) => [r4(x * D), r4(v)]);
@@ -2911,7 +2978,7 @@
       case 'fadeInCutOut': out.gain = at([[0, 1], [1 - e, 1], [1, 0]]); inn.gain = at([[0, 0], [1, 1]]); break;
       case 'centerCut': out.gain = at([[0, 1], [0.5, 1], [0.5 + e, 0]]); inn.gain = at([[0, 0], [0.5, 0], [0.5 + e, 1]]); break;
       // (Spotify's names, editor.md §3: its own shapes aren't known, these are this app's)
-      case 'fadeInFadeOut': out.gain = at([[0, 1], [0.5, 1], [1, 0]]); inn.gain = at([[0, 0], [0.5, 1]]); break;
+      case 'fadeInFadeOut': out.gain = at([[0, 1], [SW, 1], [1, 0]]); inn.gain = at([[0, 0], [SW, 1]]); break;
       case 'fadeInFastOut': out.gain = at([[0, 1], [0.75, 1], [1, 0]]); inn.gain = at([[0, 0], [0.75, 1]]); break;
       case 'fadeIn1BarCutOut': out.gain = at([[0, 1], [bar1, 1], [bar1 + e, 0]]); inn.gain = at([[0, 0], [0.5, 1]]); break;
       case 'overlap1BarCutOut': out.gain = at([[0, 1], [bar1, 1], [bar1 + e, 0]]); inn.gain = at([[0, 0], [e, 1]]); break;
@@ -2926,14 +2993,14 @@
     const down = (x0, x1) => knob(x0, x1, 0.5, 0), up = (x0, x1) => knob(x0, x1, 0, 0.5);
     const swap = (c) => { out.bassDb = at(down(c - hb, c + hb)); inn.bassDb = at([[0, K], ...up(c - hb, c + hb)]); };
     switch (lanes.eq) {
-      case 'centerBassSwap': swap(0.5); break;
+      case 'centerBassSwap': swap(SW); break;
       // (Spotify's: over the window's last beat, B's bass in at its end; measured 2026-12-08)
       case 'endBassSwap': out.bassDb = at(down(1 - h2, 1)); inn.bassDb = at([[0, K], ...up(1 - h2, 1)]); break;
       // (Spotify's, measured 2026-12-11 on 3 of 3 recorded pairs: A's high band -3 dB by 0.3, -6 at the
       // centre, -9 at 0.7, -11 at the end; its mid band -3.5 at the centre, -8 at 0.7, -11.5 at the end; B's
       // highs and mids in by the centre, as the swap. Our shelves move those bands about half the knob's
       // dB, so the knob goes twice as deep: set to -12, the high band measured -6)
-      case 'threeBandFade': swap(0.5);
+      case 'threeBandFade': swap(SW);
         out.highDb = at([[0, 0], [0.3, -6], [0.5, -12], [0.7, -18], [1, -20]]); out.midDb = at([[0, 0], [0.2, -2], [0.5, -6], [0.7, -10.5], [1, -15]]);
         inn.highDb = at([[0, C], [0.5, 0]]); inn.midDb = at([[0, C], [0.5, 0]]); break;
       // (Spotify's, measured 2026-12-11 on its recording of For Real -> Heads Will Roll: B's bass out for the
@@ -2952,7 +3019,7 @@
       case 'lpOut': out.lowpassHz = at([[0, 20000], [1, LP_CLOSED]]); break;
       case 'hpIn': inn.highpassHz = at([[0, HP_CLOSED], [0.5, 20]]); break;
       case 'lpBoth': out.lowpassHz = at([[0.5, 20000], [1, LP_CLOSED]]); inn.lowpassHz = at([[0, LP_CLOSED], [0.5, 20000]]); break;
-      case 'hpBoth': out.highpassHz = at([[0.5, 20], [1, HP_CLOSED]]); inn.highpassHz = at([[0, HP_CLOSED], [0.5, 20]]); break;
+      case 'hpBoth': out.highpassHz = at([[SW, 20], [1, HP_CLOSED]]); inn.highpassHz = at([[0, HP_CLOSED], [SW, 20]]); break;
       // (Spotify's two-deck filters take the half-window shape of lpBoth/hpBoth: A's flat to the centre, then
       // closing; B's open by the centre. Its editor (DJ club pairs 34, 84) and recordings,
       // checked on the PC 2026-12-12 against Spotify's recordings 034/084: B's highs and bass match the half shape)
@@ -3077,7 +3144,7 @@
     // rule 2: the key table marks some pairs down that are a step or less apart (C minor, Ab major); the steps let them in
     const h = p.harmonic, steps = keySteps(cur, next);
     const keys = !!h && h.confidence >= TRUSTED_KEY && (h.score >= TOOL_KEYS || (steps != null && steps <= 1));
-    const clash = p.clash || 0, midSwap = !p.swapMoved;
+    const clash = p.clash || 0, midSwap = !p.swapMoved || p.swapMoved === FOR_THE_BASS;
     const x2 = (v) => v.toFixed(2);
     // rule 3: the lane moves that fit, in their order
     const fits = [];
@@ -3161,7 +3228,7 @@
       const lanes = { ...(TOOL_LANES[t.lane[0]] || PRESET_LANES[t.lane[0]]) };
       if (t.fx) lanes.fx = t.fx[0];
       if (t.looping) lanes.looping = t.looping[0];
-      const pc = presetCurves({ preset: 'custom', lanes }, D, p.beatSec, { beatSec: p.barSec / 4, glide: p.glide });
+      const pc = presetCurves({ preset: 'custom', lanes }, D, p.beatSec, { beatSec: p.barSec / 4, glide: p.glide, swapAt: p.swapMoved === FOR_THE_BASS ? p.swapAt : null });
       if (!pc) return;
       for (const side of ['out', 'in']) { if (p.curves[side].rate) pc[side].rate = p.curves[side].rate; }
       if (fs) pc.fxTime = tailTime();

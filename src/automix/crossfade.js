@@ -2999,7 +2999,8 @@
   }
   // Automix v2's kick lock (automix.js kickLock): the next song's cue moves so
   // both songs' kicks land together, a few ms, or up to 5/8 of a beat where its
-  // measured beats say so (`beatShift`). The playing song's side is its
+  // measured beats say so (`beatShift`), or by those beats alone where the kicks
+  // can't be compared (`beatGap`). The playing song's side is its
   // decoded copy (song second = copy second - off + its start), the next's
   // the deck's opening.
   function kickLockFor(L, p, off) {
@@ -3013,7 +3014,7 @@
         // (Auto's own cue to B's hook moves with it, versions.md "Auto's tools" rule 6; a cue from a mix file stays as written)
         const cuesIn = m.tools?.cue && m.cuesIn?.length ? m.cuesIn.map((q) => [q[0], q[1] + k.shift, ...q.slice(2)]) : m.cuesIn;
         L.mix = { ...m, mixInTrackTime: m.mixInTrackTime + k.shift, ...(cuesIn ? { cuesIn } : {}), kickLock: k };
-        log(`automix: kick lock moves the next song ${Math.round(k.shift * 1000)} ms (match ${k.score}, ${k.gain} better; ${took} ms)`);
+        log(`automix: kick lock moves the next song ${Math.round(k.shift * 1000)} ms (${k.gain == null ? `by the measured beats, kick match ${k.score ?? 'none'}` : `match ${k.score}, ${k.gain} better`}; ${took} ms)`);
       } else log(`automix: kick lock: no move (${k?.none || 'no beat'}${k?.score != null ? `, match ${k.score}, gain ${k.gain}` : ''}; ${took} ms)`);
     } catch (e) { log('automix: kick lock failed:', e?.message || e); }
   }

@@ -873,7 +873,7 @@
   // ───────── drawn curves (editor.md §10) ─────────
   let drawKey = null;            // the curve being drawn (a CURVES key), null: none chosen
   let pdrag = null;              // a point being dragged: { s, key, side, i, d, moved }
-  let pendingDraw = null;        // { pair, lane }: Draw picked on a loop mix, started once the blend is planned
+  let pendingDraw = null;        // { pair, lane }: Draw picked on a loop mix or a quiet opening, started once the blend is planned
   const undo = [];               // { pair, lanes } before each edit, newest last
   // the beat a drawing's x counts in, as the planner reads it (automix.js plan, §10 rule 4)
   function drawCtx(s) {
@@ -900,8 +900,8 @@
   function startDraw(lane) {
     const s = xf()?.overview?.();
     if (!s?.mix || s.why || !s.toId) { sig = ''; return; }
-    // on a loop mix (Auto chose one): Custom first, and the drawing once the blend is planned
-    if (s.mix.style === 'loop') { pendingDraw = { pair: s.pairKey, lane }; pick({ preset: 'custom', lanes: lanesNow() }); return; }
+    // on a loop mix or a quiet opening (Auto chose it; Custom can't play it): Custom first, and the drawing once that is planned
+    if (s.mix.style === 'loop' || s.mix.leadSec) { pendingDraw = { pair: s.pairKey, lane }; pick({ preset: 'custom', lanes: lanesNow() }); return; }
     const cur = lanesNow()[lane];
     const c = drawCtx(s);
     // (a shape's curves as few points as draw it: thinDrawing)

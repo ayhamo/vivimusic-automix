@@ -218,3 +218,136 @@ test('A blend leaves the playing song between two lines, and does not skip the n
   const b = plan([[140, 190]], [[2, 14]]);
   assert.ok(b.style === 'blend' && b.mixInTrackTime < 3, `in at ${b.mixInTrackTime}`);
 });
+
+// two songs at 120 BPM: bars of 2 s, so a blend of 8 lasts 16. `bass`: where a song has bass (null: not measured);
+// `late`: how far its beats lie after its grid, or a function of the beat's number
+const tuned = ({ bass = () => 1, sung = null, late = 0, level = () => -10, intro = 0, bpm = 120 } = {}) => {
+  const step = 0.1, beat = 60 / bpm, curve = (f) => ({ start: 0, step, values: Array.from({ length: 2000 }, (_, i) => f(i * step)) });
+  const beats = (from) => ({ bpm, beats: Array.from({ length: 80 }, (_, i) => (Math.ceil(from / beat) + i) * beat + (typeof late === 'function' ? late(i) : late)), downbeats: [] });
+  const voice = (from) => ({ startSec: from, fps: 10, curve: Array.from({ length: 600 }, (_, i) => +sung.some(([a, b]) => from + i / 10 >= a && from + i / 10 < b)) });
+  return { bpm, beatIntervalSec: beat, firstDownbeatSec: 0, gridConfidence: 1, durationSec: 200, energyCurve: Array(40).fill(1), energy: 1, introEndSec: intro, outroStartSec: 180,
+    keyName: 'C major', keyConfidence: 1, loudnessCurve: curve(level), bassCurve: bass && curve(bass), headBeats: beats(0), tailBeats: beats(160), ...(sung ? { vocals: [voice(0), voice(140)] } : {}) };
+};
+const mixOf = (A, from, to, pick) => A.plan({ fromId: 'a', toId: 'b', from, to, durationSec: 200, pos: 20, earliest: 25, ...(pick ? { pick } : {}) });
+const bassFrom = (sec) => (t) => +(t >= sec);
+// 8 bars from 180 s, the next song from its start
+const PLACED = { bars: 8, window: { out: { bar: 0, sec: 180 }, in: { bar: 0, sec: 0 } } };
+// a curve's value at a second
+const valueAt = (c, t) => { const i = c.findIndex(([x]) => x > t); if (i < 0) return c[c.length - 1][1]; if (!i) return c[0][1]; const [[x0, v0], [x1, v1]] = [c[i - 1], c[i]]; return v0 + ((v1 - v0) * (t - x0)) / (x1 - x0); };
+
+test('The bass swap waits for the bar where the next song\'s bass starts, a quarter to three quarters in', () => {
+  const { A } = world();
+  // [the next song's bass from, the playing song's until, the swap's bar]
+  for (const [starts, ends, bar] of [[10, 200, 5], [9.2, 200, 5], [12, 200, 6], [15, 200, 6], [1, 181, 2]]) {
+    const p = mixOf(A, tuned({ bass: (t) => +(t < ends) }), tuned({ bass: bassFrom(starts) }), PLACED), at = bar * 2, { out, in: inn } = p.curves;
+    assert.deepEqual([p.swapAt, p.swapMoved], [bar / 8, 'for the bass'], `bass from ${starts} s`);
+    // the playing song keeps its bass until then, and the next one has none before
+    assert.ok(valueAt(out.highpassHz, at - 0.4) < 21 && valueAt(out.highpassHz, at) > 190, `${starts}: the playing song's bass`);
+    assert.ok(valueAt(inn.highpassHz, at - 0.4) > 190, `${starts}: the next song's bass`);
+    if (bar < 4) continue;   // (its opening filter still covers the bass there)
+    assert.ok(valueAt(inn.highpassHz, at) < 25, `${starts}: the next song's bass is in`);
+    for (let t = 0; t <= at; t += 0.5) assert.ok(valueAt(out.gain, t) >= valueAt(inn.gain, t) - 0.01, `${starts}: the playing song is under the next at ${t} s`);
+  }
+  // (a next song placed to come in late is silent there: the swap stays)
+  const late = { ...PLACED, window: { ...PLACED.window, in: { ...PLACED.window.in, delaySec: 9 } } };
+  assert.deepEqual([4, undefined], [mixOf(A, tuned(), tuned({ bass: bassFrom(10) }), late)].map((p) => [p.swapAt * 8, p.swapMoved ?? undefined])[0]);
+});
+test('A mix style of Auto\'s stays the same when the swap waits, with its bass and faders at the later bar', () => {
+  const { A } = world(), falls = { level: (t) => -10 - 0.4 * Math.max(0, t - 170) };
+  for (const [style, from, to] of [['wave', {}, {}], ['melt', falls, {}], ['blend', { sung: [[140, 186]] }, { sung: [[2, 60]] }]]) {
+    const usual = mixOf(A, tuned(from), tuned({ ...to, bass: bassFrom(8) })), p = mixOf(A, tuned(from), tuned({ ...to, bass: bassFrom(10) }));
+    assert.deepEqual([usual.preset, usual.swapAt, usual.swapMoved], [style, 0.5, null]);
+    assert.deepEqual([p.preset, p.swapAt, p.swapMoved], [style, 0.625, 'for the bass']);
+    for (const [q, at] of [[usual, 8], [p, 10]]) {
+      const { out, in: inn } = q.curves;
+      assert.ok(valueAt(out.bassDb, at - 0.3) === 0 && valueAt(out.bassDb, at + 0.3) < -50, `${style}: the playing song's bass until ${at} s`);
+      assert.ok(valueAt(inn.bassDb, at - 0.3) < -50 && valueAt(inn.bassDb, at + 0.3) === 0, `${style}: the next song's from ${at} s`);
+      if (style !== 'melt') continue;
+      assert.ok(valueAt(out.gain, at) === 1 && valueAt(out.gain, at + 1) < 1, `the playing song's fader until ${at} s`);
+      assert.ok(valueAt(inn.gain, at - 1) < 1 && valueAt(inn.gain, at) === 1, `the next song's fader by ${at} s`);
+      assert.ok(valueAt(out.highpassHz, at) === 20 && valueAt(out.highpassHz, at + 1) > 20 && valueAt(inn.highpassHz, at - 1) > 20 && valueAt(inn.highpassHz, at) === 20, `the filters turn at ${at} s`);
+    }
+  }
+});
+test('The bass swap stays where waiting saves under a second, or without both songs\' bass curves', () => {
+  const { A } = world();
+  for (const [from, to] of [[1, 0], [1, 4], [1, 8.8], [null, 10], [1, null]]) {
+    const p = mixOf(A, tuned({ bass: from && (() => 1) }), tuned({ bass: to == null ? null : bassFrom(to) }), PLACED);
+    assert.deepEqual([p.style, p.swapAt, p.swapMoved], ['blend', 0.5, null], `bass from ${to}`);
+  }
+});
+test('The bass swap never waits for a bar the playing song sings on', () => {
+  const { A } = world(), swap = (sung) => { const p = mixOf(A, tuned({ sung }), tuned({ bass: bassFrom(10) }), PLACED); return [p.swapAt, p.swapMoved]; };
+  assert.deepEqual(swap([[189, 191.4]]), [0.75, 'for the bass'], 'sung at 190 s: the bar after it');
+  assert.deepEqual(swap([[189, 200]]), [0.5, null], 'sung on every later bar');
+});
+test('A muffle and a drop-in keep their own bass swap', () => {
+  const { A } = world(), sings = { sung: [[0, 60]], intro: 16 };
+  // the playing song is silent a quarter and three quarters in; the next one's bass starts at the later of them
+  const gaps = tuned({ sung: [[140, 191.5], [192.5, 195.7], [196.3, 200]] });
+  for (const bass of [bassFrom(0), bassFrom(14)]) {
+    const p = mixOf(A, gaps, tuned({ ...sings, bass }));
+    assert.deepEqual([p.shape, p.swapAt, p.swapMoved], ['muffle', 0.25, 'off a sung line, -1 bar']);
+  }
+  const d = mixOf(A, tuned({ sung: [[140, 193]] }), tuned({ ...sings, bass: bassFrom(3) }));
+  assert.deepEqual([d.shape, d.swapAt, d.swapMoved], ['dropin', null, null]);
+});
+
+test('Beats steadily 40 ms early or 50 ms late in a blend are a gap to close, up to 120 ms', () => {
+  const { A } = world(), gap = (late, from = {}, to = {}) => mixOf(A, tuned(from), tuned({ intro: 20, late, ...to })).beatGap;
+  for (const late of [-0.042, 0.052, -0.08, 0.08, -0.117, 0.117]) assert.ok(Math.abs(gap(late) - late) < 0.001, `${late} s: ${gap(late)}`);
+  for (const late of [0, -0.037, 0.047, -0.123, 0.123]) assert.equal(gap(late), undefined, `${late} s`);
+  // the playing song off its grid instead: the other sign
+  assert.ok(Math.abs(gap(0, { late: 0.08 }) + 0.08) < 0.001);
+  // in the next song's own seconds, where it is sped up to match
+  assert.ok(Math.abs(gap(0.1, {}, { bpm: 115.5 }) - 0.1) < 0.001, `sped up: ${gap(0.1, {}, { bpm: 115.5 })}`);
+  // and with both songs at a playlist speed
+  const fast = A.plan({ fromId: 'a', toId: 'b', from: tuned(), to: tuned({ intro: 20, late: 0.08 }), durationSec: 200, pos: 20, earliest: 25, speed: { out: 1.2, in: 1.2 } });
+  assert.ok(Math.abs(fast.beatGap - 0.08) < 0.001, `at x1.2: ${fast.beatGap}`);
+});
+test('No beat gap from unsteady beats, from fewer than 8, or to a start before 0:00', () => {
+  const { A } = world(), wobble = (by) => (i) => 0.08 + by * ((i % 3) - 1);
+  assert.ok(Math.abs(mixOf(A, tuned(), tuned({ late: wobble(0.012) })).beatGap - 0.08) < 0.001, '12 ms around the gap is steady');
+  assert.equal(mixOf(A, tuned(), tuned({ late: wobble(0.018) })).beatGap, undefined, '18 ms is not');
+  // only the first `n` beats of a side measured inside the blend
+  const few = (nOut, nIn) => { const a = tuned(), b = tuned({ late: 0.08 }), o = mixOf(A, a, b).mixOutTrackTime; a.tailBeats.beats = a.tailBeats.beats.filter((t) => t >= o).slice(0, nOut); b.headBeats.beats = b.headBeats.beats.slice(0, nIn); return mixOf(A, a, b).beatGap; };
+  assert.ok(few(80, 8) > 0 && few(8, 80) > 0);
+  assert.deepEqual([few(80, 7), few(7, 80)], [undefined, undefined]);
+  const early = (intro) => mixOf(A, tuned(), tuned({ late: -0.08, intro }));
+  assert.deepEqual([early(0).mixInTrackTime, early(0).beatGap], [0, undefined]);
+  assert.ok(early(20).mixInTrackTime > 0 && early(20).beatGap < 0);
+});
+test('A playing song with a beat measured only one time in three gives the same gap, the same way round', () => {
+  const { A } = world();
+  for (const late of [0.08, -0.08]) {
+    const from = tuned(); from.tailBeats.beats = from.tailBeats.beats.filter((_, i) => i % 3 === 0);
+    const { beatGap } = mixOf(A, from, tuned({ late, intro: 20 }));
+    assert.ok(Math.abs(beatGap - late) < 0.001, `${late}: ${beatGap}`);
+  }
+});
+
+test('The kick lock closes the beat gap only where the kicks say nothing, and never moves a start placed in the editor', () => {
+  const { A } = world(), rate = 3000, beat = 0.5, gap = 0.1;
+  // a kick on every beat, `late` seconds after it, and one of `half` its strength between the beats; none: silence
+  const kicks = (late, half = 0) => { const d = new Float32Array(rate * 40); if (late != null) for (const [at, v] of [[late, 1], [late + beat / 2, half]]) for (let k = 0; k * beat + at + 0.1 < 40; k++) for (let i = 0; i < rate * 0.08; i++) d[Math.round((k * beat + at) * rate) + i] += v * Math.sin((2 * Math.PI * 60 * i) / rate) * Math.exp(-i / (rate * 0.02)); return { data: d, rate, origin: 0 }; };
+  const m = { style: 'blend', beatSec: beat, bars: 4, durationSec: 8, mixOutTrackTime: 16, mixInTrackTime: 8, rate: 1, outRate: 1 };
+  const lock = (inn, extra = {}) => plain(A.kickLock({ ...m, beatGap: gap, ...extra }, kicks(0), inn));
+  assert.deepEqual(lock(kicks(null)), { shift: gap, beats: true, score: null }, 'no clear kick');
+  assert.ok(!lock(kicks(null), { beatGap: undefined }).shift, 'no gap measured, no move');
+  const far = lock(kicks(gap));
+  assert.ok(far.shift === gap && far.score < 0.3, `kicks that don't match as planned: ${far.score}`);
+  // the kicks' own answer: they fit already, well enough, or a few ms on
+  for (const inn of [kicks(0), kicks(0, 0.7)]) assert.ok(!lock(inn).shift && lock(inn).score > 0.3, `match ${lock(inn).score}`);
+  assert.ok(Math.abs(lock(kicks(0.02)).shift - 0.02) < 0.004, `${lock(kicks(0.02)).shift}`);
+  // a start placed in the editor, on a plan as made
+  assert.ok(!lock(kicks(null), { windowIn: true }).shift);
+  const p = mixOf(A, tuned(), tuned({ late: 0.08 }), PLACED);
+  assert.ok(p.beatGap > 0 && !A.kickLock(p, kicks(null), kicks(null)).shift);
+});
+
+test('One blend can both wait for the bass and close its beat gap', () => {
+  const { A } = world(), p = mixOf(A, tuned(), tuned({ bass: bassFrom(10), late: 0.08 }));
+  assert.deepEqual([p.swapAt, p.swapMoved, p.mixInTrackTime], [0.625, 'for the bass', 0]);
+  const silent = { data: new Float32Array(3000 * 200), rate: 3000, origin: 0 }, k = A.kickLock(p, silent, silent);
+  assert.ok(Math.abs(k.shift - 0.08) < 0.001 && k.beats, `${k.shift}`);
+});

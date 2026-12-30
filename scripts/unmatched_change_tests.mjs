@@ -177,3 +177,19 @@ test('an echo out repeats in the next song\'s beat, the first repeat on the catc
   }
   assert.ok(seen >= 3, `only ${seen} of 4 pairs got an echo`);
 });
+test('a plain hand-over moved by hand that no longer fits is planned again from there; one that fits keeps its length', () => {
+  const cur = { ...song(120, 200), gridConfidence: 0 }, next = song(120, 200);
+  const at = (earliest, out) => A.plan({ fromId: 'a', toId: 'b', from: cur, to: next, durationSec: 200, pos: earliest - 5, earliest, ...(out ? { pick: { window: { out: { bar: 0, sec: out } } } } : {}) });
+  const own = at(25);
+  assert.ok(own.handoff && !own.segue && !own.leadSec, own.reason);
+  // `over`: how far past its last place (it ends with the song) the change can start at the earliest
+  const last = 200 - own.durationSec, moved = (over) => at(last + over, 190);
+  for (const p of [at(25, 180), at(last - 3, 190), moved(0), moved(0.3)]) assert.ok(p.handoff && p.durationSec === own.durationSec, `${p.mixOutTrackTime} + ${p.durationSec}`);
+  assert.equal(at(25, 180).mixOutTrackTime, 180);
+  for (const over of [0.5, 0.8, 1]) {
+    const p = moved(over), auto = at(last + over);
+    assert.ok(p.handoff && p.durationSec < own.durationSec);
+    assert.deepEqual([p.mixOutTrackTime, p.durationSec], [auto.mixOutTrackTime, auto.durationSec], `${over} s over`);
+    assert.ok(p.mixOutTrackTime + p.durationSec <= 200, `ends at ${p.mixOutTrackTime + p.durationSec}`);
+  }
+});
