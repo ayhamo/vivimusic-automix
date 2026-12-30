@@ -649,7 +649,8 @@
   const AUTO_POINTS = 64;   // at most this many points a line (half of the 128 a line takes: room to add)
   function autoLanes(s) {
     const m = s?.mix, c0 = m?.curves;
-    if (!c0 || m.style === 'loop' || s.x || !(s.D > 0)) return null;
+    // (a quiet opening's faders fit its own length only, which a pick can't hold: the plain fade's lanes instead)
+    if (!c0 || m.style === 'loop' || m.leadSec || s.x || !(s.D > 0)) return null;
     const c = drawCtx(s), r3 = (v) => Math.round(v * 1e3) / 1e3;
     // (Auto's faders carry the plan's loudness trim, which a custom plan puts on its faders again
     // (crossfade.js presetGains): read back without it, as automix.js trimmed put it on. A lane move of

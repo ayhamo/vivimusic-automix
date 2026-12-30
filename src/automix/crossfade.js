@@ -1187,6 +1187,12 @@
   // B's second at the mix start: its mix-in, less a late entry (mix-file.md rule 2: B comes in
   // inDelaySec into the mix), so before 0 while B is still silent
   const inStartOf = (m) => m.mixInTrackTime - (m.inDelaySec || 0) * (m.rate || 1);
+  // Seconds into a mix the old song is the one mostly heard: to its middle, or as long as it holds full level under a
+  // quiet opening (automix.js segue, `leadSec`)
+  const heardUntil = (m, D) => Math.max(D / 2, Math.min(m?.leadSec || 0, D));
+  // The plan as its faders play it on YouTube's player: started `skip` s late, or with another song than the planned
+  // one (a plain crossfade: the plan's opening isn't that song's)
+  const asStarted = (m, matched, skip) => (!matched ? { ...m, segue: undefined, leadSec: undefined } : m.leadSec ? { ...m, leadSec: m.leadSec - skip } : m);
   // B's gain with a late entry: 0 until `late` s into the curve whatever it says, then up to the curve
   // in 10 ms, so nothing of B before its mix-in is heard (a pre-roll, a player started early).
   // A preset's events [t, v, step], and a sampled shape over d seconds (lateFade, which plays it as
@@ -2807,10 +2813,11 @@
     out.cancelScheduledValues(now); out.setValueAtTime(1, now);
     const late = matched ? (m.inDelaySec || 0) - skip : 0;   // (its seconds still to come)
     if (preset) { const [eIn, eOut] = presetGains(m, D, skip); playEvents(inn, lateEvents(eIn, late), t0, t0, false); playEvents(out, eOut, t0, t0, false); }
-    else { const [cIn, cOut] = gainCurves(m, style, D); lateFade(inn, cIn, t0, D, late); fadeCurve(out, cOut, t0, D); }
+    else { const [cIn, cOut] = gainCurves(asStarted(m, matched, skip), style, D); lateFade(inn, cIn, t0, D, late); fadeCurve(out, cOut, t0, D); }
     closeOut(out, t0 + D);
 
     blendShape(g, style, t0, D, rate, preset, skip);
+    if (m.leadSec) live.handoffAt = t0 + heardUntil(asStarted(m, matched, skip), D);
     log(`automix: ${style}${style !== 'crossfade' ? ' of ' + m.bars + ' bars' : ''}, ${D.toFixed(1)} s, starting in ${(t0 - now).toFixed(2)} s; next song from ${m.mixInTrackTime.toFixed(2)} s at x${rate.toFixed(3)}${m.reason ? ' (' + m.reason + ')' : ''}${djNote(m, preset ? m.style : style)}`);
     live.phase = 'mixing';
     live.mixId = st.id;
@@ -2985,13 +2992,14 @@
     else { const [cIn, cOut] = gainCurves(m, m.style, D); lateFade(ig, cIn, t0, D, late); fadeCurve(out, cOut, t0, D); }
     closeOut(out, t0 + D);
     blendShape(g, m.style, t0, D, rate);
-    live.handoffAt = t0 + D / 2;
+    live.handoffAt = t0 + heardUntil(m, D);
     addonEvent('blend', { id: m.nextId, t0, D, rate, mixIn: m.mixInTrackTime, mixOut: m.mixOutTrackTime, glide: !!G, inAddon: !!inPrep.addon, ...(late ? { inDelay: late } : {}) });
     live.src.onended = null;   // the mix may run on the deck past the old song's end (a late take-over)
     log(`automix: ${m.style}, ${D.toFixed(1)} s, starting in ${(t0 - now).toFixed(2)} s on the incoming deck (next song from ${m.mixInTrackTime.toFixed(2)} s at x${rate.toFixed(3)}${late ? `, ${late.toFixed(2)} s into the mix` : ''}); the player moves on in ${(live.askAt - now).toFixed(2)} s${djNote(m, m.style)}`);
   }
-  // Automix v2's kick lock (automix.js kickLock): the next song's cue moves a
-  // few ms so both songs' kicks land together. The playing song's side is its
+  // Automix v2's kick lock (automix.js kickLock): the next song's cue moves so
+  // both songs' kicks land together, a few ms, or up to 5/8 of a beat where its
+  // measured beats say so (`beatShift`). The playing song's side is its
   // decoded copy (song second = copy second - off + its start), the next's
   // the deck's opening.
   function kickLockFor(L, p, off) {
@@ -4467,7 +4475,7 @@
       const g = graph();
       if (!live || !g) return null;
       const now = g.ctx.currentTime;
-      let until = live.handoffAt ?? (live.mixStart + live.mixEnd) / 2;
+      let until = live.handoffAt ?? live.mixStart + heardUntil(live.mix, live.mixEnd - live.mixStart);
       // a late entry (mix-file.md rule 2): the next song is silent and not started until then, its lyrics too
       // (the player already plays its pre-roll, before the mix-in)
       const m = live.mix;

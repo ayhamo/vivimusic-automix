@@ -647,6 +647,8 @@
           if (s.out || s.in) { p.split = s; p.fromId = fromId; }
         }
       }
+      const off = beatShift(p, from, to);
+      if (off) p.beatShift = off;
       p.curves = blendCurves(p);
       // a length picked is kept whatever the move (editor.md §6); only a song with no tempo can't take it
       if (ov?.bars && ov.preset !== 'loop' && warnings.length === notes.length && pinnedSec(from) == null && (p.handoff || p.bridge || p.fallback)) {
@@ -1301,11 +1303,11 @@
   function windowLimits(m, from, to, earliest) {
     const blend = m?.style === 'blend' && m.beatSec > 0 && m.bars > 0;
     const outSpan = blend ? m.bars * 4 * m.beatSec : m?.durationSec || 0;
-    const inSpan = blend ? outSpan * (m.glide?.q ? 1 / m.glide.q : (m.rate || 1) / (m.outRate || 1)) : outSpan;
+    const inSpan = blend ? outSpan * (m.glide?.q ? 1 / m.glide.q : (m.rate || 1) / (m.outRate || 1)) : outSpan * ((m?.handoff && m.speedIn) || 1);
     const dur = from?.durationSec || 0;
     const lo = Math.max(0, earliest || 0) + (blend ? m.rampSongSec || 0 : 0);
     // (a hand-over ends inside the song, up to its last 0.1 s: overlap())
-    const hi = m?.handoff ? dur - 0.1 - outSpan : dur - 0.3 - lastBar(outSpan, blend ? 4 * m.beatSec : m?.barSec);
+    const hi = m?.handoff ? dur - 0.1 - outSpan * (m.speedOut || 1) : dur - 0.3 - lastBar(outSpan, blend ? 4 * m.beatSec : m?.barSec);
     const cue = m?.cuesIn?.[0]?.[0] > 0 ? m.cuesIn[0][0] * (m.rate || 1) : Infinity;
     return { out: [lo, Math.max(lo, hi)], in: [0, Math.max(0, (to?.durationSec || 0) - 0.3 - Math.min(inSpan, cue))] };
   }
@@ -1352,14 +1354,20 @@
     const bars = ov?.bars || PRESET_BARS[ov?.preset] || null;
     // Auto's hand-over (or change as radio does it), only moved: still that one, with its length and faders, not
     // a plain fade of the fade setting's length (editor.md §6). Cue jumps and a late start keep the fade: a
-    // hand-over can't play them
-    const own = auto && !bars && (outW || inW) && !ov.cues?.in?.length && !ov.cues?.out?.length && !(ov.window?.in?.delaySec > 0) && (ov.preset || 'auto') === 'auto' && (ov.beatMatch || 'auto') === 'auto' ? auto() : null;
+    // hand-over can't play them. (With its place given, the kind doesn't hang on how far A has played)
+    const sOut = planSpeed?.out || 1, sIn = planSpeed?.in || 1;   // (song seconds a second of the mix, at a playlist speed)
+    let own = auto && !bars && (outW || inW) && !ov.cues?.in?.length && !ov.cues?.out?.length && !(ov.window?.in?.delaySec > 0) && (ov.preset || 'auto') === 'auto' && (ov.beatMatch || 'auto') === 'auto' ? auto(outW ? 0 : earliest) : null;
+    // (a quiet opening that no longer fits before A's end: what Auto does from here. Half a second over is let through:
+    // the earliest mix-out passes the last place by that much just before the mix starts there)
+    if (own?.leadSec && earliest > cur.durationSec + 0.4 - own.durationSec * sOut) own = auto(earliest);
     if (own?.handoff) {
-      const last = Math.max(earliest, cur.durationSec - 0.1 - own.durationSec), played = outW && outW.sec < earliest - 0.01;
+      const last = Math.max(earliest, cur.durationSec - 0.1 - own.durationSec * sOut), played = outW && outW.sec < earliest - 0.01;
       if (played) warnings?.push(playedNote(outW.sec));
-      return { ...own,
-        mixOutTrackTime: outW && !played ? clampWindow(outW.sec, earliest, last, 'the mix-out', warnings, null) : own.mixOutTrackTime,
-        mixInTrackTime: inW ? clampWindow(inW.sec, 0, Math.max(0, next.durationSec - 0.3 - own.durationSec), 'the mix-in', warnings, null) : own.mixInTrackTime };
+      const mixIn = inW ? clampWindow(inW.sec, 0, Math.max(0, next.durationSec - 0.3 - own.durationSec * sIn), 'the mix-in', warnings, null) : own.mixInTrackTime;
+      // (a quiet opening skipped: B is loud from its start, so the two fade across each other instead of A staying full)
+      const kind = own.leadSec && mixIn > own.mixInTrackTime + 1 ? { segue: undefined, leadSec: undefined, reason } : {};
+      return { ...own, ...kind, mixInTrackTime: mixIn,
+        mixOutTrackTime: outW ? (played ? Math.min(Math.max(own.mixOutTrackTime, earliest), last) : clampWindow(outW.sec, earliest, last, 'the mix-out', warnings, null)) : own.mixOutTrackTime };
     }
     if (!bars && !outW && !inW) return base;
     // a placed mix-out may run to A's real end; a length alone stays within A's music
@@ -1413,13 +1421,13 @@
     }
     if (bm === 'off' && both) return overlap(cur, next, fromGrid, pick, earliest, pick.family || pick.preset === 'auto' ? 'picked in the overview' : 'beat match off', warnings);
     if (!fromGrid || cur.gridConfidence < MIN_GRID_CONFIDENCE) {
-      if (forced && both) { warnings.push('no beat grid at this song\'s end: plays without beat match'); return overlap(cur, next, null, pick, earliest, 'this song has no beat grid at its end', warnings, () => handoff(cur, next, earliest, 'this song has no beat grid at its end')); }
+      if (forced && both) { warnings.push('no beat grid at this song\'s end: plays without beat match'); return overlap(cur, next, null, pick, earliest, 'this song has no beat grid at its end', warnings, (from) => handoff(cur, next, from, 'this song has no beat grid at its end')); }
       if (both) return handoff(cur, next, earliest, 'this song has no beat grid at its end');
       return fallback(cur, next, earliest, 'songs not analysed in time');
     }
     if (forced && both && (!toGrid || next.gridConfidence < MIN_GRID_CONFIDENCE)) {
       warnings.push('the next song has no beat grid: plays without beat match');
-      return overlap(cur, next, fromGrid, pick, earliest, 'next song has no beat grid', warnings, () => unmatchedMix(cur, next, fromGrid, null, pos, earliest, 'next song has no beat grid'));
+      return overlap(cur, next, fromGrid, pick, earliest, 'next song has no beat grid', warnings, (from) => unmatchedMix(cur, next, fromGrid, null, Math.min(pos, from), from, 'next song has no beat grid'));
     }
     // the tempos as they play: each BPM x its song's speed (spotify-mixes.md rule 10)
     const playedRatio = (g1, g2) => foldRate((g1.bpm * (planSpeed?.out || 1)) / (g2.bpm * (planSpeed?.in || 1)));
@@ -1440,7 +1448,7 @@
       // (a length alone, "Auto, 8 bars": Auto's own move at that length, editor.md §6 "A length picked is kept")
       if (!forced) return unmatchedMix(cur, next, fromGrid, toGrid, pos, earliest, why);
       warnings.push(`${why}: plays without beat match`);
-      return overlap(cur, next, fromGrid, pick, earliest, why, warnings, () => unmatchedMix(cur, next, fromGrid, toGrid, pos, earliest, why));
+      return overlap(cur, next, fromGrid, pick, earliest, why, warnings, (from) => unmatchedMix(cur, next, fromGrid, toGrid, Math.min(pos, from), from, why));
     }
     const contrast = subBassContrast(cur, next);
     const harmonic = harmonicEvidence(cur, next);
@@ -1890,12 +1898,48 @@
     const outRate = m.outRate || 1, rate = m.rate || 1;
     return { D: m.durationSec, inPerOut: rate / outRate, out: (t) => m.mixOutTrackTime + t * outRate, in: (t) => m.mixInTrackTime + t * rate };
   }
+  // How far the next song's measured beats lie from the playing one's inside the blend, in its own seconds, where that
+  // is more than the kick lock can reach by itself: a grid fits a whole song and can be off in the part that is
+  // mixed. The kick lock tries the start it points to as well (kickLock). 0: near enough, or not sure.
+  function beatShift(m, cur, next) {
+    if (m.style !== 'blend' || m.shape || !(m.beatSec > 0) || !cur?.tailBeats?.beats || !next?.headBeats?.beats) return 0;
+    const ck = blendClocks(m);
+    const phase = (beats, from, to, iv) => {
+      let x = 0, y = 0, n = 0;
+      for (const t of beats) {
+        if (t < from - 0.1 || t > to + 0.1) continue;
+        const a = (2 * Math.PI * (t - from)) / iv;
+        x += Math.cos(a); y += Math.sin(a); n++;
+      }
+      return n >= 8 && Math.hypot(x, y) >= 0.5 * n ? Math.atan2(y, x) / (2 * Math.PI) : null;
+    };
+    const a = phase(cur.tailBeats.beats, m.mixOutTrackTime, ck.out(ck.D), m.beatSec);
+    const b = phase(next.headBeats.beats, m.mixInTrackTime, ck.in(ck.D), m.beatSec * ck.inPerOut);
+    if (a == null || b == null) return 0;
+    const d = b - a - Math.round(b - a);
+    return Math.abs(d) > KICK_LIMIT / KICK_BINS ? Math.round(d * m.beatSec * ck.inPerOut * 1e4) / 1e4 : 0;
+  }
   // a blend's mix-in moves to the kicks unless the user placed it (editor.md §6)
   const kickLockAllowed = (m) => m?.style === 'blend' && !m.windowIn;
   function kickLock(m, outSide, inSide) {
-    const interval = m.beatSec;
     if (m.windowIn) return { none: 'the mix-in was placed in the editor' };
-    if (m.style !== 'blend' || !(interval > 0)) return null;
+    if (m.style !== 'blend' || !(m.beatSec > 0)) return null;
+    const own = kickMatch(m, outSide, inSide);
+    // the start the measured beats point to, where the real kicks agree with it much better
+    if (m.beatShift && own.asPlanned != null && m.mixInTrackTime + m.beatShift >= 0) {
+      const at = kickMatch({ ...m, mixInTrackTime: m.mixInTrackTime + m.beatShift }, outSide, inSide);
+      if (at.asPlanned != null) {
+        const got = at.shift ? at.score : at.asPlanned, gain = Math.round((got - own.asPlanned) * 1000) / 1000;
+        if (got > (own.shift ? own.score : own.asPlanned) && kickMoves(got, gain)) return { shift: m.beatShift + (at.shift || 0), score: got, gain, beats: true };
+      }
+    }
+    const { asPlanned: _, ...rest } = own;
+    return rest;
+  }
+  // The two songs' kicks over a blend: the shift that lines them up, or `none` with the reason; `asPlanned`: how well
+  // they match without it
+  function kickMatch(m, outSide, inSide) {
+    const interval = m.beatSec;
     const ck = blendClocks(m), context = KICK_CONTEXT_BEATS * interval;
     const outAt = kickOnsets(outSide, ck.out(-context) - 0.05, ck.out(ck.D + context) + 0.05);
     const inAt = kickOnsets(inSide, ck.in(-context) - 0.05, ck.in(ck.D + context) + 0.05);
@@ -1922,7 +1966,7 @@
     const score = (sh) => { let s = 0; for (let b = 0; b < KICK_BINS; b++) s += L[b] * R[(((b + sh) % KICK_BINS) + KICK_BINS) % KICK_BINS]; return s / norm; };
     let best = 0;
     for (let sh = -KICK_LIMIT; sh <= KICK_LIMIT; sh++) if (score(sh) > score(best)) best = sh;
-    const r = (v) => Math.round(v * 1000) / 1000, got = { score: r(score(best)), gain: r(score(best) - score(0)) };
+    const r = (v) => Math.round(v * 1000) / 1000, got = { score: r(score(best)), gain: r(score(best) - score(0)), asPlanned: r(score(0)) };
     if (Math.abs(best) >= KICK_LIMIT || !kickMoves(got.score, got.gain)) return { none: 'the kicks already line up, or match too loosely', ...got };
     // positive: the next song's kick comes late, so its cue moves on
     return { shift: (best / KICK_BINS) * interval * ck.inPerOut, ...got };
@@ -2130,6 +2174,10 @@
     const calm = calmJoin(cur, next, g, tg) || longIntro(next, tg);
     const weight = SPOT_LENGTH[short ? 'short' : calm ? 'calm' : 'usual'];
     const lastIn = Math.min(next.durationSec * MAX_IN_SKIP, SPOT_SKIP_SEC);
+    // the seconds B sings before t: lost when it comes in there
+    const sungB = new Float32Array(songs.voiceB.length + 1);
+    songs.voiceB.forEach((v, i) => { sungB[i + 1] = sungB[i] + (v > 0 ? SPOT_STEP_SEC : 0); });
+    const sungBefore = (t) => sungB[clamp(Math.round(t / SPOT_STEP_SEC), 0, songs.voiceB.length)];
     const spots = [];
     for (const bars of lengths) {
       const span = bars * g.barSec;
@@ -2143,12 +2191,12 @@
       for (let mixOut = lastOut; mixOut >= firstOut && end - mixOut - span <= SPOT_LOST_SEC; mixOut -= g.barSec) {
         const lost = Math.max(0, end - mixOut - span);
         const exit = (weight[bars] ?? 0) + 0.6 * change(mixOut) + 0.4 * change(mixOut + span)
-          - 0.03 * Math.max(0, lost - 6) - 0.3 * (voiceRisk(cur, mixOut + span - 1.5, mixOut + span, sung.out) ?? 0);
+          - 0.03 * Math.max(0, lost - 6) - 0.6 * (voiceRisk(cur, mixOut + span - 1.5, mixOut + span, sung.out) ?? 0);
         for (const [mixIn, bonus] of entries) {
           const { clash, gap, full } = meeting(songs, mixOut, mixIn, span, inPerOut);
           if (clash > V2_CLASH_MAX) continue;
           const score = exit + bonus - 5 * clash - 0.2 * full - 0.2 * Math.max(0, gap - 2)
-            - 0.03 * Math.max(0, mixIn - start - 16) - 0.1 * Math.max(0, mixIn - 30);
+            - 0.03 * Math.max(0, mixIn - start - 16) - 0.1 * Math.max(0, mixIn - 30) - 0.06 * Math.max(0, sungBefore(mixIn) - 1);
           spots.push({ bars, mixOut, mixIn, clash, score: Math.round(score * 1e6) / 1e6 });   // (equal scores: the first one tried)
         }
       }
@@ -2393,10 +2441,15 @@
   // A change as radio does it: the playing song runs to its ending, and once it has dropped SEGUE_DROP_LU under
   // its own loudness for good (SEGUE_TAIL_LU where a tail longer than SEGUE_TAIL_SEC follows) and its last line is
   // sung, the next song starts at full level from its first sound; what is left of the playing one fades under it.
+  // A next song that opens quietly for longer than SEGUE_SLOW_SEC starts that much earlier, under this one's end
+  // (`leadSec`), so its full part arrives just before the ending (LEAD_BEFORE_SEC; the averages
+  // over SEGUE_OVER_SEC see it coming about a second ahead): when the opening has no beat, is at
+  // most LEAD_MAX_SEC long and the two hardly sing at once.
   // null where it can't: no loudness curves, a length picked, too late, or over SEGUE_SLOW_SEC of quiet around the
   // change (it would leave a hole).
   const SEGUE_DROP_LU = 8, SEGUE_TAIL_LU = 20, SEGUE_TAIL_SEC = 15, SEGUE_FADE_SEC = [0.6, 3], SEGUE_SLOW_SEC = 2;
   const SEGUE_SOUND_LU = 35, SEGUE_OVER_SEC = 2, SEGUE_LEAD_SEC = 0.03, SEGUE_LINE_SEC = 4;
+  const LEAD_BEFORE_SEC = 2, LEAD_MAX_SEC = 14, LEAD_BASS = 0.3, LEAD_SUNG_SEC = 1;
   function segue(cur, next, grid, earliest, reason) {
     if (pinnedBars || !hasCurves(cur) || !hasCurves(next)) return null;
     const la = wholeLoudness(cur), lb = wholeLoudness(next);
@@ -2421,10 +2474,28 @@
     const inAt = Math.max(0, first - SEGUE_LEAD_SEC);
     let full = from;
     while (full < from + 60 && at(next, full, SEGUE_OVER_SEC) < lb - SEGUE_DROP_LU) full += 0.1;
-    if (full - from > SEGUE_SLOW_SEC) return null;
+    const plan = (mixOut, D, why, more) => ({
+      style: 'crossfade', fallback: false, handoff: true, segue: true, ...more,
+      reason: `${reason}, so the next song ${why}`,
+      mixOutTrackTime: mixOut, durationSec: D, mixInTrackTime: inAt, rate: 1,
+      bars: 0, swapDb: 0, barSec: 0, bpm: null, inBpm: null,
+    });
     // the quiet around the change, this song's before it and the next one's after it
     let quietA = 0, quietB = 0;
     while (quietA < 60 && at(cur, out - quietA - 0.4) < la - SEGUE_DROP_LU) quietA += 0.1;
+    if (quietA > SEGUE_SLOW_SEC) return null;
+    if (full - from > SEGUE_SLOW_SEC) {
+      if (full - from > LEAD_MAX_SEC || (bassMean(next, from, full) ?? 1) >= LEAD_BASS) return null;
+      // (`lead` in the mix's seconds: at a playlist speed each song passes faster or slower than that)
+      const sOut = planSpeed?.out || 1, sIn = planSpeed?.in || 1, sungIn = lyricSpans(next);
+      const tail = clamp(audible - out, ...SEGUE_FADE_SEC), ending = Math.min(out, cur.durationSec - 0.1 - tail * sOut);
+      const lead = (full - inAt) / sIn + LEAD_BEFORE_SEC, mixOut = ending - lead * sOut;
+      if (mixOut < earliest || inAt + (lead + tail) * sIn > next.durationSec - 0.3) return null;
+      let both = 0;
+      for (let t = 0; t < lead + tail; t += 0.1) if ((vocalAt(cur, mixOut + t * sOut, sung) ?? 0) >= VOCAL_SUNG && (vocalAt(next, inAt + t * sIn, sungIn) ?? 0) >= VOCAL_SUNG) both += 0.1;
+      if (both >= LEAD_SUNG_SEC) return null;
+      return plan(mixOut, lead + tail, "opens quietly under this one's end", { leadSec: lead });
+    }
     while (quietB < 60 && at(next, from + quietB) < lb - SEGUE_DROP_LU) quietB += 0.1;
     if (quietA + quietB > SEGUE_SLOW_SEC) return null;
     // the next song's first sound on this song's next beat, counted on past its ending, where the quiet allows it
@@ -2432,14 +2503,9 @@
       const beats = (out + first - inAt - grid.downbeatSec) / grid.beatSec, wait = (Math.ceil(beats - 0.05) - beats) * grid.beatSec;
       if (quietA + wait + quietB <= SEGUE_SLOW_SEC && out + wait <= cur.durationSec - 0.1 - SEGUE_FADE_SEC[0]) out += wait;
     }
-    const D = clamp(audible - out, ...SEGUE_FADE_SEC), mixOut = Math.min(out, cur.durationSec - 0.1 - D);
+    const D = clamp(audible - out, ...SEGUE_FADE_SEC), mixOut = Math.min(out, cur.durationSec - 0.1 - D * (planSpeed?.out || 1));
     if (mixOut < earliest) return null;
-    return {
-      style: 'crossfade', fallback: false, handoff: true, segue: true,
-      reason: `${reason}, so the next song starts as this one's ending fades`,
-      mixOutTrackTime: mixOut, durationSec: D, mixInTrackTime: inAt, rate: 1,
-      bars: 0, swapDb: 0, barSec: 0, bpm: null, inBpm: null,
-    };
+    return plan(mixOut, D, "starts as this one's ending fades");
   }
   function handoff(cur, next, earliest, reason) {
     // first rung: the two songs' beatless edges, at any tempo
@@ -2676,8 +2742,13 @@
   const pointsOf = (arr, D) => Array.from(arr, (v, i) => [(D * i) / (arr.length - 1), v]);
   const curveSamples = (D) => Math.max(65, Math.ceil(D * 8) + 1);
   // The faders of a change without a beat match: equal power, or (a change as radio does it, `segue`) the next song
-  // at full level from its start. 257 samples: over its longest fade, 3 s, the first step is 12 ms.
-  const fadeGains = (m, D) => [m.segue ? Float32Array.from({ length: 257 }, (_, i) => Math.min(1, (i / 256) * D / 0.01)) : equalPower(65, true), equalPower(65, false)];
+  // at full level from its start: a sample at least every 12 ms, so that rise stays that short.
+  const fadeGains = (m, D) => {
+    if (!m.segue) return [equalPower(65, true), equalPower(65, false)];
+    // (`leadSec`: the playing song stays at full level that long, then fades)
+    const n = Math.max(256, Math.ceil(D / 0.012)), rise = Float32Array.from({ length: n + 1 }, (_, i) => Math.min(1, (i / n) * D / 0.01)), lead = Math.min(m.leadSec || 0, D - SEGUE_FADE_SEC[0]);
+    return [rise, lead > 0 ? rise.map((_, i) => Math.cos((clamp(((i / n) * D - lead) / (D - lead), 0, 1) * Math.PI) / 2)) : equalPower(65, false)];
+  };
   const equalPower = (n, rising) => Float32Array.from({ length: n }, (_, i) => (rising ? Math.sin : Math.cos)((i / (n - 1)) * Math.PI / 2));
 
   // A blend, filter mix or crossfade plan's curves.

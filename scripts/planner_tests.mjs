@@ -172,3 +172,49 @@ test('Best Mix sorted in steps gives the order of the sort in one go, a step per
     assert.ok(pauses >= whole.planned && whole.planned > 0);
   }
 });
+
+test('A next song whose beats lie off its grid in the blend starts where its kicks fit; a wrong hint is not followed', () => {
+  const { A } = world(), rate = 3000, beat = 0.5;
+  // a kick (a 60 Hz burst) on every beat, `late` seconds after it
+  const kicks = (late, half = 0) => { const d = new Float32Array(rate * 40); for (const [at, v] of [[late, 1], [late + beat / 2, half]]) for (let k = 0; k * beat + at + 0.1 < 40; k++) for (let i = 0; i < rate * 0.08; i++) d[Math.round((k * beat + at) * rate) + i] += v * Math.sin((2 * Math.PI * 60 * i) / rate) * Math.exp(-i / (rate * 0.02)); return { data: d, rate, origin: 0 }; };
+  const m = { style: 'blend', beatSec: beat, bars: 4, durationSec: 8, mixOutTrackTime: 16, mixInTrackTime: 8, rate: 1, outRate: 1 };
+  for (const late of [0.15, -0.12, 0.2]) {
+    const inn = kicks((late + beat) % beat), out = kicks(0);
+    assert.ok(!A.kickLock(m, out, inn).shift, `${late} s: too far for the kicks alone`);
+    const k = A.kickLock({ ...m, beatShift: late + 0.01 }, out, inn);
+    assert.ok(Math.abs(k.shift - late) < 0.004, `${late}: moved ${k.shift}`);
+    assert.ok(!A.kickLock({ ...m, beatShift: late > 0 ? late - 0.25 : late + 0.25 }, out, inn).shift, 'a wrong hint');
+  }
+  const near = A.kickLock({ ...m, beatShift: 0.15 }, kicks(0), kicks(0.02));
+  assert.ok(Math.abs(near.shift - 0.02) < 0.004, `kicks 20 ms apart keep their own fix: ${near.shift}`);
+  // a softer kick between the beats too: half a beat on fits, but less well than the few ms the kicks ask for
+  const both = A.kickLock({ ...m, beatShift: 0.25 }, kicks(0, 0.7), kicks(0.03, 0.7));
+  assert.ok(Math.abs(both.shift - 0.03) < 0.004, `the better fit is kept: ${both.shift}`);
+});
+
+test('The beats measured inside a blend say how far the next song is off, only past the kick lock\'s reach', () => {
+  const { A } = world(), song = (late = 0) => { const n = 400, beats = (a) => ({ bpm: 120, beats: Array.from({ length: 80 }, (_, i) => a + i * 0.5 + late), downbeats: [] });
+    return { bpm: 120, beatIntervalSec: 0.5, firstDownbeatSec: 0, gridConfidence: 1, durationSec: 200, energyCurve: Array(40).fill(1), energy: 1, introEndSec: 0, outroStartSec: 180,
+      loudnessCurve: { start: 0, step: 0.5, values: Array(n).fill(-10) }, bassCurve: { start: 0, step: 0.5, values: Array(n).fill(1) }, headBeats: beats(0), tailBeats: beats(160) }; };
+  const at = (late) => A.plan({ fromId: 'a', toId: 'b', from: song(), to: song(late), durationSec: 200, pos: 20, earliest: 25 });
+  assert.equal(at(0.12).style, 'blend');
+  assert.ok(Math.abs(at(0.12).beatShift - 0.12) < 0.01, `${at(0.12).beatShift}`);
+  assert.ok(Math.abs(at(-0.1).beatShift + 0.1) < 0.01, `${at(-0.1).beatShift}`);
+  for (const near of [0, 0.03, -0.05]) assert.equal(at(near).beatShift, undefined);
+});
+
+test('A blend leaves the playing song between two lines, and does not skip the next song\'s first lines', () => {
+  const { A } = world();
+  const song = (sung) => {
+    const beat = 0.5, step = 0.1, curve = (v) => ({ start: 0, step, values: Array(2000).fill(v) });
+    const voice = (from) => ({ startSec: from, fps: 10, curve: Array.from({ length: 600 }, (_, i) => +sung.some(([a, b]) => from + i / 10 >= a && from + i / 10 < b)) });
+    return { bpm: 120, beatIntervalSec: beat, firstDownbeatSec: 0, gridConfidence: 1, durationSec: 200, energyCurve: Array(40).fill(1), energy: 1,
+      introEndSec: 0, outroStartSec: 180, loudnessCurve: curve(-10), bassCurve: curve(1), vocals: [voice(0), voice(140)] };
+  };
+  const plan = (from, to) => A.plan({ fromId: 'a', toId: 'b', from: song(from), to: song(to), durationSec: 200, pos: 20, earliest: 25 });
+  // sung to the end but for 172-178 s
+  const a = plan([[140, 172], [178, 198]], [[40, 60]]), end = a.mixOutTrackTime + a.durationSec;
+  assert.ok(a.style === 'blend' && end >= 173.5 && end <= 178.1, `ends at ${end}`);
+  const b = plan([[140, 190]], [[2, 14]]);
+  assert.ok(b.style === 'blend' && b.mixInTrackTime < 3, `in at ${b.mixInTrackTime}`);
+});

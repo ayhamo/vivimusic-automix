@@ -67,7 +67,7 @@ test('moved by hand, it is still the same short change, where it was put', () =>
   assert.equal(moved.segue, true);
   assert.ok(Math.abs(moved.mixOutTrackTime - at) < 1e-6 && moved.durationSec === own.durationSec, `${moved.mixOutTrackTime}, ${moved.durationSec} s`);
   // the overview lets it go as far as the planner does
-  const [, hi] = A.windowLimits(moved, cur, next, 25);
+  const { out: [, hi] } = A.windowLimits(moved, cur, next, 25);
   assert.ok(Math.abs(plan(cur, next, { window: { out: { bar: 0, sec: 1e3 } } }).mixOutTrackTime - hi) < 1e-6, `${hi}`);
   // a late start or cue jumps with it: the fade that plays them
   assert.ok(!plan(cur, next, { window: { out: { bar: 0, sec: 180 }, in: { bar: 0, sec: 5, delaySec: 1 } } }).handoff);
@@ -81,9 +81,81 @@ test('silence at the head of the next song is skipped', () => {
   assert.equal(p.segue, true);
   assert.ok(p.mixInTrackTime > 0.4 && p.mixInTrackTime <= 1, `in at ${p.mixInTrackTime}`);
 });
-test('a next song that is quiet for long keeps the mix it had: no hole', () => {
-  const p = plan(song(120, 200, { level: fades(190) }), song(80, 200, { level: (t) => (t < 8 ? -25 : -10) }));
-  assert.ok(!p.segue);
+// a next song that opens quietly until `quiet`, with no beat there (or with one: `bass`)
+const opens = (quiet, { bass = false, sung = null } = {}) => { const s = song(80, 200, { level: (t) => (t < quiet ? -25 : -10), sung }); if (!bass) s.bassCurve.values = s.bassCurve.values.map((v, i) => (i * 0.1 < quiet ? 0 : v)); return s; };
+test('a next song that opens quietly starts under the end of the playing one, its full part shortly before that', () => {
+  for (const quiet of [4, 8, 13]) {
+    const p = plan(song(120, 200), opens(quiet));
+    assert.equal(p.segue, true);
+    const fullAt = p.mixOutTrackTime + quiet - p.mixInTrackTime;
+    // (2 s before by the averages the planner reads, which see the full part coming about a second ahead)
+    assert.ok(fullAt > 197 && fullAt < 199.5, `${quiet} s: full at ${fullAt}`);
+    // the playing song stays at full level that long, then fades; the next one is never held back
+    const at = (t) => p.curves.out.gain.filter(([x]) => x <= t).pop()[1];
+    assert.ok(at(p.leadSec - 0.2) > 0.99 && at(p.durationSec) < 0.01, 'the playing song\'s fade');
+    assert.ok(p.curves.in.gain.every(([t, v]) => t < 0.1 || v > 0.99));
+    assert.ok(p.mixOutTrackTime + p.durationSec <= 200);
+  }
+});
+test('not with an opening that is too long, has a beat, or is sung over the playing song\'s last line', () => {
+  const cur = song(120, 200, { sung: [[150, 199]] });
+  for (const next of [opens(20), opens(8, { bass: true }), opens(8, { sung: [[0, 8]] })]) assert.ok(!plan(cur, next).leadSec);
+  assert.ok(plan(cur, opens(8, { sung: [[20, 60]] })).leadSec > 8);
+});
+test('nothing opens quietly under a song that has gone quiet itself', () => {
+  const p = plan(song(120, 200, { level: (t) => (t < 170 ? -10 : -28) }), opens(8));
+  assert.ok(!p.leadSec, p.reason);
+});
+test('a quiet opening moved by hand keeps its place and kind; with the opening skipped, the two fade across', () => {
+  const cur = song(120, 200), next = opens(8), own = plan(cur, next), D = own.durationSec, at = own.mixOutTrackTime;
+  const move = (out, sec = own.mixInTrackTime, earliest = 25) => A.plan({ fromId: 'a', toId: 'b', from: cur, to: next, durationSec: 200, pos: earliest - 5, earliest, pick: { window: { out: { bar: 0, sec: out }, in: { bar: 0, sec } } } });
+  assert.equal(move(at - 3).leadSec, own.leadSec);
+  assert.ok(Math.abs(move(at - 3).mixOutTrackTime - at + 3) < 1e-6);
+  // later than the plan's own place, with the playing song already past that
+  const late = move(at + 0.2, undefined, at + 0.1);
+  assert.equal(late.leadSec, own.leadSec);
+  const skipped = move(at, 20);
+  assert.ok(!skipped.leadSec && !skipped.segue && skipped.durationSec === D);
+  assert.ok(skipped.curves.out.gain.some(([t, v]) => t < D * 0.6 && v < 0.8), 'the playing song fades from the start');
+});
+test('the next song is at full level within 15 ms, however long the change', () => {
+  const p = plan(song(120, 200), opens(13)), [rise, fall] = A.fadeGains(p, p.durationSec);
+  assert.equal(rise.length, fall.length);
+  assert.ok(p.durationSec / (rise.length - 1) <= 0.0121, `${rise.length} samples over ${p.durationSec} s`);
+  assert.equal(rise[1], 1);
+});
+test('on the player: a late start holds the playing song that much shorter, and another song than planned gets a plain fade', () => {
+  const pull = (name) => player.match(new RegExp(`const ${name} = (.*);`))[1], D = 12;
+  const { asStarted, heardUntil } = new Function(`const asStarted = ${pull('asStarted')}, heardUntil = ${pull('heardUntil')}; return { asStarted, heardUntil };`)();
+  const m = { segue: true, leadSec: 9 }, late = asStarted(m, true, 3), other = asStarted(m, false, 0);
+  assert.equal(heardUntil(m, D), 9);
+  assert.equal(heardUntil(late, D - 3), 6);
+  assert.equal(heardUntil(other, D), D / 2);
+  const [rise] = A.fadeGains(other, D);
+  assert.ok(rise[Math.round(rise.length / 4)] < 0.5, 'the other song fades in');
+  assert.match(player, /gainCurves\(asStarted\(m, matched, skip\), style, D\)/);
+  assert.match(player, /live\.handoffAt = t0 \+ heardUntil\(asStarted\(m, matched, skip\), D\)/);
+});
+test('a quiet opening moved by hand never runs past the playing song, however late, at any playlist speed', () => {
+  const cur = song(120, 200), next = opens(13);
+  for (const [out, earliest] of [[180, 196.5], [192, 189.5], [1e3, 25]]) for (const speed of [null, { out: 1.05, in: 1 }, { out: 1.5, in: 0.9 }]) {
+    const p = A.plan({ fromId: 'a', toId: 'b', from: cur, to: next, durationSec: 200, pos: earliest - 4.5, earliest, speed, pick: { window: { out: { bar: 0, sec: out } } } });
+    assert.ok(!p.leadSec || p.mixOutTrackTime + p.durationSec * (speed?.out || 1) <= 200, `${out} from ${earliest}: ${p.mixOutTrackTime} + ${p.durationSec}`);
+    // (asked for later than it can go: it plays at the overview's own limit)
+    if (out === 1e3) assert.ok(p.leadSec && Math.abs(p.mixOutTrackTime - A.windowLimits(p, cur, next, earliest).out[1]) < 1e-6);
+  }
+});
+test('a next song that is hardly longer than its quiet opening is left alone', () => {
+  const next = song(80, 16, { level: (t) => (t < 13 ? -25 : -10) });
+  next.bassCurve.values = next.bassCurve.values.map((v, i) => (i < 130 ? 0 : v));
+  assert.ok(!plan(song(120, 200, { level: (t) => (t < 190 ? -10 : -10 - 3 * (t - 190)) }), next).leadSec);
+});
+test('at a playlist speed the full part still comes just before the ending', () => {
+  const next = opens(8), p = A.plan({ fromId: 'a', toId: 'b', from: song(120, 200), to: next, durationSec: 200, pos: 20, earliest: 25, speed: { out: 1.05, in: 0.96 } });
+  const full = p.mixOutTrackTime + ((8 - p.mixInTrackTime) / 0.96) * 1.05;
+  assert.ok(full > 197 && full < 199.5, `full at ${full}`);
+  assert.ok(Math.abs((p.leadSec - 2) * 0.96 - (plan(song(120, 200), next).leadSec - 2)) < 1e-6, 'the opening takes longer at x0.96');
+  assert.ok(p.mixOutTrackTime + p.durationSec * 1.05 <= 200);
 });
 test('songs that can be matched are not touched', () => {
   assert.ok(!plan(song(120, 200, { level: fades(190) }), song(122, 200)).segue);
