@@ -1192,8 +1192,8 @@
       lanes.fx = { unit, out: deck('from', base.out), in: deck('to', base.in), ...(t?.send === 'echoSend' ? { echoBeats: t.beats } : t?.send === 'delaySend' ? { delayBeats: t.beats } : {}) };
     }
     // no bars: a lane still named is drawn over the mix's own length, else that length is lost and the
-    // mix plays the default seconds (spotify-mixes.md rule 4; bearsjourney's 5 s How Deep Is Your Love >
-    // Shake It Off played over 12 s, 2026-12-11)
+    // mix plays the default seconds (spotify-mixes.md rule 4; a drawn 5 s mix
+    // played over 12 s, 2026-12-11)
     if (!bars) {
       for (const k of ['volume', 'eq', 'effect']) {
         if (typeof lanes[k] !== 'string' || lanes[k] === 'none') continue;
@@ -1298,7 +1298,7 @@
   // A placed mix-out may run past A's end (Spotify's do: Sorry -> One Dance, 6 s past Sorry's end, DJ club
   // Mixes 2026-12-08): A plays out inside the mix. A still plays a bar of it (2 s with no tempo).
   // How long B plays on from its mix-in before its first cue jump (normalizeCues), in mix seconds: the
-  // whole mix without cues. The mix-in may then sit that close to B's end (bigbasel #7: B's line from
+  // whole mix without cues. The mix-in may then sit that close to B's end (a drawn mix: B's line from
   // 146.84 s of a 159 s song, then a jump back to 6 s; clamped to 144.05 s before 2026-12-14)
   const firstCueRun = (pick, D) => (pick?.preset !== 'loop' && pick?.cues?.in?.[0]?.[0] > 0 ? Math.min(D, pick.cues.in[0][0]) : D);
   const lastBar = (span, barSec) => Math.min(span, barSec > 0 ? barSec : 2);
@@ -2971,7 +2971,7 @@
     switch (lanes.volume) {
       case 'smooth': out.gain = at(ramp17(Math.cos)); inn.gain = at(ramp17(Math.sin)); break;
       case 'crossfade': out.gain = at([[0, 1], [1, 0]]); inn.gain = at([[0, 0], [1, 1]]); break;
-      // Spotify's (editor.md §3, measured 2026-12-11 on DJ club and bearsjourney recordings): B full from the
+      // Spotify's (editor.md §3, measured 2026-12-11 on recordings): B full from the
       // window's start, A full to its last beat and out over it
       case 'overlap': out.gain = at([[0, 1], [1 - 2 * hb, 1], [1, 0]]); inn.gain = at([[0, 0], [e, 1]]); break;
       case 'cutInFadeOut': out.gain = at([[0, 1], [1, 0]]); inn.gain = at([[0, 0], [e, 1]]); break;

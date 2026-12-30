@@ -1356,7 +1356,7 @@
   }
   // A looped song (the Looping lane, editor.md §13) never reaches its copy's end: it plays to the window's
   // end, where closeOut silences it. (Before 2026-12-14 its deck or copy stopped where the copy would have
-  // run out unlooped: bigbasel #9 lost A 14.5 s into a 34.8 s mix, 2.3 s after B came in.)
+  // run out unlooped: a drawn mix lost A 14.5 s into a 34.8 s mix, 2.3 s after B came in.)
   const loopedEnd = (L, m, end) => ((m.loopSec > 0 || m.cuesOut?.length || m.split?.out) && m.style !== 'loop' ? Math.max(end, L.t0 + m.durationSec + 0.1) : end);
   // The playing song moves from its copy onto the stretch deck at Tr (25 ms), which plays `changes`.
   function runOutDeck(L, p, changes, Tr) {
@@ -1404,7 +1404,7 @@
       // what is heard can have a splice in it (the stretcher's at a playlist speed, the player's own at x1), so
       // a low score tries again on the next ticks with what is heard then (about 1 s, before the hand-over
       // counts as missed). Retried as a whole plan instead, the mix-out had passed by then and the mix moved to
-      // Auto's later one (bigbasel #1 at x1.1: 0.681, 2026-12-14; a drawn mix at x1: 0.826, 2026-12-29)
+      // Auto's later one (drawn mixes: 0.681 at x1.1, 2026-12-14; 0.826 at x1, 2026-12-29)
       if ((!hit || hit.score < minScore) && mix && amx.state === 'done' && ++p.alignMisses < 6) {
         amx.state = 'ready';
         return;
@@ -3063,7 +3063,7 @@
     const trackAt = (t) => (G && t >= G.end ? G.trackAtEnd + (t - G.end) * to : m.cuesIn?.length ? inTrackAt(m, L.t0, t) : inStartOf(m) + (t - L.t0) * rate);
     // B's cue jumps (mix-file.md rule 2): the player can't jump, so it is lined up on B's stretch after the
     // last one, and taken over (matched by ear) that stretch's GLIDE_EAR_SEC in at the earliest. (Lined up
-    // before it, on bigbasel #8 2026-12-14, the player ran on from the loop: B at 154 s after the take-over
+    // before it, on a drawn mix 2026-12-14, the player ran on from the loop: B at 154 s after the take-over
     // instead of 38 s.)
     // (its split parts the same: what the deck plays until their end isn't what the player plays)
     const tapeEnd = m.split?.in ? L.t0 + inTapeEnd(m, m.durationSec) : null;
@@ -4244,7 +4244,7 @@
         }
         // a speed-up waits for the stretch deck to hold the copy (seeked past meanwhile: planned again above).
         // The deck loads the copy as soon as it is here, not at the hand-over: loaded only then, a load over
-        // the 1 s above missed it and the mix moved to Auto's later mix-out (bigbasel #9 at x1.06, 2026-12-14)
+        // the 1 s above missed it and the mix moved to Auto's later mix-out (a drawn mix at x1.06, 2026-12-14)
         // (its split parts gone since: turned off, or a deck loaded again; put back, or whole songs)
         const partsOk = !amx.plan.split || (!!window.__viviSplit?.usable() && partsReady(g, amx.plan, pos));
         if (!partsOk && (pos > handAt - 2 || !window.__viviSplit?.usable())) {
